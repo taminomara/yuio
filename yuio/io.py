@@ -242,6 +242,10 @@ of some task.
 
 .. autofunction:: copy_current_context
 
+.. autofunction:: wait
+
+.. autofunction:: async_wait
+
 
 Querying user input
 -------------------
@@ -405,10 +409,13 @@ Re-imports
 from __future__ import annotations
 
 import abc
+import asyncio
 import atexit
 import contextvars
+import datetime
 import functools
 import logging
+import math
 import os
 import re
 import shutil
@@ -492,6 +499,7 @@ __all__ = [
     "WithBaseColor",
     "Wrap",
     "ask",
+    "async_wait",
     "br",
     "copy_current_context",
     "current_task",
@@ -519,6 +527,7 @@ __all__ = [
     "shell",
     "streams_wrapped",
     "success",
+    "wait",
     "wait_for_user",
     "warning",
     "wrap_streams",
@@ -544,82 +553,6 @@ _IO_MANAGER: _IoManager | None = None
 _STREAMS_WRAPPED: bool = False
 _ORIG_STDERR: _t.TextIO | None = None
 _ORIG_STDOUT: _t.TextIO | None = None
-
-_CURRENT_TASK: contextvars.ContextVar[TaskBase | None] = contextvars.ContextVar(
-    "yuio.io._CURRENT_TASK", default=None
-)
-
-
-def current_task() -> TaskBase | None:
-    """
-    Return the innermost :class:`Task` (or other :class:`TaskBase` instance)
-    that is currently active as a context manager in the current thread or
-    asyncio task, or :data:`None` if no task is active.
-
-    A task becomes "current" while inside its ``with`` block:
-
-    .. code-block:: python
-
-        with yuio.io.Task("Outer") as outer:
-            assert yuio.io.current_task() is outer
-            with yuio.io.Task("Inner") as inner:
-                assert yuio.io.current_task() is inner
-            assert yuio.io.current_task() is outer
-        assert yuio.io.current_task() is None
-
-    This is backed by a :class:`contextvars.ContextVar`, so it cooperates with
-    :mod:`asyncio` automatically: each :func:`asyncio.create_task` (and therefore
-    :func:`asyncio.gather`) gets its own copy of the context. For thread pools
-    use :func:`copy_current_context` to propagate the active task across the
-    submission boundary.
-
-    """
-
-    return _CURRENT_TASK.get()
-
-
-def copy_current_context(fn: _t.Callable[..., T]) -> _t.Callable[..., T]:
-    """
-    Wrap `fn` so that it runs with a copy of the *current* :mod:`contextvars`
-    context, captured at the moment :func:`copy_current_context` is called.
-
-    This is the Flask-style helper for propagating the active task (and any
-    other context variables) across a thread-pool submission boundary, since
-    :mod:`concurrent.futures` does not copy contextvars on its own:
-
-    .. code-block:: python
-
-        from concurrent.futures import ThreadPoolExecutor
-
-        with yuio.io.Task("Outer") as outer, ThreadPoolExecutor() as pool:
-
-            def worker():
-                # Without the wrapper, this would be None.
-                assert yuio.io.current_task() is outer
-
-            pool.submit(yuio.io.copy_current_context(worker))
-
-    .. note::
-
-        The context is captured **at the time** :func:`copy_current_context`
-        is called, not when the wrapped function is invoked. Always call it
-        on the submitting side, immediately before handing the callable off
-        to the worker.
-
-    :param fn:
-        a callable to wrap.
-    :returns:
-        a wrapper that, when called, runs `fn` inside the captured context.
-
-    """
-
-    ctx = contextvars.copy_context()
-
-    @functools.wraps(fn)
-    def wrapper(*args, **kwargs):
-        return ctx.run(fn, *args, **kwargs)
-
-    return wrapper
 
 
 def _manager() -> _IoManager:
@@ -2793,6 +2726,155 @@ class _IterTask(_t.Generic[T]):
         return self
 
 
+def _to_seconds(value: float | datetime.timedelta) -> float:
+    if isinstance(value, datetime.timedelta):
+        return value.total_seconds()
+    return float(value)
+
+
+def _iter_time(
+    task: Task,
+    duration: float | datetime.timedelta,
+    interval: float | datetime.timedelta,
+    unit: str,
+    ndigits: int,
+) -> _t.Iterator[datetime.timedelta]:
+    duration_s = _to_seconds(duration)
+    interval_s = _to_seconds(interval)
+    if interval_s <= 0:
+        raise ValueError("interval must be positive")
+    if duration_s <= 0:
+        return
+
+    start = time.monotonic()
+    tick = 0
+    while True:
+        elapsed_now = time.monotonic() - start
+        tick = max(tick + 1, math.ceil(elapsed_now / interval_s))
+
+        target_elapsed = min(tick * interval_s, duration_s)
+        target_wall = start + target_elapsed
+        remaining = target_wall - time.monotonic()
+        if remaining > 0:
+            time.sleep(remaining)
+
+        task.progress(target_elapsed, duration_s, unit=unit, ndigits=ndigits)
+        yield datetime.timedelta(seconds=target_elapsed)
+
+        if target_elapsed >= duration_s:
+            return
+
+
+async def _async_iter_time(
+    task: Task,
+    duration: float | datetime.timedelta,
+    interval: float | datetime.timedelta,
+    unit: str,
+    ndigits: int,
+) -> _t.AsyncIterator[datetime.timedelta]:
+    duration_s = _to_seconds(duration)
+    interval_s = _to_seconds(interval)
+    if interval_s <= 0:
+        raise ValueError("interval must be positive")
+    if duration_s <= 0:
+        return
+
+    start = time.monotonic()
+    tick = 0
+    while True:
+        elapsed_now = time.monotonic() - start
+        tick = max(tick + 1, math.ceil(elapsed_now / interval_s))
+
+        target_elapsed = min(tick * interval_s, duration_s)
+        target_wall = start + target_elapsed
+        remaining = target_wall - time.monotonic()
+        if remaining > 0:
+            await asyncio.sleep(remaining)
+
+        task.progress(target_elapsed, duration_s, unit=unit, ndigits=ndigits)
+        yield datetime.timedelta(seconds=target_elapsed)
+
+        if target_elapsed >= duration_s:
+            return
+
+
+_CURRENT_TASK: contextvars.ContextVar[TaskBase | None] = contextvars.ContextVar(
+    "yuio.io._CURRENT_TASK", default=None
+)
+
+
+def current_task() -> TaskBase | None:
+    """
+    Return the innermost :class:`Task` (or other :class:`TaskBase` instance)
+    that is currently active as a context manager in the current thread or
+    asyncio task, or :data:`None` if no task is active.
+
+    A task becomes "current" while inside its ``with`` block:
+
+    .. code-block:: python
+
+        with yuio.io.Task("Outer") as outer:
+            assert yuio.io.current_task() is outer
+            with yuio.io.Task("Inner") as inner:
+                assert yuio.io.current_task() is inner
+            assert yuio.io.current_task() is outer
+        assert yuio.io.current_task() is None
+
+    This is backed by a :class:`contextvars.ContextVar`, so it cooperates with
+    :mod:`asyncio` automatically: each :func:`asyncio.create_task` (and therefore
+    :func:`asyncio.gather`) gets its own copy of the context. For thread pools
+    use :func:`copy_current_context` to propagate the active task across the
+    submission boundary.
+
+    """
+
+    return _CURRENT_TASK.get()
+
+
+def copy_current_context(fn: _t.Callable[..., T]) -> _t.Callable[..., T]:
+    """
+    Wrap `fn` so that it runs with a copy of the *current* :mod:`contextvars`
+    context, captured at the moment :func:`copy_current_context` is called.
+
+    This is the Flask-style helper for propagating the active task (and any
+    other context variables) across a thread-pool submission boundary, since
+    :mod:`concurrent.futures` does not copy contextvars on its own:
+
+    .. code-block:: python
+
+        from concurrent.futures import ThreadPoolExecutor
+
+        with yuio.io.Task("Outer") as outer, ThreadPoolExecutor() as pool:
+
+            def worker():
+                # Without the wrapper, this would be None.
+                assert yuio.io.current_task() is outer
+
+            pool.submit(yuio.io.copy_current_context(worker))
+
+    .. note::
+
+        The context is captured **at the time** :func:`copy_current_context`
+        is called, not when the wrapped function is invoked. Always call it
+        on the submitting side, immediately before handing the callable off
+        to the worker.
+
+    :param fn:
+        a callable to wrap.
+    :returns:
+        a wrapper that, when called, runs `fn` inside the captured context.
+
+    """
+
+    ctx = contextvars.copy_context()
+
+    @functools.wraps(fn)
+    def wrapper(*args, **kwargs):
+        return ctx.run(fn, *args, **kwargs)
+
+    return wrapper
+
+
 class TaskBase:
     """
     Base class for tasks and other objects that you might show to the user.
@@ -3290,6 +3372,105 @@ class Task(TaskBase):
 
         return _IterTask(collection, self, unit, ndigits, total)
 
+    def iter_time(
+        self,
+        duration: float | datetime.timedelta,
+        /,
+        *,
+        interval: float | datetime.timedelta = 0.1,
+        unit: str = "s",
+        ndigits: int = 0,
+    ) -> _t.Iterable[datetime.timedelta]:
+        """
+        Iterate while updating the task's progress on a fixed time interval.
+
+        On each iteration, sleeps until the next ``interval``-aligned tick
+        relative to the start of the loop, reports progress as the elapsed
+        time toward `duration`, and yields the elapsed
+        :class:`~datetime.timedelta`. The loop exits once `duration` has
+        elapsed; the final yielded value is exactly `duration` (the last
+        tick is clamped to the requested duration).
+
+        :param duration:
+            total time to iterate for, either as seconds (:class:`float`)
+            or as a :class:`~datetime.timedelta`.
+        :param interval:
+            time between ticks, either as seconds (:class:`float`) or
+            as a :class:`~datetime.timedelta`. Must be positive.
+        :param unit:
+            unit of measurement for progress display. Default is ``"s"``.
+        :param ndigits:
+            number of digits to display after the decimal point in the
+            progress readout. Default is ``0``.
+        :returns:
+            an iterable of elapsed :class:`~datetime.timedelta` values.
+        :raises ValueError:
+            if `interval` is not positive.
+        :example:
+            .. skip: next
+
+            .. code-block:: python
+
+                with yuio.io.Task("Waiting for service") as task:
+                    for _ in task.iter_time(30, interval=0.5):
+                        if service_is_ready():
+                            break
+
+        Ticks are aligned to wall-clock time relative to the loop's start:
+        if the body of one iteration runs longer than `interval`, the next
+        tick fires at the next wall-clock-aligned moment rather than
+        immediately, and intermediate ticks are skipped (no rapid catch-up
+        yields). This keeps progress meaningful even when the loop body
+        is slow or jitters.
+
+        """
+
+        return _iter_time(self, duration, interval, unit, ndigits)
+
+    def async_iter_time(
+        self,
+        duration: float | datetime.timedelta,
+        /,
+        *,
+        interval: float | datetime.timedelta = 0.1,
+        unit: str = "s",
+        ndigits: int = 0,
+    ) -> _t.AsyncIterable[datetime.timedelta]:
+        """
+        Asynchronous version of :meth:`~Task.iter_time`.
+
+        Like :meth:`~Task.iter_time`, but uses :func:`asyncio.sleep` so the
+        event loop can run other tasks between ticks. Iterate with
+        ``async for``:
+
+        .. skip: next
+
+        .. code-block:: python
+
+            async def main():
+                with yuio.io.Task("Polling") as task:
+                    async for _ in task.async_iter_time(30, interval=0.5):
+                        if await poll():
+                            break
+
+        :param duration:
+            total time to iterate for.
+        :param interval:
+            time between ticks. Must be positive.
+        :param unit:
+            unit of measurement for progress display.
+        :param ndigits:
+            number of digits to display after the decimal point in the
+            progress readout. Default is ``0``.
+        :returns:
+            an async iterable of elapsed :class:`~datetime.timedelta` values.
+        :raises ValueError:
+            if `interval` is not positive.
+
+        """
+
+        return _async_iter_time(self, duration, interval, unit, ndigits)
+
     def comment(self, comment: str | None, /, *args):
         """
         Set a comment for a task.
@@ -3455,6 +3636,184 @@ class Task(TaskBase):
 
     def _get_priority(self) -> int:
         return 1 if self._widget.status is yuio.widget.Task.Status.RUNNING else 0
+
+
+@_t.overload
+def wait(
+    duration: float | datetime.timedelta,
+    /,
+    msg: _t.LiteralString = "Waiting",
+    *args,
+    interval: float | datetime.timedelta = 0.1,
+    unit: str = "s",
+    ndigits: int = 0,
+    comment: str | None = None,
+    persistent: bool = False,
+    initial_status: Task.Status = yuio.widget.Task.Status.RUNNING,
+    parent: TaskBase | None | yuio.Missing = yuio.MISSING,
+) -> None: ...
+@_t.overload
+def wait(
+    duration: float | datetime.timedelta,
+    /,
+    msg: str = "Waiting",
+    *,
+    interval: float | datetime.timedelta = 0.1,
+    unit: str = "s",
+    ndigits: int = 0,
+    comment: str | None = None,
+    persistent: bool = False,
+    initial_status: Task.Status = yuio.widget.Task.Status.RUNNING,
+    parent: TaskBase | None | yuio.Missing = yuio.MISSING,
+) -> None: ...
+def wait(
+    duration: float | datetime.timedelta,
+    /,
+    msg: str = "Waiting",
+    *args,
+    interval: float | datetime.timedelta = 0.1,
+    unit: str = "s",
+    ndigits: int = 0,
+    comment: str | None = None,
+    persistent: bool = False,
+    initial_status: Task.Status = yuio.widget.Task.Status.RUNNING,
+    parent: TaskBase | None | yuio.Missing = yuio.MISSING,
+) -> None:
+    """wait(duration: float | datetime.timedelta, /, msg: typing.LiteralString = "Waiting", *args, interval: float | datetime.timedelta = 0.1, unit: str = "s", ndigits: int = 0, comment: str | None = None, persistent: bool = False, initial_status: Task.Status = Task.Status.RUNNING, parent: Task | None = None)
+    wait(duration: float | datetime.timedelta, /, msg: str = "Waiting", *, interval: float | datetime.timedelta = 0.1, unit: str = "s", ndigits: int = 0, comment: str | None = None, persistent: bool = False, initial_status: Task.Status = Task.Status.RUNNING, parent: Task | None = None)
+
+    Show a :class:`Task` and block for `duration`, updating the progress
+    bar every `interval` seconds.
+
+    Equivalent to:
+
+    .. skip: next
+
+    .. code-block:: python
+
+        with yuio.io.Task(msg, *args, ...) as task:
+            for _ in task.iter_time(duration, interval=interval, unit=unit):
+                pass
+
+    :param duration:
+        total time to wait, either as seconds (:class:`float`) or as a
+        :class:`~datetime.timedelta`.
+    :param msg:
+        task heading. Defaults to ``"Waiting"``.
+    :param args:
+        arguments for ``%``\\ -formatting the task heading.
+    :param interval:
+        time between progress updates. Must be positive.
+    :param unit:
+        unit of measurement for progress display.
+    :param ndigits:
+        number of digits to display after the decimal point in the
+        progress readout. Default is ``0``.
+    :param comment:
+        initial comment for the task.
+    :param persistent:
+        whether to keep showing this task after it finishes.
+    :param initial_status:
+        initial status of the task.
+    :param parent:
+        parent task. If omitted, auto-attaches to whatever
+        :func:`current_task` returns at construction time.
+    :example:
+        .. skip: next
+
+        .. code-block:: python
+
+            yuio.io.wait(5)
+            yuio.io.wait(5, "Cooling down")
+
+    """
+
+    with Task(
+        msg,
+        *args,
+        comment=comment,
+        persistent=persistent,
+        initial_status=initial_status,
+        parent=parent,
+    ) as task:
+        for _ in task.iter_time(
+            duration, interval=interval, unit=unit, ndigits=ndigits
+        ):
+            pass
+
+
+@_t.overload
+async def async_wait(
+    duration: float | datetime.timedelta,
+    /,
+    msg: _t.LiteralString = "Waiting",
+    *args,
+    interval: float | datetime.timedelta = 0.1,
+    unit: str = "s",
+    ndigits: int = 0,
+    comment: str | None = None,
+    persistent: bool = False,
+    initial_status: Task.Status = yuio.widget.Task.Status.RUNNING,
+    parent: TaskBase | None | yuio.Missing = yuio.MISSING,
+) -> None: ...
+@_t.overload
+async def async_wait(
+    duration: float | datetime.timedelta,
+    /,
+    msg: str = "Waiting",
+    *,
+    interval: float | datetime.timedelta = 0.1,
+    unit: str = "s",
+    ndigits: int = 0,
+    comment: str | None = None,
+    persistent: bool = False,
+    initial_status: Task.Status = yuio.widget.Task.Status.RUNNING,
+    parent: TaskBase | None | yuio.Missing = yuio.MISSING,
+) -> None: ...
+async def async_wait(
+    duration: float | datetime.timedelta,
+    /,
+    msg: str = "Waiting",
+    *args,
+    interval: float | datetime.timedelta = 0.1,
+    unit: str = "s",
+    ndigits: int = 0,
+    comment: str | None = None,
+    persistent: bool = False,
+    initial_status: Task.Status = yuio.widget.Task.Status.RUNNING,
+    parent: TaskBase | None | yuio.Missing = yuio.MISSING,
+) -> None:
+    """async_wait(duration: float | datetime.timedelta, /, msg: typing.LiteralString = "Waiting", *args, interval: float | datetime.timedelta = 0.1, unit: str = "s", ndigits: int = 0, comment: str | None = None, persistent: bool = False, initial_status: Task.Status = Task.Status.RUNNING, parent: Task | None = None)
+    async_wait(duration: float | datetime.timedelta, /, msg: str = "Waiting", *, interval: float | datetime.timedelta = 0.1, unit: str = "s", ndigits: int = 0, comment: str | None = None, persistent: bool = False, initial_status: Task.Status = Task.Status.RUNNING, parent: Task | None = None)
+
+    Asynchronous version of :func:`wait`.
+
+    Equivalent to:
+
+    .. skip: next
+
+    .. code-block:: python
+
+        with yuio.io.Task(msg, *args, ...) as task:
+            async for _ in task.async_iter_time(duration, interval=interval, unit=unit):
+                pass
+
+    Accepts the same arguments as :func:`wait`.
+
+    """
+
+    with Task(
+        msg,
+        *args,
+        comment=comment,
+        persistent=persistent,
+        initial_status=initial_status,
+        parent=parent,
+    ) as task:
+        async for _ in task.async_iter_time(
+            duration, interval=interval, unit=unit, ndigits=ndigits
+        ):
+            pass
 
 
 class _TaskTree(yuio.widget.Widget[_t.Never]):

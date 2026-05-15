@@ -16,6 +16,8 @@ and run `poe lint` to replace:
 
 - ✨ Added `total` parameter to `yuio.io.Task.iter`, allowing its usage with
   unsized iterators. Helpful when used with `as_completed`-like functions.
+- ✨ Added utilities for displaying progress while sleeping or polling with
+  timeout.
 - 🔧 Tasks now automatically pick up parents, no need to thread parent task
   through layers of functions.
 - 🔧 Sub-tasks are now non-persistent by default.

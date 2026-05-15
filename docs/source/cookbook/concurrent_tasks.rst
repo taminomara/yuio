@@ -130,6 +130,68 @@ auto-attaches to whichever task was current at the gather site:
         explicitly.
 
 
+Polling and bounded waits
+-------------------------
+
+Sometimes you just need to wait — either for a fixed duration, or until
+some external condition becomes true (with a timeout). Yuio offers a few
+helpers for these patterns.
+
+The simplest case is a fixed-duration wait that shows progress to the
+user. :func:`yuio.io.wait` (and its asyncio sibling
+:func:`yuio.io.async_wait`) creates a task, drives the progress bar to
+the requested duration, then exits:
+
+.. skip: next
+
+.. code-block:: python
+
+    yuio.io.wait(5)                       # default heading: "Waiting"
+    yuio.io.wait(5, "Cooling down")       # custom heading
+
+For the polling-until-ready pattern, use
+:meth:`Task.iter_time() <yuio.io.Task.iter_time>` (or
+:meth:`~yuio.io.Task.async_iter_time`). It yields on a fixed cadence and
+clamps the final tick to your requested timeout, so an ``else`` branch
+runs only when the timeout actually expires:
+
+.. literalinclude:: /../../examples/cookbook/polling.py
+    :language: python
+    :pyobject: wait_for_service_sync
+
+.. code-annotations::
+
+    1.  The :class:`~yuio.io.Task` shows polling progress to the user.
+
+    2.  :meth:`~yuio.io.Task.iter_time` updates progress automatically
+        and yields ticks aligned to wall-clock time.
+
+    3.  If the loop completes without a ``break``, the timeout has
+        elapsed.
+
+The same pattern works in :mod:`asyncio` with
+:meth:`~yuio.io.Task.async_iter_time`:
+
+.. literalinclude:: /../../examples/cookbook/polling.py
+    :language: python
+    :pyobject: wait_for_service_async
+
+.. code-annotations::
+
+    1.  Use ``async for`` with :meth:`~yuio.io.Task.async_iter_time`. It
+        uses :func:`asyncio.sleep` between ticks, so the event loop can
+        run other tasks while you wait.
+
+.. note::
+
+    Ticks are aligned to wall-clock time relative to the loop's start.
+    If the body of one iteration runs longer than the tick interval, the
+    next tick fires at the next aligned moment rather than immediately,
+    and intermediate ticks are skipped — you won't get a burst of
+    rapid catch-up yields after a slow poll. This keeps reported
+    progress meaningful even when the body of the loop jitters.
+
+
 Why threads need the helper but asyncio doesn't
 -----------------------------------------------
 

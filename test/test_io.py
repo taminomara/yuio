@@ -1,5 +1,6 @@
 import asyncio
 import concurrent.futures
+import datetime
 import io
 import sys
 import textwrap
@@ -3785,3 +3786,466 @@ class TestTaskAsync:
             assert yuio.io.current_task() is None
 
         asyncio.run(main())
+
+
+class _FakeClock:
+    """Drives :func:`time.monotonic` and :func:`time.sleep` deterministically.
+
+    ``advance(t)`` simulates `t` seconds of work without sleeping.
+    Patched :func:`time.sleep` calls advance the same clock, so the
+    code under test sees consistent wall-clock progression.
+    """
+
+    def __init__(self):
+        self.now = 0.0
+        self.sleeps: list[float] = []
+
+    def monotonic(self) -> float:
+        return self.now
+
+    def sleep(self, d: float) -> None:
+        if d > 0:
+            self.sleeps.append(d)
+            self.now += d
+
+    def advance(self, d: float) -> None:
+        self.now += d
+
+
+def _install_fake_clock(monkeypatch: pytest.MonkeyPatch) -> _FakeClock:
+    clock = _FakeClock()
+    monkeypatch.setattr("yuio.io.time.monotonic", clock.monotonic)
+    monkeypatch.setattr("yuio.io.time.sleep", clock.sleep)
+    return clock
+
+
+def _install_fake_async_clock(monkeypatch: pytest.MonkeyPatch) -> _FakeClock:
+    clock = _FakeClock()
+    monkeypatch.setattr("yuio.io.time.monotonic", clock.monotonic)
+
+    async def fake_async_sleep(d: float) -> None:
+        clock.sleep(d)
+
+    monkeypatch.setattr("yuio.io.asyncio.sleep", fake_async_sleep)
+    return clock
+
+
+def _approx_seconds(td: datetime.timedelta) -> float:
+    return td.total_seconds()
+
+
+class TestIterTime:
+    def test_basic(self, monkeypatch: pytest.MonkeyPatch):
+        _install_fake_clock(monkeypatch)
+
+        with yuio.io.Task("task") as task:
+            yielded = [td for td in task.iter_time(0.3, interval=0.1)]
+
+        assert [round(_approx_seconds(v), 6) for v in yielded] == [0.1, 0.2, 0.3]
+
+    def test_progress_reported(self, monkeypatch: pytest.MonkeyPatch):
+        _install_fake_clock(monkeypatch)
+
+        # We snapshot the widget's internal progress fraction at each yield.
+        progress_seen: list[float | None] = []
+        with yuio.io.Task("task") as task:
+            for _ in task.iter_time(0.3, interval=0.1):
+                progress_seen.append(task._widget._progress)
+
+        # Three ticks at 0.1, 0.2, 0.3 against total 0.3 -> 1/3, 2/3, 1.0.
+        assert progress_seen == pytest.approx([1 / 3, 2 / 3, 1.0])
+
+    def test_drift_correction(self, monkeypatch: pytest.MonkeyPatch):
+        clock = _install_fake_clock(monkeypatch)
+
+        yielded: list[float] = []
+        wall_at_yield: list[float] = []
+        with yuio.io.Task("task") as task:
+            for v in task.iter_time(0.3, interval=0.1):
+                wall_at_yield.append(clock.now)
+                # Simulate slow body that's still faster than interval.
+                clock.advance(0.02)
+                yielded.append(round(_approx_seconds(v), 6))
+
+        # Three ticks aligned to wall clock: each yield happens at exactly
+        # the tick boundary, not at boundary + N * body_time.
+        assert yielded == [0.1, 0.2, 0.3]
+        assert wall_at_yield == pytest.approx([0.1, 0.2, 0.3])
+        # Without drift correction the total wall would be
+        # duration + N * body_time = 0.3 + 3*0.02 = 0.36. With it, the
+        # only "extra" time is the body call after the final yield.
+        assert clock.now == pytest.approx(0.32)
+
+    def test_clamping(self, monkeypatch: pytest.MonkeyPatch):
+        clock = _install_fake_clock(monkeypatch)
+
+        yielded: list[float] = []
+        with yuio.io.Task("task") as task:
+            for v in task.iter_time(0.3, interval=0.1):
+                clock.advance(0.013)  # Body jitter.
+                yielded.append(_approx_seconds(v))
+
+        # All yielded values should be exact tick boundaries or the final
+        # clamp at duration. None of them should be `0.1 + jitter` etc.
+        for v in yielded:
+            # Allow tiny float artefacts.
+            assert any(abs(v - target) < 1e-9 for target in (0.1, 0.2, 0.3)), (
+                f"{v} is not a clean tick"
+            )
+
+    def test_slow_body_skips(self, monkeypatch: pytest.MonkeyPatch):
+        clock = _install_fake_clock(monkeypatch)
+
+        yielded: list[float] = []
+        with yuio.io.Task("task") as task:
+            for v in task.iter_time(0.5, interval=0.1):
+                clock.advance(0.25)  # Slow body eats 2.5 ticks per iter.
+                yielded.append(round(_approx_seconds(v), 6))
+
+        # First yield: at t=0.1 (no body run yet, just normal sleep).
+        # After yield, body runs 0.25s -> wall t=0.35. Next tick: ceil(0.35/0.1)=4
+        # -> target 0.4. Yields [0.1, 0.4]. After body, wall=0.65. Next
+        # ceil(0.65/0.1)=7 -> target 0.7, but clamped to 0.5 -> yields 0.5
+        # and exits.
+        assert yielded == [0.1, 0.4, 0.5]
+        # Critically: never more than duration/interval = 5 yields.
+        assert len(yielded) <= 5
+
+    def test_final_tick_clamped(self, monkeypatch: pytest.MonkeyPatch):
+        _install_fake_clock(monkeypatch)
+
+        yielded: list[float] = []
+        with yuio.io.Task("task") as task:
+            for v in task.iter_time(0.35, interval=0.1):
+                yielded.append(round(_approx_seconds(v), 6))
+
+        assert yielded == [0.1, 0.2, 0.3, 0.35]
+
+    def test_break_early(self, monkeypatch: pytest.MonkeyPatch):
+        clock = _install_fake_clock(monkeypatch)
+
+        with yuio.io.Task("task") as task:
+            for v in task.iter_time(10.0, interval=0.1):
+                break
+        # Only one sleep should have been issued (the first tick).
+        assert clock.sleeps == [0.1]
+        # Task should have exited cleanly with DONE status.
+        assert task._widget.status == yuio.widget.Task.Status.DONE
+
+    def test_duration_zero(self, monkeypatch: pytest.MonkeyPatch):
+        clock = _install_fake_clock(monkeypatch)
+
+        with yuio.io.Task("task") as task:
+            yielded = list(task.iter_time(0, interval=0.1))
+
+        assert yielded == []
+        assert clock.sleeps == []
+
+    def test_accepts_timedelta(self, monkeypatch: pytest.MonkeyPatch):
+        _install_fake_clock(monkeypatch)
+
+        with yuio.io.Task("task") as task:
+            yielded = list(
+                task.iter_time(
+                    datetime.timedelta(seconds=0.3),
+                    interval=datetime.timedelta(milliseconds=100),
+                )
+            )
+
+        assert [round(_approx_seconds(v), 6) for v in yielded] == [0.1, 0.2, 0.3]
+
+    def test_invalid_interval_zero(self, monkeypatch: pytest.MonkeyPatch):
+        _install_fake_clock(monkeypatch)
+
+        with yuio.io.Task("task") as task:
+            with pytest.raises(ValueError, match="interval must be positive"):
+                next(iter(task.iter_time(1.0, interval=0)))
+
+    def test_invalid_interval_negative(self, monkeypatch: pytest.MonkeyPatch):
+        _install_fake_clock(monkeypatch)
+
+        with yuio.io.Task("task") as task:
+            with pytest.raises(ValueError, match="interval must be positive"):
+                next(iter(task.iter_time(1.0, interval=-0.1)))
+
+    def test_current_task(self, monkeypatch: pytest.MonkeyPatch):
+        _install_fake_clock(monkeypatch)
+
+        seen: list[yuio.io.TaskBase | None] = []
+        with yuio.io.Task("task") as task:
+            for _ in task.iter_time(0.2, interval=0.1):
+                seen.append(yuio.io.current_task())
+
+        assert all(s is task for s in seen)
+        assert len(seen) == 2
+
+
+class TestAsyncIterTime:
+    def _run(self, coro):
+        return asyncio.run(coro)
+
+    def test_basic(self, monkeypatch: pytest.MonkeyPatch):
+        _install_fake_async_clock(monkeypatch)
+
+        async def main():
+            yielded = []
+            with yuio.io.Task("task") as task:
+                async for v in task.async_iter_time(0.3, interval=0.1):
+                    yielded.append(round(_approx_seconds(v), 6))
+            return yielded
+
+        assert self._run(main()) == [0.1, 0.2, 0.3]
+
+    def test_drift_correction(self, monkeypatch: pytest.MonkeyPatch):
+        clock = _install_fake_async_clock(monkeypatch)
+        wall_at_yield: list[float] = []
+
+        async def main():
+            yielded = []
+            with yuio.io.Task("task") as task:
+                async for v in task.async_iter_time(0.3, interval=0.1):
+                    wall_at_yield.append(clock.now)
+                    clock.advance(0.02)
+                    yielded.append(round(_approx_seconds(v), 6))
+            return yielded
+
+        assert self._run(main()) == [0.1, 0.2, 0.3]
+        assert wall_at_yield == pytest.approx([0.1, 0.2, 0.3])
+        assert clock.now == pytest.approx(0.32)
+
+    def test_slow_body_skips(self, monkeypatch: pytest.MonkeyPatch):
+        clock = _install_fake_async_clock(monkeypatch)
+
+        async def main():
+            yielded = []
+            with yuio.io.Task("task") as task:
+                async for v in task.async_iter_time(0.5, interval=0.1):
+                    clock.advance(0.25)
+                    yielded.append(round(_approx_seconds(v), 6))
+            return yielded
+
+        assert self._run(main()) == [0.1, 0.4, 0.5]
+
+    def test_final_tick_clamped(self, monkeypatch: pytest.MonkeyPatch):
+        _install_fake_async_clock(monkeypatch)
+
+        async def main():
+            yielded = []
+            with yuio.io.Task("task") as task:
+                async for v in task.async_iter_time(0.35, interval=0.1):
+                    yielded.append(round(_approx_seconds(v), 6))
+            return yielded
+
+        assert self._run(main()) == [0.1, 0.2, 0.3, 0.35]
+
+    def test_break_early(self, monkeypatch: pytest.MonkeyPatch):
+        clock = _install_fake_async_clock(monkeypatch)
+
+        async def main():
+            with yuio.io.Task("task") as task:
+                async for _ in task.async_iter_time(10.0, interval=0.1):
+                    break
+            return task
+
+        task = self._run(main())
+        assert clock.sleeps == [0.1]
+        assert task._widget.status == yuio.widget.Task.Status.DONE
+
+    def test_accepts_timedelta(self, monkeypatch: pytest.MonkeyPatch):
+        _install_fake_async_clock(monkeypatch)
+
+        async def main():
+            yielded = []
+            with yuio.io.Task("task") as task:
+                async for v in task.async_iter_time(
+                    datetime.timedelta(seconds=0.3),
+                    interval=datetime.timedelta(milliseconds=100),
+                ):
+                    yielded.append(round(_approx_seconds(v), 6))
+            return yielded
+
+        assert self._run(main()) == [0.1, 0.2, 0.3]
+
+    def test_duration_zero(self, monkeypatch: pytest.MonkeyPatch):
+        clock = _install_fake_async_clock(monkeypatch)
+
+        async def main():
+            yielded = []
+            with yuio.io.Task("task") as task:
+                async for v in task.async_iter_time(0, interval=0.1):
+                    yielded.append(v)
+            return yielded
+
+        assert self._run(main()) == []
+        assert clock.sleeps == []
+
+    def test_invalid_interval(self, monkeypatch: pytest.MonkeyPatch):
+        _install_fake_async_clock(monkeypatch)
+
+        async def main():
+            with yuio.io.Task("task") as task:
+                with pytest.raises(ValueError, match="interval must be positive"):
+                    async for _ in task.async_iter_time(1.0, interval=0):
+                        pass
+
+        self._run(main())
+
+
+class TestWait:
+    def test_creates_task(self, monkeypatch: pytest.MonkeyPatch):
+        _install_fake_clock(monkeypatch)
+
+        seen: list[yuio.io.TaskBase | None] = []
+        original_iter_time = yuio.io.Task.iter_time
+
+        def spy_iter_time(self, *args, **kwargs):
+            seen.append(yuio.io.current_task())
+            yield from original_iter_time(self, *args, **kwargs)
+
+        monkeypatch.setattr("yuio.io.Task.iter_time", spy_iter_time)
+        yuio.io.wait(0.1)
+        assert len(seen) == 1
+        assert seen[0] is not None
+        assert isinstance(seen[0], yuio.io.Task)
+
+    def test_auto_nests(self, monkeypatch: pytest.MonkeyPatch):
+        _install_fake_clock(monkeypatch)
+
+        with yuio.io.Task("outer") as outer:
+            captured: list[yuio.io.TaskBase | None] = []
+
+            original_iter_time = yuio.io.Task.iter_time
+
+            def spy_iter_time(self, *args, **kwargs):
+                # Record this wait-task's parent.
+                captured.append(self._get_parent())
+                yield from original_iter_time(self, *args, **kwargs)
+
+            monkeypatch.setattr("yuio.io.Task.iter_time", spy_iter_time)
+            yuio.io.wait(0.1)
+
+        assert captured == [outer]
+
+    def test_message_default(self, monkeypatch: pytest.MonkeyPatch):
+        _install_fake_clock(monkeypatch)
+
+        captured: list[str] = []
+        original_init = yuio.io.Task.__init__
+
+        def spy_init(self, msg, *args, **kwargs):
+            captured.append(msg)
+            original_init(self, msg, *args, **kwargs)
+
+        monkeypatch.setattr("yuio.io.Task.__init__", spy_init)
+        yuio.io.wait(0.1)
+        assert captured == ["Waiting"]
+
+    def test_message_format(self, monkeypatch: pytest.MonkeyPatch):
+        _install_fake_clock(monkeypatch)
+
+        captured: list[tuple[str, tuple]] = []
+        original_init = yuio.io.Task.__init__
+
+        def spy_init(self, msg, *args, **kwargs):
+            captured.append((msg, args))
+            original_init(self, msg, *args, **kwargs)
+
+        monkeypatch.setattr("yuio.io.Task.__init__", spy_init)
+        yuio.io.wait(0.1, "Cooling `%s`", "down")
+        assert captured == [("Cooling `%s`", ("down",))]
+
+    def test_passes_task_kwargs(self, monkeypatch: pytest.MonkeyPatch):
+        _install_fake_clock(monkeypatch)
+
+        captured: dict = {}
+        original_init = yuio.io.Task.__init__
+
+        def spy_init(self, msg, *args, **kwargs):
+            captured.update(kwargs)
+            original_init(self, msg, *args, **kwargs)
+
+        monkeypatch.setattr("yuio.io.Task.__init__", spy_init)
+        yuio.io.wait(0.1, "Hi", persistent=True, comment="cm", parent=None)
+        assert captured["persistent"] is True
+        assert captured["comment"] == "cm"
+        assert captured["parent"] is None
+
+    def test_blocks_for_duration(self, monkeypatch: pytest.MonkeyPatch):
+        clock = _install_fake_clock(monkeypatch)
+        start = clock.now
+        yuio.io.wait(0.5, interval=0.1)
+        assert clock.now - start == pytest.approx(0.5)
+
+
+class TestAsyncWait:
+    def _run(self, coro):
+        return asyncio.run(coro)
+
+    def test_creates_task(self, monkeypatch: pytest.MonkeyPatch):
+        _install_fake_async_clock(monkeypatch)
+
+        seen: list[yuio.io.TaskBase | None] = []
+        original = yuio.io.Task.async_iter_time
+
+        async def spy(self, *args, **kwargs):
+            seen.append(yuio.io.current_task())
+            async for v in original(self, *args, **kwargs):
+                yield v
+
+        monkeypatch.setattr("yuio.io.Task.async_iter_time", spy)
+
+        async def main():
+            await yuio.io.async_wait(0.1)
+
+        self._run(main())
+        assert len(seen) == 1
+        assert isinstance(seen[0], yuio.io.Task)
+
+    def test_auto_nests(self, monkeypatch: pytest.MonkeyPatch):
+        _install_fake_async_clock(monkeypatch)
+
+        captured: list[yuio.io.TaskBase | None] = []
+        original = yuio.io.Task.async_iter_time
+
+        async def spy(self, *args, **kwargs):
+            captured.append(self._get_parent())
+            async for v in original(self, *args, **kwargs):
+                yield v
+
+        monkeypatch.setattr("yuio.io.Task.async_iter_time", spy)
+
+        async def main():
+            with yuio.io.Task("outer") as outer:
+                await yuio.io.async_wait(0.1)
+            return outer
+
+        outer = self._run(main())
+        assert captured == [outer]
+
+    def test_message_format(self, monkeypatch: pytest.MonkeyPatch):
+        _install_fake_async_clock(monkeypatch)
+
+        captured: list[tuple[str, tuple]] = []
+        original_init = yuio.io.Task.__init__
+
+        def spy_init(self, msg, *args, **kwargs):
+            captured.append((msg, args))
+            original_init(self, msg, *args, **kwargs)
+
+        monkeypatch.setattr("yuio.io.Task.__init__", spy_init)
+
+        async def main():
+            await yuio.io.async_wait(0.1, "Cooling `%s`", "down")
+
+        self._run(main())
+        assert captured == [("Cooling `%s`", ("down",))]
+
+    def test_blocks_for_duration(self, monkeypatch: pytest.MonkeyPatch):
+        clock = _install_fake_async_clock(monkeypatch)
+        start = clock.now
+
+        async def main():
+            await yuio.io.async_wait(0.5, interval=0.1)
+
+        self._run(main())
+        assert clock.now - start == pytest.approx(0.5)
