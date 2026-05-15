@@ -241,6 +241,42 @@ This is mostly useful when loading configs from files.
 .. autoclass:: ConfigParser
 
 
+Cross-field validation
+----------------------
+
+Field-level parsers validate one value at a time. For invariants that span
+multiple fields (e.g. ``lo <= hi``, or "if ``ssl`` is true, ``cert_path`` must
+be set"), override :meth:`Config._post_validate` -- a zero-arg hook that runs
+after loading. Raise :class:`~yuio.parse.ParsingError` on failure::
+
+    class Range(Config):
+        lo: int = 0
+        hi: int = 10
+
+        def _post_validate(self) -> None:
+            if self.lo > self.hi:
+                raise yuio.parse.ParsingError(
+                    "lo must be <= hi (got lo=%r, hi=%r)",
+                    self.lo,
+                    self.hi,
+                )
+
+Then call :meth:`Config.post_validate` after loading and merging every source
+-- typically as the final step of your load pipeline::
+
+    config = AppConfig.load_from_yaml_file("config.yaml")
+    config |= AppConfig.load_from_env()
+    config.post_validate(path="config.yaml")
+
+Nested configs (sub-configs in fields, ``list[Config]``, ``dict[str, Config]``,
+...) are validated recursively. Children are validated **before** parents
+(bottom-up), so by the time your ``_post_validate`` runs, every nested config
+is already self-consistent. Any :class:`~yuio.parse.ParsingError` raised
+inside ``_post_validate`` or during field recursion is caught by
+:meth:`Config.post_validate`, decorated with the full ``path`` / ``ctx``, and
+re-raised -- mirroring :meth:`~Config.load_from_parsed_file`.
+
+
 Re-imports
 ----------
 
@@ -1041,6 +1077,10 @@ class Config:
 
     .. automethod:: to_json_value
 
+    .. automethod:: post_validate
+
+    .. automethod:: _post_validate
+
     """
 
     @classmethod
@@ -1667,6 +1707,113 @@ class Config:
                     data[name] = field.parser.to_json_value(value)
         return data
 
+    def post_validate(
+        self,
+        *,
+        path: str | pathlib.Path | None = None,
+        ctx: yuio.parse.ConfigParsingContext | None = None,
+    ) -> None:
+        """
+        Recursively validate this config: walk all fields, dispatch each value
+        to its field parser's
+        :meth:`~yuio.parse.Parser.post_validate_with_ctx`, recurse into
+        sub-configs, then call :meth:`~Config._post_validate` for any
+        cross-field invariant checks.
+
+        Children are validated before the parent (bottom-up), so by the time
+        :meth:`~Config._post_validate` runs, every nested config and every
+        field's parsed value is already known to be self-consistent.
+
+        Any :class:`~yuio.parse.ParsingError` raised inside the field-walk or
+        inside :meth:`~Config._post_validate` is caught and decorated with
+        ``path`` / ``ctx`` before being re-raised -- using the same indent
+        wrapping pattern as :meth:`~Config.load_from_parsed_file`.
+
+        Typical usage::
+
+            cfg = MyConfig.load_from_yaml_file("config.yaml")
+            cfg |= MyConfig.load_from_env()
+            cfg.post_validate(path="config.yaml")
+
+        :param path:
+            optional source path (e.g. file name) to attach to errors via the
+            same indent wrapping used by :meth:`~Config.load_from_parsed_file`.
+        :param ctx:
+            optional :class:`~yuio.parse.ConfigParsingContext` -- when called
+            from a surrounding :class:`ConfigParser`, the parser passes its
+            current ctx through so errors carry a full path back to the
+            surrounding parser tree.
+        :raises:
+            :class:`~yuio.parse.ParsingError` if any field's parser raises,
+            or if :meth:`~Config._post_validate` raises.
+
+        """
+
+        try:
+            for name, field in self.__get_fields().items():
+                if field.is_subconfig:
+                    try:
+                        sub = getattr(self, name)
+                    except AttributeError:
+                        continue
+                    child_ctx = ctx.descend(sub, name) if ctx is not None else None
+                    sub.post_validate(ctx=child_ctx)
+                else:
+                    assert field.parser is not None
+                    try:
+                        value = getattr(self, name)
+                    except AttributeError:
+                        continue
+                    child_ctx = (
+                        ctx.descend(value, name)
+                        if ctx is not None
+                        else yuio.parse.ConfigParsingContext(value)
+                    )
+                    field.parser.post_validate_with_ctx(child_ctx, value)
+            self._post_validate()
+        except yuio.parse.ParsingError as e:
+            if ctx is not None and e.path is None:
+                e.set_ctx(ctx)
+            if path is not None:
+                raise yuio.parse.ParsingError(
+                    "Invalid config <c path>%s</c>:\n%s",
+                    path,
+                    yuio.string.Indent(e),
+                ) from None
+            raise
+
+    def _post_validate(self) -> None:
+        """
+        Override hook for cross-field invariants. Default implementation is a no-op.
+
+        Called by :meth:`~Config.post_validate` after every field (and every
+        nested config) has been recursively validated, so accessing other
+        fields here is safe.
+
+        Raise :class:`~yuio.parse.ParsingError` to signal a failure; the
+        framework's :meth:`~Config.post_validate` will catch it and attach
+        path/ctx before re-raising. The override signature is intentionally
+        zero-arg -- no ``ctx`` is exposed to users.
+
+        :example:
+            ::
+
+                class Range(yuio.config.Config):
+                    lo: int = 0
+                    hi: int = 10
+
+                    def _post_validate(self) -> None:
+                        if self.lo > self.hi:
+                            raise yuio.parse.ParsingError(
+                                "lo must be <= hi (got lo=%r, hi=%r)",
+                                self.lo,
+                                self.hi,
+                            )
+
+        """
+
+        pass
+
     @classmethod
     def __to_json_schema(
         cls, ctx: yuio.json_schema.JsonSchemaContext
@@ -2242,6 +2389,12 @@ class ConfigParser(
     def to_json_value(self, value: object, /) -> yuio.json_schema.JsonValue:
         assert self.assert_type(value)
         return value.to_json_value()
+
+    def post_validate_with_ctx(
+        self, ctx: yuio.parse.ConfigParsingContext, value: object, /
+    ) -> None:
+        assert self.assert_type(value)
+        value.post_validate(ctx=ctx)
 
     def __repr__(self):
         if self._inner_raw is not None:

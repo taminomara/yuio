@@ -254,3 +254,52 @@ You can also disable prefixing by using :func:`yuio.config.inline <yuio.app.inli
     class AppConfig(yuio.config.Config):
         #: Executor options.
         executor: ExecutorConfig = yuio.config.inline()
+
+
+Cross-field validation
+----------------------
+
+Field-level parsers handle one value at a time -- type, range, regex. But some
+invariants span multiple fields: "``lo`` must be ``<=`` ``hi``", "if ``ssl`` is
+true, ``cert_path`` must be set". These can't be expressed in a field's type.
+
+For these cases, override :meth:`~yuio.config.Config._post_validate` on your
+config class. Inside, check whatever invariants span fields, and raise
+:class:`~yuio.parse.ParsingError` on failure:
+
+.. code-block:: python
+
+    class Range(yuio.config.Config):
+        lo: int = 0
+        hi: int = 10
+
+        def _post_validate(self) -> None:
+            if self.lo > self.hi:
+                raise yuio.parse.ParsingError(
+                    "lo must be <= hi (got lo=%r, hi=%r)",
+                    self.lo, self.hi,
+                )
+
+The ``_post_validate`` override runs when you call
+:meth:`~yuio.config.Config.post_validate` on the merged config -- typically as
+the final step of your load pipeline:
+
+.. skip: next
+
+.. code-block:: python
+
+    cfg = Range.load_from_yaml_file("config.yaml")
+    cfg |= Range.load_from_env(prefix="MYAPP")
+    cfg.post_validate(path="config.yaml")
+
+It is intentionally separate from loading: the load methods produce partial
+configs, and you don't want cross-field checks failing until you have the final
+merged result.
+
+Nested validation works automatically. Sub-configs in fields, ``list[MyConfig]``,
+``dict[str, MyConfig]`` -- all of them get validated automatically.
+:class:`~yuio.config.ConfigParser` passes the parsing context through to each
+nested :meth:`~yuio.config.Config.post_validate`, so when an error is raised,
+the framework attaches a path like ``items[2]`` pointing at the offending
+element. Children are validated **before** parents (bottom-up), so by the time
+your ``_post_validate`` runs, every nested config is already self-consistent.

@@ -18,6 +18,7 @@ and run `poe lint` to replace:
   unsized iterators. Helpful when used with `as_completed`-like functions.
 - ✨ Added utilities for displaying progress while sleeping or polling with
   timeout.
+- ✨ Added post-validate method for config for cross-field validation.
 - 🔧 Tasks now automatically pick up parents, no need to thread parent task
   through layers of functions.
 - 🔧 Sub-tasks are now non-persistent by default.

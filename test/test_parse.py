@@ -16,6 +16,7 @@ import yuio.parse
 import yuio.secret
 import yuio.widget
 
+import typing
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -3291,3 +3292,484 @@ class TestSecret:
             match=r"^In \$\[1\]:\n  Expected int, got str$",
         ):
             parser.parse_config([10, "xxx", 12])
+
+
+class TestPostValidateNoStrandedAbstracts:
+    def test_no_parser_subclass_is_abstract_for_post_validate(self):
+        import inspect
+
+        import yuio.config
+        import yuio.git
+        import yuio.parse
+
+        stranded = []
+        for mod in (yuio.parse, yuio.config, yuio.git):
+            for _name, obj in inspect.getmembers(mod, inspect.isclass):
+                if not issubclass(obj, yuio.parse.Parser):
+                    continue
+                abstracts = getattr(obj, "__abstractmethods__", ())
+                # Skip abstract bases (still abstract on the structural
+                # parse_config_with_ctx); we only care about concrete leaves
+                # that should be instantiable but are stranded on
+                # post_validate_with_ctx alone.
+                if "parse_config_with_ctx" in abstracts:
+                    continue
+                if "post_validate_with_ctx" in abstracts:
+                    stranded.append(f"{obj.__module__}.{obj.__qualname__}")
+        assert stranded == [], f"abstract leaves: {stranded}"
+
+
+class TestMapPostValidate:
+    def test_uses_rev_to_invert(self):
+        # Map's _rev is called and the inner sees the un-mapped value.
+        seen: list[object] = []
+
+        class Capture(yuio.parse.ValueParser[int]):
+            def __init__(self):
+                super().__init__(int)
+
+            def parse_with_ctx(self, ctx, /) -> int:
+                return int(ctx.value)
+
+            def parse_config_with_ctx(self, ctx, /) -> int:
+                return int(ctx.value)  # type: ignore[arg-type]
+
+            def to_json_schema(self, ctx, /):
+                return yuio.json_schema.Integer()
+
+            def to_json_value(self, value, /):
+                return value  # type: ignore[return-value]
+
+            def post_validate_with_ctx(self, ctx, value, /):
+                seen.append(value)
+
+        # Map: parsed value = inner_value * 2; rev = value // 2
+        parser = yuio.parse.Map(Capture(), lambda x: x * 2, lambda x: x // 2)
+        parser.post_validate(20)
+        # Map.post_validate_with_ctx invokes _rev(20) = 10, passes 10 to inner.
+        assert seen == [10]
+
+    def test_rev_none_passes_value_through(self):
+        # Map without rev: value passed to inner as-is.
+        seen: list[object] = []
+
+        class Capture(yuio.parse.ValueParser[int]):
+            def __init__(self):
+                super().__init__(int)
+
+            def parse_with_ctx(self, ctx, /) -> int:
+                return int(ctx.value)
+
+            def parse_config_with_ctx(self, ctx, /) -> int:
+                return int(ctx.value)  # type: ignore[arg-type]
+
+            def to_json_schema(self, ctx, /):
+                return yuio.json_schema.Integer()
+
+            def to_json_value(self, value, /):
+                return value  # type: ignore[return-value]
+
+            def post_validate_with_ctx(self, ctx, value, /):
+                seen.append(value)
+
+        parser = yuio.parse.Map(Capture(), lambda x: x * 2)
+        parser.post_validate(20)
+        # Map has no rev -> passes the outer value (20) directly to inner's
+        # post_validate.
+        assert seen == [20]
+
+
+class _IntLeaf(yuio.parse.ValueParser[int]):
+    """Test-only Int leaf with a no-op post_validate_with_ctx override.
+
+    Used by Phase 2 tests where the real Int still lacks the ValueParser default
+    (added in Phase 3). After Phase 3 lands the ValueParser default we can keep
+    using this helper or migrate tests to plain Int.
+    """
+
+    def __init__(self):
+        super().__init__(int)
+
+    def parse_with_ctx(self, ctx, /) -> int:
+        return int(ctx.value)
+
+    def parse_config_with_ctx(self, ctx, /) -> int:
+        if not isinstance(ctx.value, int) or isinstance(ctx.value, bool):
+            raise yuio.parse.ParsingError.type_mismatch(ctx.value, int, ctx=ctx)
+        return ctx.value
+
+    def to_json_schema(self, ctx, /):
+        return yuio.json_schema.Integer()
+
+    def to_json_value(self, value, /):
+        return value  # type: ignore[return-value]
+
+    def post_validate_with_ctx(self, ctx, value, /):
+        assert self.assert_type(value)
+
+
+class _StrLeaf(yuio.parse.ValueParser[str]):
+    """Test-only Str leaf with a no-op post_validate_with_ctx override."""
+
+    def __init__(self):
+        super().__init__(str)
+
+    def parse_with_ctx(self, ctx, /) -> str:
+        return ctx.value
+
+    def parse_config_with_ctx(self, ctx, /) -> str:
+        if not isinstance(ctx.value, str):
+            raise yuio.parse.ParsingError.type_mismatch(ctx.value, str, ctx=ctx)
+        return ctx.value
+
+    def to_json_schema(self, ctx, /):
+        return yuio.json_schema.String()
+
+    def to_json_value(self, value, /):
+        return value  # type: ignore[return-value]
+
+    def post_validate_with_ctx(self, ctx, value, /):
+        assert self.assert_type(value)
+
+
+class TestApplyPostValidate:
+    def test_apply_does_not_re_run_fn(self):
+        n_calls = [0]
+
+        def f(v: int) -> None:
+            n_calls[0] += 1
+
+        parser = yuio.parse.Apply(_IntLeaf(), f)
+        parser.parse_config(10)  # parse-time: should run f once
+        assert n_calls == [1]
+
+        parser.post_validate(10)  # post-validate-time: must NOT re-run f
+        assert n_calls == [1]
+
+    def test_validating_parser_inherits(self):
+        # Confirm ValidatingParser doesn't re-run _validate either.
+        class _V(yuio.parse.ValidatingParser[int]):
+            # `ClassVar` must come from `typing` (not `yuio._typing`) due to
+            # a dataclass bug — dataclass only recognizes `typing.ClassVar`.
+            calls: typing.ClassVar[int] = 0
+
+            def _validate(self, value: int, /) -> None:
+                type(self).calls += 1
+
+        parser = _V(_IntLeaf())
+        parser.parse_config(10)
+        assert _V.calls == 1
+        parser.post_validate(10)
+        assert _V.calls == 1
+
+
+class TestOptionalPostValidate:
+    def test_none_short_circuits(self):
+        called = []
+
+        class _V(yuio.parse.ValidatingParser[int]):
+            def _validate(self, value: int, /) -> None:
+                pass
+
+            def post_validate_with_ctx(self, ctx, value, /):
+                called.append(value)
+
+        parser = yuio.parse.Optional(_V(_IntLeaf()))
+        parser.post_validate(None)
+        assert called == []
+
+    def test_non_none_delegates(self):
+        called = []
+
+        class _V(yuio.parse.ValidatingParser[int]):
+            def _validate(self, value: int, /) -> None:
+                pass
+
+            def post_validate_with_ctx(self, ctx, value, /):
+                called.append(value)
+
+        parser = yuio.parse.Optional(_V(_IntLeaf()))
+        parser.post_validate(5)
+        assert called == [5]
+
+
+class TestUnionPostValidate:
+    def test_dispatches_to_matching_member(self):
+        seen: list[object] = []
+
+        class CaptureInt(yuio.parse.ValueParser[int]):
+            def __init__(self):
+                super().__init__(int)
+
+            def parse_with_ctx(self, ctx, /) -> int:
+                return int(ctx.value)
+
+            def parse_config_with_ctx(self, ctx, /) -> int:
+                if not isinstance(ctx.value, int) or isinstance(ctx.value, bool):
+                    raise yuio.parse.ParsingError.type_mismatch(ctx.value, int, ctx=ctx)
+                return ctx.value
+
+            def to_json_schema(self, ctx, /):
+                return yuio.json_schema.Integer()
+
+            def to_json_value(self, value, /):
+                return value  # type: ignore[return-value]
+
+            def post_validate_with_ctx(self, ctx, value, /):
+                assert self.assert_type(value)
+                seen.append(("int", value))
+
+        class CaptureStr(yuio.parse.ValueParser[str]):
+            def __init__(self):
+                super().__init__(str)
+
+            def parse_with_ctx(self, ctx, /) -> str:
+                return ctx.value
+
+            def parse_config_with_ctx(self, ctx, /) -> str:
+                if not isinstance(ctx.value, str):
+                    raise yuio.parse.ParsingError.type_mismatch(ctx.value, str, ctx=ctx)
+                return ctx.value
+
+            def to_json_schema(self, ctx, /):
+                return yuio.json_schema.String()
+
+            def to_json_value(self, value, /):
+                return value  # type: ignore[return-value]
+
+            def post_validate_with_ctx(self, ctx, value, /):
+                assert self.assert_type(value)
+                seen.append(("str", value))
+
+        parser = yuio.parse.Union(CaptureInt(), CaptureStr())
+        parser.post_validate(42)
+        parser.post_validate("hi")
+        assert seen == [("int", 42), ("str", "hi")]
+
+    def test_unhandled_type_raises(self):
+        parser = yuio.parse.Union(_IntLeaf(), _StrLeaf())
+        with pytest.raises(TypeError):
+            parser.post_validate(3.14)
+
+
+class TestWithMetaPostValidate:
+    def test_delegates(self):
+        called = []
+
+        class _V(yuio.parse.ValidatingParser[int]):
+            def _validate(self, value: int, /) -> None:
+                pass
+
+            def post_validate_with_ctx(self, ctx, value, /):
+                called.append(value)
+
+        parser = yuio.parse.WithMeta(_V(_IntLeaf()), desc="number")
+        parser.post_validate(7)
+        assert called == [7]
+
+
+class TestJsonPostValidate:
+    def test_no_inner_is_noop(self):
+        yuio.parse.Json().post_validate({"any": "value"})
+
+    def test_with_inner_delegates(self):
+        seen = []
+
+        class Cap(yuio.parse.ValidatingParser[int]):
+            def _validate(self, v: int, /) -> None:
+                pass
+
+            def post_validate_with_ctx(self, ctx, value, /):
+                seen.append(value)
+
+        yuio.parse.Json(Cap(_IntLeaf())).post_validate(3)
+        assert seen == [3]
+
+
+class TestSecretPostValidate:
+    def test_error_does_not_leak_value(self):
+        class RaiseInPost(yuio.parse.ValidatingParser[str]):
+            def _validate(self, v: str, /) -> None:
+                pass  # parse-time noop
+
+            def post_validate_with_ctx(self, ctx, value, /):
+                raise yuio.parse.ParsingError(
+                    "leak: %r",
+                    value,
+                    fallback_msg="secret data invalid",
+                )
+
+        parser = yuio.parse.Secret(RaiseInPost(_StrLeaf()))
+        secret_value = parser.parse_config("hunter2")
+        with pytest.raises(yuio.parse.ParsingError) as exc_info:
+            parser.post_validate(secret_value)
+        assert "hunter2" not in str(exc_info.value)
+        assert "secret data invalid" in str(exc_info.value)
+
+
+class TestCollectionPostValidate:
+    def test_list_recurses_with_index_context(self):
+        seen_paths: list[list[tuple[_t.Any, str | None]]] = []
+
+        class Cap(yuio.parse.ValueParser[int]):
+            def __init__(self):
+                super().__init__(int)
+
+            def parse_with_ctx(self, ctx, /) -> int:
+                return int(ctx.value)
+
+            def parse_config_with_ctx(self, ctx, /) -> int:
+                if not isinstance(ctx.value, int) or isinstance(ctx.value, bool):
+                    raise yuio.parse.ParsingError.type_mismatch(ctx.value, int, ctx=ctx)
+                return ctx.value
+
+            def to_json_schema(self, ctx, /):
+                return yuio.json_schema.Integer()
+
+            def to_json_value(self, value, /):
+                return value  # type: ignore[return-value]
+
+            def post_validate_with_ctx(self, ctx, value, /):
+                seen_paths.append(ctx.make_path())
+
+        parser = yuio.parse.List(Cap())
+        parser.post_validate([10, 20, 30])
+        assert seen_paths == [[(0, None)], [(1, None)], [(2, None)]]
+
+    def test_error_in_element_attaches_index_path(self):
+        class Boom(yuio.parse.ValueParser[int]):
+            def __init__(self):
+                super().__init__(int)
+
+            def parse_with_ctx(self, ctx, /) -> int:
+                return int(ctx.value)
+
+            def parse_config_with_ctx(self, ctx, /) -> int:
+                if not isinstance(ctx.value, int) or isinstance(ctx.value, bool):
+                    raise yuio.parse.ParsingError.type_mismatch(ctx.value, int, ctx=ctx)
+                return ctx.value
+
+            def to_json_schema(self, ctx, /):
+                return yuio.json_schema.Integer()
+
+            def to_json_value(self, value, /):
+                return value  # type: ignore[return-value]
+
+            def post_validate_with_ctx(self, ctx, value, /):
+                if value == 99:
+                    raise yuio.parse.ParsingError("nope", ctx=ctx)
+
+        parser = yuio.parse.List(Boom())
+        with pytest.raises(yuio.parse.ParsingError) as exc_info:
+            parser.post_validate([1, 99, 3])
+        assert exc_info.value.path == [(1, None)]
+
+
+class TestTuplePostValidate:
+    def test_zips_parsers_with_items_and_descends_by_index(self):
+        seen: list[tuple[int, list[tuple[_t.Any, str | None]]]] = []
+
+        class CapInt(yuio.parse.ValueParser[int]):
+            def __init__(self):
+                super().__init__(int)
+
+            def parse_with_ctx(self, ctx, /) -> int:
+                return int(ctx.value)
+
+            def parse_config_with_ctx(self, ctx, /) -> int:
+                if not isinstance(ctx.value, int) or isinstance(ctx.value, bool):
+                    raise yuio.parse.ParsingError.type_mismatch(ctx.value, int, ctx=ctx)
+                return ctx.value
+
+            def to_json_schema(self, ctx, /):
+                return yuio.json_schema.Integer()
+
+            def to_json_value(self, value, /):
+                return value  # type: ignore[return-value]
+
+            def post_validate_with_ctx(self, ctx, value, /):
+                seen.append((0, ctx.make_path()))
+
+        class CapStr(yuio.parse.ValueParser[str]):
+            def __init__(self):
+                super().__init__(str)
+
+            def parse_with_ctx(self, ctx, /) -> str:
+                return ctx.value
+
+            def parse_config_with_ctx(self, ctx, /) -> str:
+                if not isinstance(ctx.value, str):
+                    raise yuio.parse.ParsingError.type_mismatch(ctx.value, str, ctx=ctx)
+                return ctx.value
+
+            def to_json_schema(self, ctx, /):
+                return yuio.json_schema.String()
+
+            def to_json_value(self, value, /):
+                return value  # type: ignore[return-value]
+
+            def post_validate_with_ctx(self, ctx, value, /):
+                seen.append((1, ctx.make_path()))
+
+        parser = yuio.parse.Tuple(CapInt(), CapStr())
+        parser.post_validate((1, "two"))
+        assert seen == [(0, [(0, None)]), (1, [(1, None)])]
+
+
+class TestDictPostValidate:
+    def test_dict_pair_descend(self):
+        seen_key_paths: list[list[tuple[_t.Any, str | None]]] = []
+        seen_val_paths: list[list[tuple[_t.Any, str | None]]] = []
+
+        class CapK(yuio.parse.ValueParser[str]):
+            def __init__(self):
+                super().__init__(str)
+
+            def parse_with_ctx(self, ctx, /) -> str:
+                return ctx.value
+
+            def parse_config_with_ctx(self, ctx, /) -> str:
+                if not isinstance(ctx.value, str):
+                    raise yuio.parse.ParsingError.type_mismatch(ctx.value, str, ctx=ctx)
+                return ctx.value
+
+            def to_json_schema(self, ctx, /):
+                return yuio.json_schema.String()
+
+            def to_json_value(self, value, /):
+                return value  # type: ignore[return-value]
+
+            def post_validate_with_ctx(self, ctx, value, /):
+                seen_key_paths.append(ctx.make_path())
+
+        class CapV(yuio.parse.ValueParser[int]):
+            def __init__(self):
+                super().__init__(int)
+
+            def parse_with_ctx(self, ctx, /) -> int:
+                return int(ctx.value)
+
+            def parse_config_with_ctx(self, ctx, /) -> int:
+                if not isinstance(ctx.value, int) or isinstance(ctx.value, bool):
+                    raise yuio.parse.ParsingError.type_mismatch(ctx.value, int, ctx=ctx)
+                return ctx.value
+
+            def to_json_schema(self, ctx, /):
+                return yuio.json_schema.Integer()
+
+            def to_json_value(self, value, /):
+                return value  # type: ignore[return-value]
+
+            def post_validate_with_ctx(self, ctx, value, /):
+                seen_val_paths.append(ctx.make_path())
+
+        parser = yuio.parse.Dict(CapK(), CapV())
+        parser.post_validate({"a": 1, "b": 2})
+        # Each pair: key gets desc "key of element #N", value gets the resolved
+        # key. Dict iteration order is insertion-stable in CPython, so we can
+        # assert deterministic shape.
+        assert seen_key_paths == [
+            [(0, "key of element #%(key)r")],
+            [(1, "key of element #%(key)r")],
+        ]
+        assert seen_val_paths == [[("a", None)], [("b", None)]]

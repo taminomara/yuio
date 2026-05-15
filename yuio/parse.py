@@ -47,6 +47,8 @@ which describes parsing API.
 
     .. automethod:: parse_config
 
+    .. automethod:: post_validate
+
 .. autoclass:: ParsingError
     :members:
 
@@ -246,6 +248,8 @@ However, you can still use them in case you need to.
     .. automethod:: parse_many_with_ctx
 
     .. automethod:: parse_config_with_ctx
+
+    .. automethod:: post_validate_with_ctx
 
     .. automethod:: get_nargs
 
@@ -1012,6 +1016,59 @@ class Parser(PartialParser, _t.Generic[T_co]):
 
         raise NotImplementedError()
 
+    @_t.final
+    def post_validate(self, value: object, /) -> None:
+        """
+        Recursively walk a parsed value and run cross-field validation on any
+        :class:`~yuio.config.Config` instances reached, raising
+        :class:`ParsingError` on failure.
+
+        This is the public entry point. Subclasses override
+        :meth:`~Parser.post_validate_with_ctx` instead.
+
+        :param value:
+            a parsed value previously produced by this parser (or compatible
+            with this parser's type, per :meth:`~Parser.assert_type`).
+        :raises:
+            :class:`ParsingError`.
+        :example:
+            ::
+
+                >>> parser = List(ConfigParser(MyConfig))  # doctest: +SKIP
+                >>> parser.post_validate(my_list_of_configs)  # doctest: +SKIP
+
+        """
+
+        assert self.assert_type(value)
+        self.post_validate_with_ctx(ConfigParsingContext(value), value)
+
+    @abc.abstractmethod
+    def post_validate_with_ctx(
+        self, ctx: ConfigParsingContext, value: object, /
+    ) -> None:
+        """
+        Actual implementation of :meth:`~Parser.post_validate`, receives a parsing
+        context (for path-aware error reporting) and a value that has already
+        been type-checked by the public entry.
+
+        Concrete combinator parsers (:class:`Map`, :class:`Optional`,
+        :class:`Union`, :class:`CollectionParser`, etc.) must recurse into their
+        children, threading new contexts via :meth:`ConfigParsingContext.descend`,
+        mirroring the structure of their own :meth:`~Parser.parse_config_with_ctx`.
+        :class:`ValueParser` leaves treat this as a no-op; combinator parsers
+        handle leaf-level validators via :class:`Apply` and :class:`Map`.
+
+        :param ctx:
+            current parsing context (already pointing at `value`).
+        :param value:
+            a parsed value of type produced by this parser.
+        :raises:
+            :class:`ParsingError`.
+
+        """
+
+        raise NotImplementedError()
+
     @abc.abstractmethod
     def get_nargs(self) -> _t.Literal["+", "*"] | int:
         """
@@ -1431,6 +1488,11 @@ class ValueParser(Parser[T], PartialParser, _t.Generic[T]):
     def is_secret(self) -> bool:
         return False
 
+    def post_validate_with_ctx(
+        self, ctx: ConfigParsingContext, value: object, /
+    ) -> None:
+        pass
+
 
 class WrappingParser(Parser[T], _t.Generic[T, U]):
     """
@@ -1725,6 +1787,22 @@ class Map(MappingParser[T, U], _t.Generic[T, U]):
             value = self._rev(value)
         return self._inner.to_json_value(value)
 
+    def post_validate_with_ctx(
+        self, ctx: ConfigParsingContext, value: object, /
+    ) -> None:
+        assert self.assert_type(value)
+        if self._rev:
+            try:
+                value = self._rev(value)
+            except ParsingError as e:
+                e.set_ctx(ctx)
+                raise
+        try:
+            self._inner.post_validate_with_ctx(ctx, value)
+        except ParsingError as e:
+            e.set_ctx(ctx)
+            raise
+
 
 @_t.overload
 def Lower(inner: Parser[str], /) -> Parser[str]: ...
@@ -1948,6 +2026,11 @@ class Apply(MappingParser[T, T], _t.Generic[T]):
 
     def to_json_value(self, value: object, /) -> yuio.json_schema.JsonValue:
         return self._inner.to_json_value(value)
+
+    def post_validate_with_ctx(
+        self, ctx: ConfigParsingContext, value: object, /
+    ) -> None:
+        self._inner.post_validate_with_ctx(ctx, value)
 
 
 class ValidatingParser(Apply[T], _t.Generic[T]):
@@ -2954,6 +3037,12 @@ class Json(WrappingParser[T, Parser[T]], ValueParser[T], _t.Generic[T]):
             return self._inner_raw.to_json_value(value)
         return value  # type: ignore
 
+    def post_validate_with_ctx(
+        self, ctx: ConfigParsingContext, value: object, /
+    ) -> None:
+        if self._inner_raw is not None:
+            self._inner_raw.post_validate_with_ctx(ctx, value)
+
     def __repr__(self):
         if self._inner_raw is not None:
             return f"{self.__class__.__name__}({self._inner_raw!r})"
@@ -3548,6 +3637,12 @@ class Secret(Map[SecretValue[T], T], _t.Generic[T]):
         with self._replace_error():
             return super().parse_config_with_ctx(ctx)
 
+    def post_validate_with_ctx(
+        self, ctx: ConfigParsingContext, value: object, /
+    ) -> None:
+        with self._replace_error():
+            super().post_validate_with_ctx(ctx, value)
+
     @staticmethod
     @contextlib.contextmanager
     def _replace_error():
@@ -3713,6 +3808,13 @@ class CollectionParser(
             self._inner.parse_config_with_ctx(ctx.descend(item, i))
             for i, item in enumerate(self._config_type_iter(value))
         )
+
+    def post_validate_with_ctx(
+        self, ctx: ConfigParsingContext, value: object, /
+    ) -> None:
+        assert self.assert_type(value)
+        for i, item in enumerate(self._iter(value)):
+            self._inner.post_validate_with_ctx(ctx.descend(item, i), item)
 
     def get_nargs(self) -> _t.Literal["+", "*"] | int:
         return "*"
@@ -4378,6 +4480,13 @@ class Tuple(
         assert self.assert_type(value)
         return [parser.to_json_value(item) for parser, item in zip(self._inner, value)]
 
+    def post_validate_with_ctx(
+        self, ctx: ConfigParsingContext, value: object, /
+    ) -> None:
+        assert self.assert_type(value)
+        for i, (parser, item) in enumerate(zip(self._inner, value)):
+            parser.post_validate_with_ctx(ctx.descend(item, i), item)
+
     def is_secret(self) -> bool:
         return any(parser.is_secret() for parser in self._inner)
 
@@ -4420,6 +4529,29 @@ class _DictElementParser(Tuple[tuple[K, V]], _t.Generic[K, V]):
         )
 
         return _t.cast(tuple[K, V], (key, value))
+
+    def post_validate_with_ctx(
+        self, ctx: ConfigParsingContext, value: object, /
+    ) -> None:
+        assert self.assert_type(value)
+        key, val = value
+        self._inner[0].post_validate_with_ctx(
+            ConfigParsingContext(
+                key,
+                parent=ctx.parent,
+                key=ctx.key,
+                desc="key of element #%(key)r",
+            ),
+            key,
+        )
+        self._inner[1].post_validate_with_ctx(
+            ConfigParsingContext(
+                val,
+                parent=ctx.parent,
+                key=key,
+            ),
+            val,
+        )
 
 
 class Optional(MappingParser[T | None, T], _t.Generic[T]):
@@ -4491,6 +4623,13 @@ class Optional(MappingParser[T | None, T], _t.Generic[T]):
             return None
         else:
             return self._inner.to_json_value(value)
+
+    def post_validate_with_ctx(
+        self, ctx: ConfigParsingContext, value: object, /
+    ) -> None:
+        if value is None:
+            return
+        self._inner.post_validate_with_ctx(ctx, value)
 
 
 class Union(WrappingParser[T, tuple[Parser[T], ...]], ValueParser[T], _t.Generic[T]):
@@ -4826,6 +4965,18 @@ class Union(WrappingParser[T, tuple[Parser[T], ...]], ValueParser[T], _t.Generic
             except TypeError:
                 pass
 
+        raise TypeError(
+            f"parser {self} can't handle value of type {_tx.type_repr(type(value))}"
+        )
+
+    def post_validate_with_ctx(
+        self, ctx: ConfigParsingContext, value: object, /
+    ) -> None:
+        for parser in self._inner:
+            try:
+                return parser.post_validate_with_ctx(ctx, value)
+            except TypeError:
+                pass
         raise TypeError(
             f"parser {self} can't handle value of type {_tx.type_repr(type(value))}"
         )
@@ -5549,6 +5700,11 @@ class WithMeta(MappingParser[T, T], _t.Generic[T]):
 
     def to_json_value(self, value: object) -> yuio.json_schema.JsonValue:
         return self._inner.to_json_value(value)
+
+    def post_validate_with_ctx(
+        self, ctx: ConfigParsingContext, value: object, /
+    ) -> None:
+        self._inner.post_validate_with_ctx(ctx, value)
 
 
 class _WidgetResultMapper(yuio.widget.Map[T | yuio.Missing, str]):

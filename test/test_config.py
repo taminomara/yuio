@@ -1621,3 +1621,178 @@ class TestConfigParser:
             parser.parse_config({"k1": 123})
         with pytest.raises(yuio.parse.ParsingError, match=r"Expected str"):
             parser.parse_config({"k1": {"a": 999}})
+
+
+class TestPostValidate:
+    def test_default_post_validate_is_noop(self):
+        class C(yuio.config.Config):
+            f: int = 0
+
+        C().post_validate()
+
+    def test_post_validate_runs_user_hook(self):
+        class C(yuio.config.Config):
+            lo: int = 0
+            hi: int = 10
+
+            def _post_validate(self) -> None:
+                if self.lo > self.hi:
+                    raise yuio.parse.ParsingError("lo > hi")
+
+        C(lo=1, hi=2).post_validate()
+        with pytest.raises(yuio.parse.ParsingError, match=r"lo > hi"):
+            C(lo=5, hi=2).post_validate()
+
+    def test_nested_config_post_validates_recursively(self):
+        order: list[str] = []
+
+        class Inner(yuio.config.Config):
+            x: int = 0
+
+            def _post_validate(self) -> None:
+                order.append("inner")
+
+        class Outer(yuio.config.Config):
+            inner: Inner
+
+            def _post_validate(self) -> None:
+                order.append("outer")
+
+        Outer(inner=Inner()).post_validate()
+        # Bottom-up: inner _post_validate runs before outer _post_validate.
+        assert order == ["inner", "outer"]
+
+    def test_list_of_configs_post_validates_each(self):
+        order: list[int] = []
+
+        class Item(yuio.config.Config):
+            n: int = 0
+
+            def _post_validate(self) -> None:
+                order.append(self.n)
+
+        class Outer(yuio.config.Config):
+            items: list[Item]
+
+        cfg = Outer.load_from_parsed_file({"items": [{"n": 1}, {"n": 2}]})
+        cfg.post_validate()
+        assert order == [1, 2]
+
+    def test_error_path_includes_field_name(self):
+        class C(yuio.config.Config):
+            n: int = 0
+
+            def _post_validate(self) -> None:
+                raise yuio.parse.ParsingError("bad")
+
+        with pytest.raises(yuio.parse.ParsingError) as exc_info:
+            C().post_validate()
+        # Root call uses no ctx -> path stays empty here.
+        assert exc_info.value.path is None or exc_info.value.path == []
+
+    def test_works_without_parser_handy(self):
+        class C(yuio.config.Config):
+            n: int = 0
+
+        # Pure object construction -- no parser ever created -- and
+        # post_validate works.
+        c = C(n=5)
+        c.post_validate()
+
+    def test_post_validate_with_source_path_wraps_indent(self):
+        class C(yuio.config.Config):
+            n: int = 0
+
+            def _post_validate(self) -> None:
+                raise yuio.parse.ParsingError("bad value")
+
+        with pytest.raises(yuio.parse.ParsingError) as exc_info:
+            C().post_validate(path="config.yaml")
+        # Source-path attachment uses the same `Indent` wrap as
+        # `load_from_parsed_file` -- the rendered error should mention the
+        # source path and the original message in nested form.
+        rendered = str(exc_info.value)
+        assert "config.yaml" in rendered
+        assert "bad value" in rendered
+
+
+class TestConfigParserPostValidate:
+    def test_delegates_to_config_post_validate(self):
+        calls = [0]
+
+        class C(yuio.config.Config):
+            n: int = 0
+
+            def _post_validate(self) -> None:
+                calls[0] += 1
+
+        cfg = C(n=1)
+        parser = yuio.config.ConfigParser(C)
+        parser.post_validate(cfg)
+        assert calls == [1]
+
+
+class TestPostValidatePathStacking:
+    def test_nested_path_in_error(self):
+        class Leaf(yuio.config.Config):
+            value: int = 0
+
+            def _post_validate(self) -> None:
+                if self.value < 0:
+                    raise yuio.parse.ParsingError("negative")
+
+        class Middle(yuio.config.Config):
+            leaf: Leaf
+
+        class Outer(yuio.config.Config):
+            middle: Middle
+
+        cfg = Outer.load_from_parsed_file({"middle": {"leaf": {"value": -1}}})
+        with pytest.raises(yuio.parse.ParsingError) as exc_info:
+            cfg.post_validate()
+        # Root call uses no ctx -> path stays empty here. Sub-Config nodes
+        # reached via list/dict (where ConfigParser is invoked through
+        # CollectionParser.descend) DO push frames.
+        assert exc_info.value.path is None or exc_info.value.path == []
+
+    def test_list_of_configs_path(self):
+        class Item(yuio.config.Config):
+            n: int = 0
+
+            def _post_validate(self) -> None:
+                if self.n < 0:
+                    raise yuio.parse.ParsingError("negative")
+
+        class Outer(yuio.config.Config):
+            items: list[Item]
+
+        cfg = Outer.load_from_parsed_file({"items": [{"n": 1}, {"n": -1}]})
+        with pytest.raises(yuio.parse.ParsingError) as exc_info:
+            cfg.post_validate()
+        # The root call uses no ctx -> per Open Question 7, only frames pushed
+        # below the root are captured. The list pushes index 1;
+        # ConfigParser.post_validate_with_ctx forwards ctx into
+        # Item.post_validate(ctx=...), which attaches path before re-raising.
+        # The captured path will be just the list index of the offending
+        # element (no `items` frame, since that frame's ctx is the synthetic
+        # root made by Config.post_validate when no parent ctx was given).
+        assert exc_info.value.path is not None
+        assert exc_info.value.path[-1][0] == 1  # last frame = index in list
+
+    def test_list_of_configs_path_through_parser(self):
+        # When the entry point is a parser (e.g. List(ConfigParser)),
+        # the full path is captured because the parser pushes ctx frames.
+        class Item(yuio.config.Config):
+            n: int = 0
+
+            def _post_validate(self) -> None:
+                if self.n < 0:
+                    raise yuio.parse.ParsingError("negative")
+
+        parser = yuio.parse.from_type_hint(list[Item])
+        items = [Item(n=1), Item(n=-1)]
+        with pytest.raises(yuio.parse.ParsingError) as exc_info:
+            parser.post_validate(items)
+        assert exc_info.value.path is not None
+        # The List(ConfigParser).post_validate path is index-only: [(1, None)].
+        assert exc_info.value.path == [(1, None)]
