@@ -238,6 +238,10 @@ of some task.
 .. autoclass:: Task
     :members:
 
+.. autofunction:: current_task
+
+.. autofunction:: copy_current_context
+
 
 Querying user input
 -------------------
@@ -402,6 +406,7 @@ from __future__ import annotations
 
 import abc
 import atexit
+import contextvars
 import functools
 import logging
 import os
@@ -488,6 +493,8 @@ __all__ = [
     "Wrap",
     "ask",
     "br",
+    "copy_current_context",
+    "current_task",
     "detect_editor",
     "detect_shell",
     "edit",
@@ -537,6 +544,82 @@ _IO_MANAGER: _IoManager | None = None
 _STREAMS_WRAPPED: bool = False
 _ORIG_STDERR: _t.TextIO | None = None
 _ORIG_STDOUT: _t.TextIO | None = None
+
+_CURRENT_TASK: contextvars.ContextVar[TaskBase | None] = contextvars.ContextVar(
+    "yuio.io._CURRENT_TASK", default=None
+)
+
+
+def current_task() -> TaskBase | None:
+    """
+    Return the innermost :class:`Task` (or other :class:`TaskBase` instance)
+    that is currently active as a context manager in the current thread or
+    asyncio task, or :data:`None` if no task is active.
+
+    A task becomes "current" while inside its ``with`` block:
+
+    .. code-block:: python
+
+        with yuio.io.Task("Outer") as outer:
+            assert yuio.io.current_task() is outer
+            with yuio.io.Task("Inner") as inner:
+                assert yuio.io.current_task() is inner
+            assert yuio.io.current_task() is outer
+        assert yuio.io.current_task() is None
+
+    This is backed by a :class:`contextvars.ContextVar`, so it cooperates with
+    :mod:`asyncio` automatically: each :func:`asyncio.create_task` (and therefore
+    :func:`asyncio.gather`) gets its own copy of the context. For thread pools
+    use :func:`copy_current_context` to propagate the active task across the
+    submission boundary.
+
+    """
+
+    return _CURRENT_TASK.get()
+
+
+def copy_current_context(fn: _t.Callable[..., T]) -> _t.Callable[..., T]:
+    """
+    Wrap `fn` so that it runs with a copy of the *current* :mod:`contextvars`
+    context, captured at the moment :func:`copy_current_context` is called.
+
+    This is the Flask-style helper for propagating the active task (and any
+    other context variables) across a thread-pool submission boundary, since
+    :mod:`concurrent.futures` does not copy contextvars on its own:
+
+    .. code-block:: python
+
+        from concurrent.futures import ThreadPoolExecutor
+
+        with yuio.io.Task("Outer") as outer, ThreadPoolExecutor() as pool:
+
+            def worker():
+                # Without the wrapper, this would be None.
+                assert yuio.io.current_task() is outer
+
+            pool.submit(yuio.io.copy_current_context(worker))
+
+    .. note::
+
+        The context is captured **at the time** :func:`copy_current_context`
+        is called, not when the wrapped function is invoked. Always call it
+        on the submitting side, immediately before handing the callable off
+        to the worker.
+
+    :param fn:
+        a callable to wrap.
+    :returns:
+        a wrapper that, when called, runs `fn` inside the captured context.
+
+    """
+
+    ctx = contextvars.copy_context()
+
+    @functools.wraps(fn)
+    def wrapper(*args, **kwargs):
+        return ctx.run(fn, *args, **kwargs)
+
+    return wrapper
 
 
 def _manager() -> _IoManager:
@@ -2678,7 +2761,12 @@ class SuspendOutput(MessageChannel):
 
 class _IterTask(_t.Generic[T]):
     def __init__(
-        self, collection: _t.Collection[T], task: Task, unit: str, ndigits: int
+        self,
+        collection: _t.Iterable[T],
+        task: Task,
+        unit: str,
+        ndigits: int,
+        total: int | None,
     ):
         self._iter = iter(collection)
         self._task = task
@@ -2686,7 +2774,14 @@ class _IterTask(_t.Generic[T]):
         self._ndigits = ndigits
 
         self._i = 0
-        self._len = len(collection)
+        if total is None:
+            if not isinstance(collection, _t.Sized):
+                raise TypeError(
+                    "passing iterator to yuio.Task.iter requires explicit length"
+                )
+            self._len = len(collection)
+        else:
+            self._len = total
 
     def __next__(self) -> T:
         self._task.progress(self._i, self._len, unit=self._unit, ndigits=self._ndigits)
@@ -2899,7 +2994,11 @@ class Task(TaskBase):
     :param initial_status:
         initial status of the task.
     :param parent:
-        parent task.
+        parent task. If omitted, the new task auto-attaches to whatever
+        :func:`current_task` returns at construction time (a root task
+        if no task is currently active). Pass ``parent=None`` explicitly
+        to force a root task, or pass another :class:`Task` to attach
+        as its child.
 
     You can have multiple tasks at the same time,
     create subtasks, set task's progress or add a comment about
@@ -2943,7 +3042,7 @@ class Task(TaskBase):
         comment: str | None = None,
         persistent: bool = False,
         initial_status: Task.Status = yuio.widget.Task.Status.RUNNING,
-        parent: TaskBase | None = None,
+        parent: TaskBase | None | yuio.Missing = yuio.MISSING,
     ): ...
     @_t.overload
     def __init__(
@@ -2954,7 +3053,7 @@ class Task(TaskBase):
         comment: str | None = None,
         persistent: bool = False,
         initial_status: Task.Status = yuio.widget.Task.Status.RUNNING,
-        parent: TaskBase | None = None,
+        parent: TaskBase | None | yuio.Missing = yuio.MISSING,
     ): ...
     def __init__(
         self,
@@ -2964,12 +3063,16 @@ class Task(TaskBase):
         comment: str | None = None,
         persistent: bool = False,
         initial_status: Task.Status = yuio.widget.Task.Status.RUNNING,
-        parent: TaskBase | None = None,
+        parent: TaskBase | None | yuio.Missing = yuio.MISSING,
     ):
         super().__init__()
 
+        if parent is yuio.MISSING:
+            parent = _CURRENT_TASK.get()
+
         self._widget = self._widget_class(msg, *args, comment=comment)
         self._persistent = persistent
+        self._current_task_tokens: list[contextvars.Token[TaskBase | None]] = []
         with self._lock:
             self.set_status(initial_status)
             self.attach(parent)
@@ -3117,11 +3220,34 @@ class Task(TaskBase):
             self._widget.progress_scale(done, total, unit=unit, ndigits=ndigits)
             self._request_update()
 
+    @_t.overload
+    def iter(
+        self,
+        collection: _t.Iterable[T],
+        /,
+        *,
+        total: int,
+        unit: str = "",
+        ndigits: int = 0,
+    ) -> _t.Iterable[T]: ...
+
+    @_t.overload
     def iter(
         self,
         collection: _t.Collection[T],
         /,
         *,
+        total: int | None = None,
+        unit: str = "",
+        ndigits: int = 0,
+    ) -> _t.Iterable[T]: ...
+
+    def iter(
+        self,
+        collection: _t.Iterable[T],
+        /,
+        *,
+        total: int | None = None,
         unit: str = "",
         ndigits: int = 0,
     ) -> _t.Iterable[T]:
@@ -3130,7 +3256,10 @@ class Task(TaskBase):
         while iterating over a collection.
 
         :param collection:
-            an iterable collection. Should support returning its length.
+            an iterable collection or an iterator.
+        :param total:
+            explicitly passed length of the `collection`.
+            Required if `collection` is an iterator that doesn't implement :func:`__len__`.
         :param unit:
             unit for measuring progress.
         :param ndigits:
@@ -3152,9 +3281,14 @@ class Task(TaskBase):
 
                 ■■■■■□□□□□□□□□□ Fetching data - 1/3
 
+        .. tip::
+
+            Use ``task.iter(as_completed(futures), total=len(futures))``
+            to keep track of concurrent tasks.
+
         """
 
-        return _IterTask(collection, self, unit, ndigits)
+        return _IterTask(collection, self, unit, ndigits, total)
 
     def comment(self, comment: str | None, /, *args):
         """
@@ -3250,7 +3384,7 @@ class Task(TaskBase):
         /,
         *args,
         comment: str | None = None,
-        persistent: bool = True,
+        persistent: bool = False,
         initial_status: Task.Status = yuio.widget.Task.Status.RUNNING,
     ) -> Task: ...
     @_t.overload
@@ -3260,7 +3394,7 @@ class Task(TaskBase):
         /,
         *,
         comment: str | None = None,
-        persistent: bool = True,
+        persistent: bool = False,
         initial_status: Task.Status = yuio.widget.Task.Status.RUNNING,
     ) -> Task: ...
     def subtask(
@@ -3269,7 +3403,7 @@ class Task(TaskBase):
         /,
         *args,
         comment: str | None = None,
-        persistent: bool = True,
+        persistent: bool = False,
         initial_status: Task.Status = yuio.widget.Task.Status.RUNNING,
     ) -> Task:
         """
@@ -3284,7 +3418,7 @@ class Task(TaskBase):
             via the :meth:`~Task.comment` method.
         :param persistent:
             whether to keep showing this subtask after it finishes. Default
-            is :data:`True`.
+            is :data:`False`.
         :param initial_status:
             initial status of the task.
         :returns:
@@ -3303,13 +3437,18 @@ class Task(TaskBase):
 
     def __enter__(self):
         self.running()
+        self._current_task_tokens.append(_CURRENT_TASK.set(self))
         return self
 
     def __exit__(self, exc_type, exc_val, exc_tb):
-        if exc_type is None:
-            self.done()
-        else:
-            self.error()
+        try:
+            if exc_type is None:
+                self.done()
+            else:
+                self.error()
+        finally:
+            if self._current_task_tokens:
+                _CURRENT_TASK.reset(self._current_task_tokens.pop())
 
     def _get_widget(self) -> yuio.widget.Widget[_t.Never]:
         return self._widget

@@ -1,3 +1,5 @@
+import asyncio
+import concurrent.futures
 import io
 import sys
 import textwrap
@@ -2417,6 +2419,237 @@ class TestTask:
                     io_mocker.mark()
                 io_mocker.mark()
 
+    def test_iter_sized_with_explicit_total(self, io_mocker: IOMocker):
+        # Sized collection: passing `total=` should override len().
+        io_mocker.expect_screen(
+            [
+                "⣿ task                                  ",
+            ]
+        )
+        io_mocker.expect_mark()
+        # Note progress is reported against total=2, not len(elems)=3.
+        io_mocker.expect_screen(
+            [
+                "□□□□□ task - 0/2                        ",
+            ]
+        )
+        io_mocker.expect_mark()
+        io_mocker.expect_screen(
+            [
+                "■■□□□ task - 1/2                        ",
+            ]
+        )
+        io_mocker.expect_mark()
+        io_mocker.expect_screen(
+            [
+                "■■■■■ task - 2/2                        ",
+            ]
+        )
+        io_mocker.expect_mark()
+        # Third yield: _i is clipped at _len, so still 2/2.
+        io_mocker.expect_screen(
+            [
+                "■■■■■ task - 2/2                        ",
+            ]
+        )
+        io_mocker.expect_mark()
+        io_mocker.expect_screen([])
+
+        elems = [1, 2, 3]
+
+        with io_mocker.mock():
+            with yuio.io.Task("task") as task:
+                io_mocker.mark()
+                for _ in task.iter(elems, total=2):
+                    io_mocker.mark()
+                io_mocker.mark()
+
+    def test_iter_unsized_with_total(self, io_mocker: IOMocker):
+        # Unsized (generator) iterator: total= is required and used for progress.
+        io_mocker.expect_screen(
+            [
+                "⣿ task                                  ",
+            ]
+        )
+        io_mocker.expect_mark()
+        io_mocker.expect_screen(
+            [
+                "□□□□□ task - 0/3                        ",
+            ]
+        )
+        io_mocker.expect_mark()
+        io_mocker.expect_screen(
+            [
+                "■■□□□ task - 1/3                        ",
+            ]
+        )
+        io_mocker.expect_mark()
+        io_mocker.expect_screen(
+            [
+                "■■■□□ task - 2/3                        ",
+            ]
+        )
+        io_mocker.expect_mark()
+        io_mocker.expect_screen(
+            [
+                "■■■■■ task - 3/3                        ",
+            ]
+        )
+        io_mocker.expect_mark()
+        io_mocker.expect_screen([])
+
+        def gen():
+            yield "a"
+            yield "b"
+            yield "c"
+
+        with io_mocker.mock():
+            with yuio.io.Task("task") as task:
+                io_mocker.mark()
+                for _ in task.iter(gen(), total=3):
+                    io_mocker.mark()
+                io_mocker.mark()
+
+    def test_iter_unsized_without_total_raises(self, io_mocker: IOMocker):
+        # Unsized iterator without total= is a programmer error.
+        def gen():
+            yield 1
+
+        with io_mocker.mock():
+            with yuio.io.Task("task") as task:
+                with pytest.raises(TypeError, match="explicit length"):
+                    task.iter(gen())
+
+    def test_iter_total_less_than_actual(self, io_mocker: IOMocker):
+        # If actual yields > total, progress clips at total (no over-report).
+        io_mocker.expect_screen(
+            [
+                "⣿ task                                  ",
+            ]
+        )
+        io_mocker.expect_mark()
+        io_mocker.expect_screen(
+            [
+                "□□□□□ task - 0/2                        ",
+            ]
+        )
+        io_mocker.expect_mark()
+        io_mocker.expect_screen(
+            [
+                "■■□□□ task - 1/2                        ",
+            ]
+        )
+        io_mocker.expect_mark()
+        io_mocker.expect_screen(
+            [
+                "■■■■■ task - 2/2                        ",
+            ]
+        )
+        io_mocker.expect_mark()
+        # Subsequent yields don't push progress past total.
+        io_mocker.expect_screen(
+            [
+                "■■■■■ task - 2/2                        ",
+            ]
+        )
+        io_mocker.expect_mark()
+        io_mocker.expect_screen(
+            [
+                "■■■■■ task - 2/2                        ",
+            ]
+        )
+        io_mocker.expect_mark()
+        io_mocker.expect_screen([])
+
+        def gen():
+            for i in range(4):
+                yield i
+
+        with io_mocker.mock():
+            with yuio.io.Task("task") as task:
+                io_mocker.mark()
+                for _ in task.iter(gen(), total=2):
+                    io_mocker.mark()
+                io_mocker.mark()
+
+    def test_iter_total_greater_than_actual(self, io_mocker: IOMocker):
+        # If actual yields < total, final state stays below 100%.
+        io_mocker.expect_screen(
+            [
+                "⣿ task                                  ",
+            ]
+        )
+        io_mocker.expect_mark()
+        io_mocker.expect_screen(
+            [
+                "□□□□□ task - 0/10                       ",
+            ]
+        )
+        io_mocker.expect_mark()
+        io_mocker.expect_screen(
+            [
+                "□□□□□ task - 1/10                       ",
+            ]
+        )
+        io_mocker.expect_mark()
+        io_mocker.expect_screen(
+            [
+                "■□□□□ task - 2/10                       ",
+            ]
+        )
+        io_mocker.expect_mark()
+        io_mocker.expect_screen([])
+
+        def gen():
+            yield "a"
+            yield "b"
+
+        with io_mocker.mock():
+            with yuio.io.Task("task") as task:
+                io_mocker.mark()
+                for _ in task.iter(gen(), total=10):
+                    io_mocker.mark()
+                io_mocker.mark()
+
+    def test_iter_unit(self, io_mocker: IOMocker):
+        # `unit=` is honored together with `total=`.
+        io_mocker.expect_screen(
+            [
+                "⣿ task                                  ",
+            ]
+        )
+        io_mocker.expect_mark()
+        io_mocker.expect_screen(
+            [
+                "□□□□□ task - 0/2 hosts                  ",
+            ]
+        )
+        io_mocker.expect_mark()
+        io_mocker.expect_screen(
+            [
+                "■■□□□ task - 1/2 hosts                  ",
+            ]
+        )
+        io_mocker.expect_mark()
+        io_mocker.expect_screen(
+            [
+                "■■■■■ task - 2/2 hosts                  ",
+            ]
+        )
+        io_mocker.expect_mark()
+        io_mocker.expect_screen([])
+
+        def gen():
+            yield "x"
+            yield "y"
+
+        with io_mocker.mock():
+            with yuio.io.Task("task") as task:
+                io_mocker.mark()
+                for _ in task.iter(gen(), total=2, unit=" hosts"):
+                    io_mocker.mark()
+                io_mocker.mark()
+
     def test_multiple_tasks(self, io_mocker: IOMocker):
         io_mocker.expect_screen(
             [
@@ -2537,8 +2770,8 @@ class TestTask:
 
         with io_mocker.mock():
             t1 = yuio.io.Task("T1")
-            t11 = t1.subtask("T1.1")
-            t12 = t1.subtask("T1.2")
+            t11 = t1.subtask("T1.1", persistent=True)
+            t12 = t1.subtask("T1.2", persistent=True)
             io_mocker.mark()
             t12.done()
             io_mocker.mark()
@@ -3007,9 +3240,9 @@ class TestTaskBackground:
         with io_mocker.mock():
             with yuio.io.Task("task") as task:
                 io_mocker.mark()
-                a = task.subtask("a")
-                b = task.subtask("b")
-                c = task.subtask("c")
+                a = task.subtask("a", persistent=True)
+                b = task.subtask("b", persistent=True)
+                c = task.subtask("c", persistent=True)
                 io_mocker.mark()
                 self.is_foreground = True
                 a.comment("comment")
@@ -3406,3 +3639,149 @@ class TestLog:
             self.logger.error(
                 "m2 `%s`", yuio.io.WithBaseColor("arg", base_color="bold")
             )
+
+
+class TestCurrentTask:
+    def test_no_active_task(self):
+        assert yuio.io.current_task() is None
+
+    def test_single_task(self):
+        with yuio.io.Task("outer") as t:
+            assert yuio.io.current_task() is t
+        assert yuio.io.current_task() is None
+
+    def test_nested_tasks(self):
+        with yuio.io.Task("outer") as outer:
+            assert yuio.io.current_task() is outer
+            with yuio.io.Task("inner") as inner:
+                assert yuio.io.current_task() is inner
+                with yuio.io.Task("innermost") as innermost:
+                    assert yuio.io.current_task() is innermost
+                assert yuio.io.current_task() is inner
+            assert yuio.io.current_task() is outer
+        assert yuio.io.current_task() is None
+
+    def test_sibling_tasks(self):
+        with yuio.io.Task("a") as a:
+            assert yuio.io.current_task() is a
+        assert yuio.io.current_task() is None
+
+        with yuio.io.Task("b") as b:
+            assert yuio.io.current_task() is b
+        assert yuio.io.current_task() is None
+
+    def test_exception_resets_var(self):
+        with pytest.raises(RuntimeError, match="boom"):
+            with yuio.io.Task("oops"):
+                assert yuio.io.current_task() is not None
+                raise RuntimeError("boom")
+        assert yuio.io.current_task() is None
+
+    def test_asyncio_tasks_isolated(self):
+        # Each asyncio task gets its own copy of contextvars,
+        # so two concurrent tasks see their own `current_task()`.
+        seen: dict[int, yuio.io.TaskBase | None] = {}
+        barrier = asyncio.Event()
+
+        async def worker(i: int):
+            with yuio.io.Task(f"worker-{i}") as t:
+                # Wait for both tasks to enter so contexts genuinely overlap.
+                if i == 0:
+                    barrier.set()
+                else:
+                    await barrier.wait()
+                # Yield control back to the loop, ensuring interleaving.
+                await asyncio.sleep(0)
+                seen[i] = yuio.io.current_task()
+                assert yuio.io.current_task() is t
+
+        async def driver():
+            assert yuio.io.current_task() is None
+            await asyncio.gather(worker(0), worker(1))
+            # Parent's current_task() is unaffected by what workers did.
+            assert yuio.io.current_task() is None
+
+        asyncio.run(driver())
+
+        assert seen[0] is not None
+        assert seen[1] is not None
+        assert seen[0] is not seen[1]
+
+
+class TestCopyCurrentContext:
+    def test_propagates_current_task(self):
+        with yuio.io.Task("outer") as outer:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+                fn = yuio.io.copy_current_context(yuio.io.current_task)
+                fut = pool.submit(fn)
+                assert fut.result() is outer
+
+    def test_capture_at_wrap_time(self):
+        # The context is captured when copy_current_context() is called,
+        # not when the wrapper is invoked. Submitting from two different
+        # active tasks must yield two different results.
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+            with yuio.io.Task("A") as a:
+                fn_a = yuio.io.copy_current_context(yuio.io.current_task)
+            with yuio.io.Task("B") as b:
+                fn_b = yuio.io.copy_current_context(yuio.io.current_task)
+            # By the time we submit, both A and B are out of scope on this
+            # thread, but the captured contexts still pin them.
+            assert yuio.io.current_task() is None
+            fut_a = pool.submit(fn_a)
+            fut_b = pool.submit(fn_b)
+            assert fut_a.result() is a
+            assert fut_b.result() is b
+
+    def test_nested_captures_innermost(self):
+        with yuio.io.Task("outer") as outer:
+            with yuio.io.Task("inner") as inner:
+                with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+                    fn = yuio.io.copy_current_context(yuio.io.current_task)
+                    fut = pool.submit(fn)
+                    assert fut.result() is inner
+            # After inner exits, capturing reflects outer.
+            with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+                fn = yuio.io.copy_current_context(yuio.io.current_task)
+                fut = pool.submit(fn)
+                assert fut.result() is outer
+
+
+class TestTaskAsync:
+    def test_task_inside_coroutine(self):
+        async def main():
+            with yuio.io.Task("async-task") as t:
+                assert yuio.io.current_task() is t
+            assert yuio.io.current_task() is None
+
+        asyncio.run(main())
+
+    def test_async_gather_isolates_context(self):
+        # asyncio propagates contextvars to spawned tasks for free,
+        # so workers see their own `current_task()` without a helper.
+        seen = []
+
+        async def worker(i: int):
+            with yuio.io.Task(f"w{i}") as t:
+                await asyncio.sleep(0)
+                seen.append((i, yuio.io.current_task()))
+                assert yuio.io.current_task() is t
+
+        async def main():
+            await asyncio.gather(*(worker(i) for i in range(4)))
+
+        asyncio.run(main())
+
+        assert len(seen) == 4
+        tasks = {t for _, t in seen}
+        assert len(tasks) == 4
+
+    def test_async_exception_resets(self):
+        async def main():
+            with pytest.raises(RuntimeError, match="nope"):
+                with yuio.io.Task("oops"):
+                    assert yuio.io.current_task() is not None
+                    raise RuntimeError("nope")
+            assert yuio.io.current_task() is None
+
+        asyncio.run(main())

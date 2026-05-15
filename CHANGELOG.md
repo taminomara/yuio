@@ -14,6 +14,11 @@ and run `poe lint` to replace:
 
 ## [Unreleased]
 
+- ✨ Added `total` parameter to `yuio.io.Task.iter`, allowing its usage with
+  unsized iterators. Helpful when used with `as_completed`-like functions.
+- 🔧 Tasks now automatically pick up parents, no need to thread parent task
+  through layers of functions.
+- 🔧 Sub-tasks are now non-persistent by default.
 - 🐛 Fixed JsonSchema for enums when `to_dash_case` is enabled.
 
 ## [2.5.1] - 2026-03-25

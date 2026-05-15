@@ -21,3 +21,6 @@ Recipes for achieving common tasks with Yuio.
 
     custom_tasks
         Implementing tasks with custom widget.
+
+    concurrent_tasks
+        Driving tasks from a thread pool or an asyncio event loop.

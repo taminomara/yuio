@@ -1,13 +1,13 @@
-import threading
 import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
 
 import yuio.io
 
 
-def install_package(package: str, task: yuio.io.Task):
+def install_package(package: str):
     time.sleep(0.7)
 
-    with task.subtask(package) as pkg_task:
+    with yuio.io.Task(package, persistent=True) as pkg_task:
         # Set task's comment.
         pkg_task.comment("downloading")
 
@@ -38,21 +38,24 @@ if __name__ == "__main__":
     yuio.io.heading("Yuio's tasks showcase")
     yuio.io.info("Going to install some packages to demonstrate you progressbars!")
 
-    with yuio.io.Task("Installing packages") as task:
+    with (
+        ThreadPoolExecutor(max_workers=8) as pool,
+        yuio.io.Task("Installing packages") as task,
+    ):
         time.sleep(2)
 
-        threads = []
+        task.progress(0)
+
+        futures = []
 
         for package in packages:
-            thread = threading.Thread(
-                target=install_package, args=(package, task), daemon=True
-            )
-            thread.start()
-            threads.append(thread)
-
+            future = pool.submit(yuio.io.copy_current_context(install_package), package)
+            futures.append(future)
             time.sleep(0.3)
 
-        for thread in threads:
-            thread.join()
+        for future in task.iter(
+            as_completed(futures), total=len(futures), unit=" packages"
+        ):
+            future.result()
 
     yuio.io.success("Successfully installed %s", yuio.io.JoinStr(packages))
