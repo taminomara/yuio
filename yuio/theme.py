@@ -1301,6 +1301,7 @@ class DefaultTheme(BaseTheme):
         "heading/6": "",
         "question": "> ",
         "task": "> ",
+        "task/log": " |  ",
         "thematic_break": "-" * 8,
         "list": "*   ",
         "quote": ">   ",
@@ -1377,6 +1378,7 @@ class DefaultTheme(BaseTheme):
         "heading/6": "",
         "question": "> ",
         "task": "> ",
+        "task/log": " │  ",
         "thematic_break": "╌╌╌╌╌╌╌╌",
         "list": "•   ",
         "quote": ">   ",
@@ -1568,6 +1570,7 @@ class DefaultTheme(BaseTheme):
         "task/heading": "heading_color",
         "task/progress": "secondary_color",
         "task/comment": "primary_color",
+        "task/log": "dim",
         #
         # Syntax highlighting
         # -------------------

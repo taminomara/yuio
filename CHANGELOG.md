@@ -20,6 +20,18 @@ and run `poe lint` to replace:
   timeout.
 - ✨ Added post-validate method for config for cross-field validation.
 - ✨ Added config base that resolves file-based include statements.
+- ✨ Added `yuio.io.LogTask`: a `Task` variant with a rolling log-line pane, fed
+  via an attached `MessageChannel` (`task.channel.info(...)`,
+  `task.channel.warning(...)`, etc.). Comes with new `task/log` theme entries
+  (decoration and color).
+- ✨ Added `yuio.string.ColorizedString.splitlines()`.
+- 🔧 Refactored `MessageChannel` to own the message-rendering pipeline.
+  Module-level `yuio.io.info` / `warning` / ... / `raw` are now thin proxies
+  over a default channel singleton. New override hooks `MessageChannel._print`,
+  `_make_ctx`, and `_get_indent` let custom channels redirect output or
+  customize per-message rendering.
+- 🔧 Added `yuio.io.Task._make_widget` extension hook for plumbing extra widget
+  kwargs from a `Task` subclass to its widget.
 - 🔧 Tasks now automatically pick up parents, no need to thread parent task
   through layers of functions.
 - 🔧 Sub-tasks are now non-persistent by default.

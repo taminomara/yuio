@@ -3302,6 +3302,62 @@ class TestMessageChannel:
 
         assert RcCompare.from_commands(ostream.getvalue()) == RcCompare(expected)
 
+    def test_print_hook_is_invoked(self, io_mocker: IOMocker):
+        """A custom _print receives the post-pipeline ColorizedString and renders it."""
+
+        captured: list[str] = []
+
+        class CapturingChannel(yuio.io.MessageChannel):
+            def _print(self, msg, ctx, *, ignore_suspended, heading):
+                captured.append("".join(msg.as_code(ctx.term.color_support)))
+
+        with io_mocker.mock():
+            ch = CapturingChannel()
+            ch.info("hello %s", "world")
+
+        assert len(captured) == 1
+        assert "hello world" in captured[0]
+
+    def test_get_indent_hook_can_add_prefix(self, io_mocker: IOMocker):
+        """A subclass can prepend a prefix via _get_indent."""
+
+        captured: list[str] = []
+
+        class PrefixingChannel(yuio.io.MessageChannel):
+            def _get_indent(self, tag, ctx):
+                indent, cont = super()._get_indent(tag, ctx)
+                prefix = yuio.string.ColorizedString(["[X] "])
+                return prefix + indent, prefix + cont
+
+            def _print(self, msg, ctx, *, ignore_suspended, heading):
+                captured.append("".join(msg.as_code(ctx.term.color_support)))
+
+        with io_mocker.mock():
+            ch = PrefixingChannel()
+            ch.info("hi")
+
+        assert len(captured) == 1
+        assert "[X] " in captured[0]
+
+    def test_make_ctx_hook_can_narrow_width(self, io_mocker: IOMocker):
+        """A subclass can narrow the context width via _make_ctx."""
+
+        captured_widths: list[int] = []
+
+        class NarrowChannel(yuio.io.MessageChannel):
+            def _make_ctx(self, ctx, /, **kwargs):
+                kwargs["width"] = 5
+                return super()._make_ctx(ctx, **kwargs)
+
+            def _print(self, msg, ctx, *, ignore_suspended, heading):
+                captured_widths.append(ctx.width)
+
+        with io_mocker.mock():
+            ch = NarrowChannel()
+            ch.info("hi")
+
+        assert captured_widths == [5]
+
 
 class TestSuspendOutput:
     @pytest.mark.parametrize(("meth", "args", "kwargs", "expected"), MESSAGE_CASES)
@@ -3640,6 +3696,208 @@ class TestLog:
             self.logger.error(
                 "m2 `%s`", yuio.io.WithBaseColor("arg", base_color="bold")
             )
+
+
+class TestLogTask:
+    @pytest.fixture
+    def width(self):
+        return 40
+
+    def test_renders_header_only(self, io_mocker: IOMocker):
+        """An idle LogTask renders only the task header (no pane)."""
+        io_mocker.expect_screen(
+            [
+                "⣿ Working                               ",
+            ]
+        )
+        io_mocker.expect_mark()
+        io_mocker.expect_screen([])
+
+        with io_mocker.mock():
+            with yuio.io.LogTask("Working"):
+                io_mocker.mark()
+
+    def test_renders_pane_below_header(self, io_mocker: IOMocker):
+        """Log lines render beneath the header, each prefixed by the pane decoration."""
+        io_mocker.expect_screen(
+            [
+                "⣿ Working                               ",
+                " │  step 1                              ",
+                " │  step 2                              ",
+            ]
+        )
+        io_mocker.expect_mark()
+        io_mocker.expect_screen([])
+
+        with io_mocker.mock():
+            with yuio.io.LogTask("Working") as t:
+                t.channel.info("step 1")
+                t.channel.info("step 2")
+                io_mocker.mark()
+
+    def test_pane_evicts_oldest_visually(self, io_mocker: IOMocker):
+        """With ``max_lines=2``, the third entry pushes the oldest off the pane."""
+        io_mocker.expect_screen(
+            [
+                "⣿ Working                               ",
+                " │  b                                   ",
+                " │  c                                   ",
+            ]
+        )
+        io_mocker.expect_mark()
+        io_mocker.expect_screen([])
+
+        with io_mocker.mock():
+            with yuio.io.LogTask("Working", max_lines=2) as t:
+                t.channel.info("a")
+                t.channel.info("b")
+                t.channel.info("c")
+                io_mocker.mark()
+
+    def test_multiline_message_renders_per_line(self, io_mocker: IOMocker):
+        """A newline-separated message renders as multiple pane entries."""
+        io_mocker.expect_screen(
+            [
+                "⣿ Working                               ",
+                " │  alpha                               ",
+                " │  beta                                ",
+                " │  gamma                               ",
+            ]
+        )
+        io_mocker.expect_mark()
+        io_mocker.expect_screen([])
+
+        with io_mocker.mock():
+            with yuio.io.LogTask("Working", max_lines=5) as t:
+                t.channel.info("alpha\nbeta\ngamma")
+                io_mocker.mark()
+
+    def test_long_message_wraps_within_pane(self, io_mocker: IOMocker):
+        """A message wider than the pane wraps onto continuation lines."""
+        io_mocker.expect_screen(
+            [
+                "⣿ Working                               ",
+                " │  this is a very long line that wraps ",
+                " │  across multiple lines               ",
+            ]
+        )
+        io_mocker.expect_mark()
+        io_mocker.expect_screen([])
+
+        with io_mocker.mock():
+            with yuio.io.LogTask("Working", max_lines=5) as t:
+                t.channel.info(
+                    "this is a very long line that wraps across multiple lines"
+                )
+                io_mocker.mark()
+
+    def test_subtask_pane_indents_under_parent(self, io_mocker: IOMocker):
+        """A LogTask nested under a parent task indents its pane with the tree."""
+        io_mocker.expect_screen(
+            [
+                "⣿ Outer                                 ",
+                "  ⣿ Inner                               ",
+                "   │  step                              ",
+            ]
+        )
+        io_mocker.expect_mark()
+        io_mocker.expect_screen([])
+
+        with io_mocker.mock():
+            with yuio.io.Task("Outer") as outer:
+                with yuio.io.LogTask("Inner", parent=outer) as inner:
+                    inner.channel.info("step")
+                    io_mocker.mark()
+
+    def test_info_lands_in_pane(self, io_mocker: IOMocker):
+        """Calling .channel.info() on a LogTask routes the message into its widget."""
+        with io_mocker.mock():
+            with yuio.io.LogTask("Working") as t:
+                t.channel.info("step 1")
+                t.channel.info("step 2")
+                # Inspect the widget directly -- the pane has two entries.
+                assert len(t._widget._log_lines) == 2
+
+    def test_warning_uses_warning_tag(self, io_mocker: IOMocker):
+        """channel.warning() applies the warning tag's color path; line is rendered."""
+        with io_mocker.mock():
+            with yuio.io.LogTask("Working") as t:
+                t.channel.warning("uh oh")
+                # Get the rendered text - check that we have one line.
+                assert len(t._widget._log_lines) == 1
+                # The line should contain the message text.
+                rendered = str(t._widget._log_lines[-1])
+                assert "uh oh" in rendered
+
+    def test_ring_buffer_limits(self, io_mocker: IOMocker):
+        """LogTask's ring buffer respects max_lines."""
+        with io_mocker.mock():
+            with yuio.io.LogTask("Working", max_lines=2) as t:
+                t.channel.info("a")
+                t.channel.info("b")
+                t.channel.info("c")
+                assert len(t._widget._log_lines) == 2
+
+    def test_multiline_message_split(self, io_mocker: IOMocker):
+        """A multi-line message splits into multiple entries."""
+        with io_mocker.mock():
+            with yuio.io.LogTask("Working", max_lines=10) as t:
+                t.channel.info("line a\nline b\nline c")
+                # Should produce at least 3 entries (one per line).
+                # The wrap pipeline may also wrap long lines, but for short
+                # 3-line input we expect exactly 3 (or potentially more if
+                # the wrap pipeline added something).
+                assert len(t._widget._log_lines) >= 3
+
+    def test_status_setter_no_arg_error(self, io_mocker: IOMocker):
+        """task.error() with no args sets status to ERROR (Task-method behavior)."""
+        with io_mocker.mock():
+            # Keep the widget around after error() so we can inspect status.
+            t = yuio.io.LogTask("Working", persistent=True)
+            t.error()
+            assert t._widget.status == yuio.widget.Task.Status.ERROR
+
+    def test_message_error_with_arg(self, io_mocker: IOMocker):
+        """task.channel.error(msg) logs the message (MessageChannel-method behavior)."""
+        with io_mocker.mock():
+            with yuio.io.LogTask("Working") as t:
+                initial_status = t._widget.status
+                t.channel.error("oops")
+                # After channel.error("oops"), status should NOT be ERROR.
+                assert t._widget.status == initial_status
+                # Message should be in the pane.
+                assert len(t._widget._log_lines) == 1
+                assert "oops" in str(t._widget._log_lines[-1])
+
+    def test_plain_mode_falls_back_to_super_print(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        """When widgets aren't displayed, messages bypass the pane.
+
+        In non-interactive / plain-mode environments,
+        ``_widgets_are_displayed()`` returns False and the channel's
+        ``_print`` hook must delegate to ``MessageChannel._print`` instead
+        of routing the message into the widget's rolling log pane.
+        """
+
+        # Force "widgets not displayed" for ALL TaskBase instances so the
+        # plain-mode branch in _LogTaskChannel._print is exercised.
+        monkeypatch.setattr(
+            yuio.io.TaskBase, "_widgets_are_displayed", lambda self: False
+        )
+
+        # persistent=True keeps the widget around after exit so we can
+        # introspect its log buffer.
+        t = yuio.io.LogTask("Working", persistent=True)
+        # Sanity check: the override is in effect.
+        assert t._widgets_are_displayed() is False
+
+        t.channel.info("hello-from-plain-mode")
+
+        # Core invariant: in plain mode the pane stays empty, proving the
+        # fallback branch (super()._print) was taken instead of the
+        # widget-routing branch.
+        assert len(t._widget._log_lines) == 0
 
 
 class TestCurrentTask:

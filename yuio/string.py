@@ -1030,6 +1030,45 @@ class ColorizedString:
 
         return res
 
+    def splitlines(self) -> list[ColorizedString]:
+        """
+        Split this string on ``\\n`` boundaries, preserving colors, no-wrap
+        regions, and link markers.
+
+        Empty trailing entries (produced when the input ends with a newline)
+        are kept; callers can skip them explicitly. Unlike :meth:`str.splitlines`,
+        this method always preserves the trailing empty line.
+
+        :returns:
+            list of :class:`ColorizedString` objects, one per line.
+
+        """
+
+        lines: list[ColorizedString] = []
+        current = ColorizedString()
+        for part in self._parts:
+            if isinstance(part, str):
+                if "\n" not in part:
+                    current.append_str(part)
+                    continue
+                pieces = part.split("\n")
+                for i, piece in enumerate(pieces):
+                    if i > 0:
+                        lines.append(current)
+                        current = ColorizedString()
+                    if piece:
+                        current.append_str(piece)
+            elif isinstance(part, _Color):
+                current.append_color(part)
+            elif part is NO_WRAP_START:
+                current.start_no_wrap()
+            elif part is NO_WRAP_END:
+                current.end_no_wrap()
+            elif isinstance(part, LinkMarker):
+                current.append_link(part.url)
+        lines.append(current)
+        return lines
+
     def as_code(self, color_support: yuio.color.ColorSupport, /) -> list[str]:
         """
         Convert colors in this string to ANSI escape sequences.

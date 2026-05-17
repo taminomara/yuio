@@ -238,6 +238,9 @@ of some task.
 .. autoclass:: Task
     :members:
 
+.. autoclass:: LogTask
+    :members:
+
 .. autofunction:: current_task
 
 .. autofunction:: copy_current_context
@@ -483,6 +486,7 @@ __all__ = [
     "JoinRepr",
     "JoinStr",
     "Link",
+    "LogTask",
     "Md",
     "MessageChannel",
     "Or",
@@ -857,11 +861,7 @@ def info(msg: yuio.string.ToColorable, /, *args, **kwargs):
 
     """
 
-    msg_colorable = yuio.string._to_colorable(msg, args)
-    kwargs.setdefault("tag", "info")
-    kwargs.setdefault("wrap", True)
-    kwargs.setdefault("add_newline", True)
-    raw(msg_colorable, **kwargs)
+    _DEFAULT_MESSAGE_CHANNEL.info(msg, *args, **kwargs)
 
 
 @_t.overload
@@ -884,11 +884,7 @@ def warning(msg: yuio.string.ToColorable, /, *args, **kwargs):
 
     """
 
-    msg_colorable = yuio.string._to_colorable(msg, args)
-    kwargs.setdefault("tag", "warning")
-    kwargs.setdefault("wrap", True)
-    kwargs.setdefault("add_newline", True)
-    raw(msg_colorable, **kwargs)
+    _DEFAULT_MESSAGE_CHANNEL.warning(msg, *args, **kwargs)
 
 
 @_t.overload
@@ -911,11 +907,7 @@ def success(msg: yuio.string.ToColorable, /, *args, **kwargs):
 
     """
 
-    msg_colorable = yuio.string._to_colorable(msg, args)
-    kwargs.setdefault("tag", "success")
-    kwargs.setdefault("wrap", True)
-    kwargs.setdefault("add_newline", True)
-    raw(msg_colorable, **kwargs)
+    _DEFAULT_MESSAGE_CHANNEL.success(msg, *args, **kwargs)
 
 
 @_t.overload
@@ -938,18 +930,32 @@ def error(msg: yuio.string.ToColorable, /, *args, **kwargs):
 
     """
 
-    msg_colorable = yuio.string._to_colorable(msg, args)
-    kwargs.setdefault("tag", "error")
-    kwargs.setdefault("wrap", True)
-    kwargs.setdefault("add_newline", True)
-    raw(msg_colorable, **kwargs)
+    _DEFAULT_MESSAGE_CHANNEL.error(msg, *args, **kwargs)
 
 
 @_t.overload
-def error_with_tb(msg: _t.LiteralString, /, *args, **kwargs): ...
+def error_with_tb(
+    msg: _t.LiteralString,
+    /,
+    *args,
+    exc_info: ExcInfo | bool | None = True,
+    **kwargs,
+): ...
 @_t.overload
-def error_with_tb(msg: yuio.string.ToColorable, /, **kwargs): ...
-def error_with_tb(msg: yuio.string.ToColorable, /, *args, **kwargs):
+def error_with_tb(
+    msg: yuio.string.ToColorable,
+    /,
+    *,
+    exc_info: ExcInfo | bool | None = True,
+    **kwargs,
+): ...
+def error_with_tb(
+    msg: yuio.string.ToColorable,
+    /,
+    *args,
+    exc_info: ExcInfo | bool | None = True,
+    **kwargs,
+):
     """error_with_tb(msg: typing.LiteralString, /, *args, **kwargs)
     error_with_tb(msg: ~string.templatelib.Template, /, **kwargs) ->
     error_with_tb(msg: ~yuio.string.ToColorable, /, **kwargs) ->
@@ -969,12 +975,7 @@ def error_with_tb(msg: yuio.string.ToColorable, /, *args, **kwargs):
 
     """
 
-    msg_colorable = yuio.string._to_colorable(msg, args)
-    kwargs.setdefault("tag", "error")
-    kwargs.setdefault("wrap", True)
-    kwargs.setdefault("add_newline", True)
-    kwargs.setdefault("exc_info", True)
-    raw(msg_colorable, **kwargs)
+    _DEFAULT_MESSAGE_CHANNEL.error_with_tb(msg, *args, exc_info=exc_info, **kwargs)
 
 
 @_t.overload
@@ -997,18 +998,32 @@ def failure(msg: yuio.string.ToColorable, /, *args, **kwargs):
 
     """
 
-    msg_colorable = yuio.string._to_colorable(msg, args)
-    kwargs.setdefault("tag", "failure")
-    kwargs.setdefault("wrap", True)
-    kwargs.setdefault("add_newline", True)
-    raw(msg_colorable, **kwargs)
+    _DEFAULT_MESSAGE_CHANNEL.failure(msg, *args, **kwargs)
 
 
 @_t.overload
-def failure_with_tb(msg: _t.LiteralString, /, *args, **kwargs): ...
+def failure_with_tb(
+    msg: _t.LiteralString,
+    /,
+    *args,
+    exc_info: ExcInfo | bool | None = True,
+    **kwargs,
+): ...
 @_t.overload
-def failure_with_tb(msg: yuio.string.ToColorable, /, **kwargs): ...
-def failure_with_tb(msg: yuio.string.ToColorable, /, *args, **kwargs):
+def failure_with_tb(
+    msg: yuio.string.ToColorable,
+    /,
+    *,
+    exc_info: ExcInfo | bool | None = True,
+    **kwargs,
+): ...
+def failure_with_tb(
+    msg: yuio.string.ToColorable,
+    /,
+    *args,
+    exc_info: ExcInfo | bool | None = True,
+    **kwargs,
+):
     """failure_with_tb(msg: typing.LiteralString, /, *args, **kwargs)
     failure_with_tb(msg: ~string.templatelib.Template, /, **kwargs) ->
     failure_with_tb(msg: ~yuio.string.ToColorable, /, **kwargs) ->
@@ -1028,12 +1043,7 @@ def failure_with_tb(msg: yuio.string.ToColorable, /, *args, **kwargs):
 
     """
 
-    msg_colorable = yuio.string._to_colorable(msg, args)
-    kwargs.setdefault("tag", "failure")
-    kwargs.setdefault("wrap", True)
-    kwargs.setdefault("add_newline", True)
-    kwargs.setdefault("exc_info", True)
-    raw(msg_colorable, **kwargs)
+    _DEFAULT_MESSAGE_CHANNEL.failure_with_tb(msg, *args, exc_info=exc_info, **kwargs)
 
 
 @_t.overload
@@ -1058,13 +1068,7 @@ def heading(msg: yuio.string.ToColorable, /, *args, level: int = 1, **kwargs):
 
     """
 
-    msg_colorable = yuio.string._to_colorable(msg, args)
-    level = kwargs.pop("level", 1)
-    kwargs.setdefault("heading", True)
-    kwargs.setdefault("tag", f"heading/{level}")
-    kwargs.setdefault("wrap", True)
-    kwargs.setdefault("add_newline", True)
-    raw(msg_colorable, **kwargs)
+    _DEFAULT_MESSAGE_CHANNEL.heading(msg, *args, level=level, **kwargs)
 
 
 def md(msg: str, /, *, dedent: bool = True, allow_headings: bool = True, **kwargs):
@@ -1085,9 +1089,8 @@ def md(msg: str, /, *, dedent: bool = True, allow_headings: bool = True, **kwarg
 
     """
 
-    info(
-        yuio.string.Md(msg, dedent=dedent, allow_headings=allow_headings),
-        **kwargs,
+    _DEFAULT_MESSAGE_CHANNEL.md(
+        msg, dedent=dedent, allow_headings=allow_headings, **kwargs
     )
 
 
@@ -1109,9 +1112,8 @@ def rst(msg: str, /, *, dedent: bool = True, allow_headings: bool = True, **kwar
 
     """
 
-    info(
-        yuio.string.Rst(msg, dedent=dedent, allow_headings=allow_headings),
-        **kwargs,
+    _DEFAULT_MESSAGE_CHANNEL.rst(
+        msg, dedent=dedent, allow_headings=allow_headings, **kwargs
     )
 
 
@@ -1124,7 +1126,7 @@ def br(**kwargs):
 
     """
 
-    raw("\n", **kwargs)
+    _DEFAULT_MESSAGE_CHANNEL.br(**kwargs)
 
 
 @_t.overload
@@ -1156,7 +1158,7 @@ def hr(msg: yuio.string.ToColorable = "", /, *args, weight: int | str = 1, **kwa
 
     """
 
-    info(yuio.string.Hr(yuio.string._to_colorable(msg, args), weight=weight), **kwargs)
+    _DEFAULT_MESSAGE_CHANNEL.hr(msg, *args, weight=weight, **kwargs)
 
 
 @_t.overload
@@ -1203,7 +1205,7 @@ def hl(
 
     """
 
-    info(yuio.string.Hl(msg, *args, syntax=syntax, dedent=dedent), **kwargs)
+    _DEFAULT_MESSAGE_CHANNEL.hl(msg, *args, syntax=syntax, dedent=dedent, **kwargs)
 
 
 def raw(
@@ -1290,83 +1292,23 @@ def raw(
 
     """
 
-    if (ctx is not None) + (term is not None) + to_stdout + to_stderr > 1:
-        names = []
-        if ctx is not None:
-            names.append("ctx")
-        if term is not None:
-            names.append("term")
-        if to_stdout:
-            names.append("to_stdout")
-        if to_stderr:
-            names.append("to_stderr")
-        raise TypeError(f"{And(names)} can't be given together")
-
-    manager = _manager()
-
-    if ctx is None:
-        ctx = make_repr_context(
-            term=term,
-            to_stdout=to_stdout,
-            to_stderr=to_stderr,
-            theme=theme,
-            multiline=multiline,
-            highlighted=highlighted,
-            max_depth=max_depth,
-            width=width,
-        )
-
-    if tag and (decoration := ctx.get_msg_decoration(tag)):
-        indent = yuio.string.ColorizedString(
-            [ctx.get_color(f"msg/decoration:{tag}"), decoration]
-        )
-        continuation_indent = " " * indent.width
-    else:
-        indent = ""
-        continuation_indent = ""
-
-    if tag:
-        msg = yuio.string.WithBaseColor(
-            msg, base_color=ctx.get_color(f"msg/text:{tag}")
-        )
-
-    if wrap:
-        msg = yuio.string.Wrap(
-            msg,
-            indent=indent,
-            continuation_indent=continuation_indent,
-        )
-    elif indent or continuation_indent:
-        msg = yuio.string.Indent(
-            msg,
-            indent=indent,
-            continuation_indent=continuation_indent,
-        )
-
-    msg = ctx.str(msg)
-
-    if add_newline:
-        msg.append_color(yuio.color.Color.NONE)
-        msg.append_str("\n")
-
-    if exc_info is True:
-        exc_info = sys.exc_info()
-    elif exc_info is False or exc_info is None:
-        exc_info = None
-    elif isinstance(exc_info, BaseException):
-        exc_info = (type(exc_info), exc_info, exc_info.__traceback__)
-    elif not isinstance(exc_info, tuple) or len(exc_info) != 3:
-        raise ValueError(f"invalid exc_info {exc_info!r}")
-    if exc_info is not None and exc_info != (None, None, None):
-        tb = "".join(traceback.format_exception(*exc_info))
-        highlighter, syntax_name = yuio.hl.get_highlighter("python-traceback")
-        msg += highlighter.highlight(tb, theme=ctx.theme, syntax=syntax_name).indent()
-
-    manager.print(
-        msg.as_code(ctx.term.color_support),
-        ctx.term,
+    _DEFAULT_MESSAGE_CHANNEL.raw(
+        msg,
         ignore_suspended=ignore_suspended,
+        tag=tag,
+        exc_info=exc_info,
+        add_newline=add_newline,
         heading=heading,
+        wrap=wrap,
+        ctx=ctx,
+        term=term,
+        to_stdout=to_stdout,
+        to_stderr=to_stderr,
+        theme=theme,
+        multiline=multiline,
+        highlighted=highlighted,
+        max_depth=max_depth,
+        width=width,
     )
 
 
@@ -2355,8 +2297,11 @@ class MessageChannel:
         if not self._is_enabled():
             return
 
-        self._update_kwargs(kwargs)
-        info(msg, *args, **kwargs)
+        msg_colorable = yuio.string._to_colorable(msg, args)
+        kwargs.setdefault("tag", "info")
+        kwargs.setdefault("wrap", True)
+        kwargs.setdefault("add_newline", True)
+        self.raw(msg_colorable, **kwargs)
 
     @_t.overload
     def warning(self, msg: _t.LiteralString, /, *args, **kwargs): ...
@@ -2374,8 +2319,11 @@ class MessageChannel:
         if not self._is_enabled():
             return
 
-        self._update_kwargs(kwargs)
-        warning(msg, *args, **kwargs)
+        msg_colorable = yuio.string._to_colorable(msg, args)
+        kwargs.setdefault("tag", "warning")
+        kwargs.setdefault("wrap", True)
+        kwargs.setdefault("add_newline", True)
+        self.raw(msg_colorable, **kwargs)
 
     @_t.overload
     def success(self, msg: _t.LiteralString, /, *args, **kwargs): ...
@@ -2393,8 +2341,11 @@ class MessageChannel:
         if not self._is_enabled():
             return
 
-        self._update_kwargs(kwargs)
-        success(msg, *args, **kwargs)
+        msg_colorable = yuio.string._to_colorable(msg, args)
+        kwargs.setdefault("tag", "success")
+        kwargs.setdefault("wrap", True)
+        kwargs.setdefault("add_newline", True)
+        self.raw(msg_colorable, **kwargs)
 
     @_t.overload
     def error(self, msg: _t.LiteralString, /, *args, **kwargs): ...
@@ -2412,8 +2363,11 @@ class MessageChannel:
         if not self._is_enabled():
             return
 
-        self._update_kwargs(kwargs)
-        error(msg, *args, **kwargs)
+        msg_colorable = yuio.string._to_colorable(msg, args)
+        kwargs.setdefault("tag", "error")
+        kwargs.setdefault("wrap", True)
+        kwargs.setdefault("add_newline", True)
+        self.raw(msg_colorable, **kwargs)
 
     @_t.overload
     def error_with_tb(
@@ -2452,8 +2406,12 @@ class MessageChannel:
         if not self._is_enabled():
             return
 
-        self._update_kwargs(kwargs)
-        error_with_tb(msg, *args, **kwargs)
+        msg_colorable = yuio.string._to_colorable(msg, args)
+        kwargs.setdefault("tag", "error")
+        kwargs.setdefault("wrap", True)
+        kwargs.setdefault("add_newline", True)
+        kwargs["exc_info"] = exc_info
+        self.raw(msg_colorable, **kwargs)
 
     @_t.overload
     def failure(self, msg: _t.LiteralString, /, *args, **kwargs): ...
@@ -2471,8 +2429,11 @@ class MessageChannel:
         if not self._is_enabled():
             return
 
-        self._update_kwargs(kwargs)
-        failure(msg, *args, **kwargs)
+        msg_colorable = yuio.string._to_colorable(msg, args)
+        kwargs.setdefault("tag", "failure")
+        kwargs.setdefault("wrap", True)
+        kwargs.setdefault("add_newline", True)
+        self.raw(msg_colorable, **kwargs)
 
     @_t.overload
     def failure_with_tb(
@@ -2511,8 +2472,12 @@ class MessageChannel:
         if not self._is_enabled():
             return
 
-        self._update_kwargs(kwargs)
-        failure_with_tb(msg, *args, **kwargs)
+        msg_colorable = yuio.string._to_colorable(msg, args)
+        kwargs.setdefault("tag", "failure")
+        kwargs.setdefault("wrap", True)
+        kwargs.setdefault("add_newline", True)
+        kwargs["exc_info"] = exc_info
+        self.raw(msg_colorable, **kwargs)
 
     @_t.overload
     def heading(self, msg: _t.LiteralString, /, *args, **kwargs): ...
@@ -2530,8 +2495,13 @@ class MessageChannel:
         if not self._is_enabled():
             return
 
-        self._update_kwargs(kwargs)
-        heading(msg, *args, **kwargs)
+        msg_colorable = yuio.string._to_colorable(msg, args)
+        level = kwargs.pop("level", 1)
+        kwargs.setdefault("heading", True)
+        kwargs.setdefault("tag", f"heading/{level}")
+        kwargs.setdefault("wrap", True)
+        kwargs.setdefault("add_newline", True)
+        self.raw(msg_colorable, **kwargs)
 
     def md(self, msg: str, /, **kwargs):
         """
@@ -2542,8 +2512,12 @@ class MessageChannel:
         if not self._is_enabled():
             return
 
-        self._update_kwargs(kwargs)
-        md(msg, **kwargs)
+        dedent = kwargs.pop("dedent", True)
+        allow_headings = kwargs.pop("allow_headings", True)
+        self.info(
+            yuio.string.Md(msg, dedent=dedent, allow_headings=allow_headings),
+            **kwargs,
+        )
 
     def rst(self, msg: str, /, **kwargs):
         """
@@ -2554,8 +2528,12 @@ class MessageChannel:
         if not self._is_enabled():
             return
 
-        self._update_kwargs(kwargs)
-        rst(msg, **kwargs)
+        dedent = kwargs.pop("dedent", True)
+        allow_headings = kwargs.pop("allow_headings", True)
+        self.info(
+            yuio.string.Rst(msg, dedent=dedent, allow_headings=allow_headings),
+            **kwargs,
+        )
 
     def br(self, **kwargs):
         """br()
@@ -2567,8 +2545,7 @@ class MessageChannel:
         if not self._is_enabled():
             return
 
-        self._update_kwargs(kwargs)
-        br(**kwargs)
+        self.raw("\n", **kwargs)
 
     @_t.overload
     def hl(self, msg: _t.LiteralString, /, *args, **kwargs): ...
@@ -2585,8 +2562,9 @@ class MessageChannel:
         if not self._is_enabled():
             return
 
-        self._update_kwargs(kwargs)
-        hl(msg, *args, **kwargs)
+        syntax = kwargs.pop("syntax")
+        dedent = kwargs.pop("dedent", True)
+        self.info(yuio.string.Hl(msg, *args, syntax=syntax, dedent=dedent), **kwargs)
 
     @_t.overload
     def hr(self, msg: _t.LiteralString = "", /, *args, **kwargs): ...
@@ -2604,10 +2582,33 @@ class MessageChannel:
         if not self._is_enabled():
             return
 
-        self._update_kwargs(kwargs)
-        hr(msg, *args, **kwargs)
+        weight = kwargs.pop("weight", 1)
+        self.info(
+            yuio.string.Hr(yuio.string._to_colorable(msg, args), weight=weight),
+            **kwargs,
+        )
 
-    def raw(self, msg: yuio.string.Colorable, /, **kwargs):
+    def raw(
+        self,
+        msg: yuio.string.Colorable,
+        /,
+        *,
+        ignore_suspended: bool | yuio.Missing = yuio.MISSING,
+        tag: str | None = None,
+        exc_info: ExcInfo | bool | None = None,
+        add_newline: bool = False,
+        heading: bool = False,
+        wrap: bool = False,
+        ctx: yuio.string.ReprContext | None = None,
+        term: yuio.term.Term | None | yuio.Missing = yuio.MISSING,
+        to_stdout: bool | yuio.Missing = yuio.MISSING,
+        to_stderr: bool | yuio.Missing = yuio.MISSING,
+        theme: yuio.theme.Theme | None | yuio.Missing = yuio.MISSING,
+        multiline: bool | None | yuio.Missing = yuio.MISSING,
+        highlighted: bool | None | yuio.Missing = yuio.MISSING,
+        max_depth: int | None | yuio.Missing = yuio.MISSING,
+        width: int | None | yuio.Missing = yuio.MISSING,
+    ):
         """
         Print a :func:`raw` message.
 
@@ -2616,8 +2617,181 @@ class MessageChannel:
         if not self._is_enabled():
             return
 
-        self._update_kwargs(kwargs)
-        raw(msg, **kwargs)
+        def _resolve_channel_kwarg(
+            value: T | yuio.Missing,
+            name: str,
+            default: T,
+        ) -> T:
+            if value is yuio.MISSING:
+                return self._msg_kwargs.get(name, default)
+            return value
+
+        # Resolve MISSING params from channel defaults, falling back to documented defaults.
+        ignore_suspended = _resolve_channel_kwarg(
+            ignore_suspended, "ignore_suspended", False
+        )
+        term = _resolve_channel_kwarg(term, "term", None)
+        to_stdout = _resolve_channel_kwarg(to_stdout, "to_stdout", False)
+        to_stderr = _resolve_channel_kwarg(to_stderr, "to_stderr", False)
+        theme = _resolve_channel_kwarg(theme, "theme", None)
+        multiline = _resolve_channel_kwarg(multiline, "multiline", None)
+        highlighted = _resolve_channel_kwarg(highlighted, "highlighted", None)
+        max_depth = _resolve_channel_kwarg(max_depth, "max_depth", None)
+        width = _resolve_channel_kwarg(width, "width", None)
+
+        if (ctx is not None) + (term is not None) + to_stdout + to_stderr > 1:
+            names = []
+            if ctx is not None:
+                names.append("ctx")
+            if term is not None:
+                names.append("term")
+            if to_stdout:
+                names.append("to_stdout")
+            if to_stderr:
+                names.append("to_stderr")
+            raise TypeError(f"{And(names)} can't be given together")
+
+        ctx = self._make_ctx(
+            ctx,
+            term=term,
+            to_stdout=to_stdout,
+            to_stderr=to_stderr,
+            theme=theme,
+            multiline=multiline,
+            highlighted=highlighted,
+            max_depth=max_depth,
+            width=width,
+        )
+
+        indent, continuation_indent = self._get_indent(tag, ctx)
+
+        if tag:
+            msg = yuio.string.WithBaseColor(
+                msg, base_color=ctx.get_color(f"msg/text:{tag}")
+            )
+
+        if wrap:
+            msg = yuio.string.Wrap(
+                msg,
+                indent=indent,
+                continuation_indent=continuation_indent,
+            )
+        elif indent or continuation_indent:
+            msg = yuio.string.Indent(
+                msg,
+                indent=indent,
+                continuation_indent=continuation_indent,
+            )
+
+        msg = ctx.str(msg)
+
+        if add_newline:
+            msg.append_color(yuio.color.Color.NONE)
+            msg.append_str("\n")
+
+        if exc_info is True:
+            exc_info = sys.exc_info()
+        elif exc_info is False or exc_info is None:
+            exc_info = None
+        elif isinstance(exc_info, BaseException):
+            exc_info = (type(exc_info), exc_info, exc_info.__traceback__)
+        elif not isinstance(exc_info, tuple) or len(exc_info) != 3:
+            raise ValueError(f"invalid exc_info {exc_info!r}")
+        if exc_info is not None and exc_info != (None, None, None):
+            tb = "".join(traceback.format_exception(*exc_info))
+            highlighter, syntax_name = yuio.hl.get_highlighter("python-traceback")
+            msg += highlighter.highlight(
+                tb, theme=ctx.theme, syntax=syntax_name
+            ).indent()
+
+        self._print(msg, ctx, ignore_suspended=ignore_suspended, heading=heading)
+
+    def _print(
+        self,
+        msg: yuio.string.ColorizedString,
+        ctx: yuio.string.ReprContext,
+        *,
+        ignore_suspended: bool,
+        heading: bool,
+    ) -> None:
+        """
+        Emit the fully rendered :class:`~yuio.string.ColorizedString` produced
+        by :meth:`raw`. Override to redirect the final output (e.g. into a
+        log-line pane).
+
+        .. warning::
+
+            Override hook -- do not call directly.
+
+        """
+
+        _manager().print(
+            msg.as_code(ctx.term.color_support),
+            ctx.term,
+            ignore_suspended=ignore_suspended,
+            heading=heading,
+        )
+
+    def _make_ctx(
+        self,
+        ctx: yuio.string.ReprContext | None,
+        /,
+        *,
+        term: yuio.term.Term | None,
+        to_stdout: bool,
+        to_stderr: bool,
+        theme: yuio.theme.Theme | None,
+        multiline: bool | None,
+        highlighted: bool | None,
+        max_depth: int | None,
+        width: int | None,
+    ) -> yuio.string.ReprContext:
+        """
+        Build the :class:`~yuio.string.ReprContext` for one message. Override
+        to inject channel-specific repr settings (e.g. narrower width for
+        a pane).
+
+        .. warning::
+
+            Override hook -- do not call directly.
+
+        """
+
+        if ctx is not None:
+            return ctx
+        return make_repr_context(
+            term=term,
+            to_stdout=to_stdout,
+            to_stderr=to_stderr,
+            theme=theme,
+            multiline=multiline,
+            highlighted=highlighted,
+            max_depth=max_depth,
+            width=width,
+        )
+
+    def _get_indent(
+        self,
+        tag: str | None,
+        ctx: yuio.string.ReprContext,
+    ) -> tuple[yuio.string.AnyString, yuio.string.AnyString]:
+        """
+        Compute the ``(indent, continuation_indent)`` used when wrapping or
+        indenting the message body. Override to prepend a channel-specific
+        prefix (e.g. a pane decoration).
+
+        .. warning::
+
+            Override hook -- do not call directly.
+
+        """
+
+        if tag and (decoration := ctx.get_msg_decoration(tag)):
+            indent = yuio.string.ColorizedString(
+                [ctx.get_color(f"msg/decoration:{tag}"), decoration]
+            )
+            return indent, " " * indent.width
+        return "", ""
 
     def make_repr_context(self) -> yuio.string.ReprContext:
         """
@@ -2636,6 +2810,9 @@ class MessageChannel:
             max_depth=self._msg_kwargs.get("max_depth"),
             width=self._msg_kwargs.get("width"),
         )
+
+
+_DEFAULT_MESSAGE_CHANNEL = MessageChannel()
 
 
 class SuspendOutput(MessageChannel):
@@ -3152,12 +3329,31 @@ class Task(TaskBase):
         if parent is yuio.MISSING:
             parent = _CURRENT_TASK.get()
 
-        self._widget = self._widget_class(msg, *args, comment=comment)
+        self._widget = self._make_widget(msg, *args, comment=comment)
         self._persistent = persistent
         self._current_task_tokens: list[contextvars.Token[TaskBase | None]] = []
         with self._lock:
             self.set_status(initial_status)
             self.attach(parent)
+
+    def _make_widget(
+        self,
+        msg: str,
+        /,
+        *args,
+        comment: str | None,
+    ) -> yuio.widget.Task:
+        """
+        Construct this task's widget. Override to forward additional
+        constructor arguments to a custom widget class.
+
+        .. warning::
+
+            Override hook -- do not call directly.
+
+        """
+
+        return self._widget_class(msg, *args, comment=comment)
 
     @_t.overload
     def progress(self, progress: float | None, /, *, ndigits: int = 2): ...
@@ -3636,6 +3832,213 @@ class Task(TaskBase):
 
     def _get_priority(self) -> int:
         return 1 if self._widget.status is yuio.widget.Task.Status.RUNNING else 0
+
+
+class _LogTaskChannel(MessageChannel):
+    def __init__(self, owner: LogTask):
+        super().__init__()
+        self._owner = owner
+
+    def _make_ctx(
+        self,
+        ctx: yuio.string.ReprContext | None,
+        /,
+        *,
+        term: yuio.term.Term | None,
+        to_stdout: bool,
+        to_stderr: bool,
+        theme: yuio.theme.Theme | None,
+        multiline: bool | None,
+        highlighted: bool | None,
+        max_depth: int | None,
+        width: int | None,
+    ) -> yuio.string.ReprContext:
+        if ctx is not None:
+            return ctx
+        new_ctx = super()._make_ctx(
+            None,
+            term=term,
+            to_stdout=to_stdout,
+            to_stderr=to_stderr,
+            theme=theme,
+            multiline=multiline,
+            highlighted=highlighted,
+            max_depth=max_depth,
+            width=width,
+        )
+        if width is None:
+            tree_indent = (self._owner._tree_level() - 1) * 2
+            new_ctx.width = max(1, new_ctx.width - tree_indent)
+        return new_ctx
+
+    def _get_indent(
+        self,
+        tag: str | None,
+        ctx: yuio.string.ReprContext,
+    ) -> tuple[yuio.string.AnyString, yuio.string.AnyString]:
+        tag_indent, tag_cont = super()._get_indent(tag, ctx)
+        pane_dec = ctx.get_msg_decoration("task/log")
+        if not pane_dec:
+            return tag_indent, tag_cont
+        pane_color = ctx.get_color("task/log")
+
+        indent = yuio.string.ColorizedString([pane_color, pane_dec])
+        indent += tag_indent
+
+        continuation = yuio.string.ColorizedString([pane_color, pane_dec])
+        continuation += tag_cont
+        return indent, continuation
+
+    def _print(
+        self,
+        msg: yuio.string.ColorizedString,
+        ctx: yuio.string.ReprContext,
+        *,
+        ignore_suspended: bool,
+        heading: bool,
+    ) -> None:
+        msg = msg.with_base_color(ctx.get_color("task/log"))
+
+        owner = self._owner
+        with owner._lock:
+            if not owner._widgets_are_displayed():
+                return
+            lines = msg.splitlines()
+            while lines and not lines[-1]:
+                lines.pop()
+            for line in lines:
+                owner._widget.append_log_line(line)
+            owner._request_update()
+
+
+class LogTask(Task):
+    """LogTask(msg: typing.LiteralString, /, *args, comment: str | None = None, max_lines: int = 5, persistent: bool = False, initial_status: Task.Status = Task.Status.RUNNING, parent: Task | None = None)
+    LogTask(msg: str, /, *, comment: str | None = None, max_lines: int = 5, persistent: bool = False, initial_status: Task.Status = Task.Status.RUNNING, parent: Task | None = None)
+
+    A :class:`Task` with a rolling pane of recent log lines.
+
+    Use the :attr:`channel` property (an instance of
+    :class:`MessageChannel`) to feed messages into the pane:
+
+    .. code-block:: python
+
+        with yuio.io.LogTask("Deploying") as t:
+            t.channel.info("connecting to %s", "host")
+            t.channel.warning("retry %d", 1)
+            t.channel.error("upload failed")
+
+    Messages routed through the channel are processed via the standard
+    :meth:`~MessageChannel.raw` pipeline (so colors, decorations, wrapping
+    and ``%``-formatting all work as usual). When the widget is being
+    drawn (interactive output), rendered lines are captured into a ring
+    buffer of size ``max_lines`` and shown as a pane decorated with the
+    ``task/log`` theme entry. Otherwise, output falls back to the regular
+    message pipeline so messages are still visible in non-interactive
+    shells.
+
+    :param max_lines:
+        maximum number of log lines kept visible in the pane.
+        Defaults to ``5``.
+
+    Inherits all other constructor arguments from :class:`Task`.
+
+    .. dropdown:: Protected members
+
+        .. autoattribute:: _widget_class
+
+    """
+
+    _widget_class: _ClassVar[type[yuio.widget.LogTask]] = yuio.widget.LogTask  # type: ignore[assignment]
+    """
+    Class of the widget that will be used to draw this task, can be overridden
+    in subclasses.
+
+    """
+
+    _widget: yuio.widget.LogTask
+
+    @_t.overload
+    def __init__(
+        self,
+        msg: _t.LiteralString,
+        /,
+        *args,
+        comment: str | None = None,
+        max_lines: int = 10,
+        persistent: bool = False,
+        initial_status: Task.Status = yuio.widget.Task.Status.RUNNING,
+        parent: TaskBase | None | yuio.Missing = yuio.MISSING,
+    ): ...
+    @_t.overload
+    def __init__(
+        self,
+        msg: str,
+        /,
+        *,
+        comment: str | None = None,
+        max_lines: int = 10,
+        persistent: bool = False,
+        initial_status: Task.Status = yuio.widget.Task.Status.RUNNING,
+        parent: TaskBase | None | yuio.Missing = yuio.MISSING,
+    ): ...
+    def __init__(
+        self,
+        msg: str,
+        /,
+        *args,
+        comment: str | None = None,
+        max_lines: int = 10,
+        persistent: bool = False,
+        initial_status: Task.Status = yuio.widget.Task.Status.RUNNING,
+        parent: TaskBase | None | yuio.Missing = yuio.MISSING,
+    ):
+        self._max_lines: int = max_lines
+        super().__init__(
+            msg,
+            *args,
+            comment=comment,
+            persistent=persistent,
+            initial_status=initial_status,
+            parent=parent,
+        )
+        self._channel: MessageChannel = _LogTaskChannel(self)
+
+    @property
+    def channel(self) -> MessageChannel:
+        """
+        :class:`MessageChannel` that routes messages into this task's pane.
+
+        """
+
+        return self._channel
+
+    def _make_widget(
+        self,
+        msg: str,
+        /,
+        *args,
+        comment: str | None,
+    ) -> yuio.widget.LogTask:
+        return self._widget_class(
+            msg, *args, comment=comment, max_lines=self._max_lines
+        )
+
+    def _tree_level(self) -> int:
+        """
+        Return this task's depth in the task tree.
+
+        Top-level tasks return ``1``. Used to compute the horizontal
+        indent budget for the log pane.
+
+        """
+
+        with self._lock:
+            level = 0
+            node: TaskBase | None = self
+            while node is not None and not isinstance(node, _TasksRoot):
+                level += 1
+                node = node._get_parent()
+            return max(level, 1)
 
 
 @_t.overload

@@ -132,6 +132,7 @@ Pre-defined widgets
 from __future__ import annotations
 
 import abc
+import collections
 import contextlib
 import dataclasses
 import enum
@@ -176,6 +177,7 @@ __all__ = [
     "Key",
     "KeyboardEvent",
     "Line",
+    "LogTask",
     "Map",
     "Multiselect",
     "Option",
@@ -4939,6 +4941,62 @@ class Task(Widget[_t.Never]):
 
     def __colorized_str__(self, ctx: yuio.string.ReprContext) -> _ColorizedString:
         return self._format_task(ctx)
+
+
+class LogTask(Task):
+    """
+    A :class:`Task` widget that additionally renders the last few log lines
+    below the task header.
+
+    Lines are pre-rendered :class:`~yuio.string.ColorizedString`\\ s appended
+    via :meth:`append_log_line`. The widget keeps at most ``max_lines`` entries
+    in a ring buffer; the oldest is dropped when the buffer is full.
+
+    The widget always reserves one row for the task header itself, and grows
+    up to ``max_lines`` additional rows for the log pane. If the available
+    drawing frame is smaller, log lines past the visible area are silently
+    truncated.
+
+    """
+
+    def __init__(
+        self,
+        msg: str,
+        /,
+        *args,
+        comment: str | None = None,
+        max_lines: int = 5,
+    ) -> None:
+        super().__init__(msg, *args, comment=comment)
+
+        self._max_lines: int = max_lines
+        self._log_lines: collections.deque[_ColorizedString] = collections.deque(
+            maxlen=max_lines
+        )
+
+    def append_log_line(self, line: _ColorizedString, /) -> None:
+        """
+        Append one pre-rendered line to the log buffer.
+
+        If the buffer is already at ``max_lines`` capacity, the oldest line
+        is dropped.
+
+        """
+
+        self._log_lines.append(line)
+
+    def layout(self, rc: RenderContext) -> tuple[int, int]:
+        n = min(len(self._log_lines), self._max_lines)
+        return 1, 1 + n
+
+    def draw(self, rc: RenderContext):
+        self._draw_task(rc)
+
+        for i, line in enumerate(self._log_lines, start=1):
+            if i >= rc.height:
+                break
+            rc.new_line()
+            rc.write(line)
 
 
 @dataclass(slots=True)

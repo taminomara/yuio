@@ -4511,3 +4511,36 @@ def test_event_stream(
     for event in expected:
         assert next(stream) == event
     assert next(stream) == yuio.widget.KeyboardEvent("$")
+
+
+class TestLogTaskWidget:
+    def test_layout_grows_with_lines(self, rc: yuio.widget.RenderContext):
+        w = yuio.widget.LogTask("title")
+        # No lines: just the header.
+        assert w.layout(rc) == (1, 1)
+        w.append_log_line(yuio.string.ColorizedString("a"))
+        assert w.layout(rc) == (1, 2)
+        w.append_log_line(yuio.string.ColorizedString("b"))
+        assert w.layout(rc) == (1, 3)
+
+    def test_ring_buffer_evicts_oldest(self, rc: yuio.widget.RenderContext):
+        w = yuio.widget.LogTask("title", max_lines=2)
+        w.append_log_line(yuio.string.ColorizedString("a"))
+        w.append_log_line(yuio.string.ColorizedString("b"))
+        w.append_log_line(yuio.string.ColorizedString("c"))
+
+        # The first appended ("a") should have been evicted.
+        lines = list(w._log_lines)
+        assert len(lines) == 2
+        assert [str(line) for line in lines] == ["b", "c"]
+
+        # Layout reflects the capped buffer size.
+        assert w.layout(rc) == (1, 3)
+
+    def test_layout_caps_at_max_lines(self, rc: yuio.widget.RenderContext):
+        w = yuio.widget.LogTask("title", max_lines=3)
+        for i in range(10):
+            w.append_log_line(yuio.string.ColorizedString(f"l{i}"))
+        # 1 header + 3 lines, regardless of how many were appended.
+        assert w.layout(rc) == (1, 4)
+        assert len(w._log_lines) == 3

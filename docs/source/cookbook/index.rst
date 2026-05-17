@@ -22,5 +22,8 @@ Recipes for achieving common tasks with Yuio.
     custom_tasks
         Implementing tasks with custom widget.
 
+    log_tasks
+        Showing a rolling pane of recent log lines while a task runs.
+
     concurrent_tasks
         Driving tasks from a thread pool or an asyncio event loop.
