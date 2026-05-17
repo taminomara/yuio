@@ -19,6 +19,7 @@ and run `poe lint` to replace:
 - ✨ Added utilities for displaying progress while sleeping or polling with
   timeout.
 - ✨ Added post-validate method for config for cross-field validation.
+- ✨ Added config base that resolves file-based include statements.
 - 🔧 Tasks now automatically pick up parents, no need to thread parent task
   through layers of functions.
 - 🔧 Sub-tasks are now non-persistent by default.

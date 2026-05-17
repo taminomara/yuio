@@ -1796,3 +1796,285 @@ class TestPostValidatePathStacking:
         assert exc_info.value.path is not None
         # The List(ConfigParser).post_validate path is index-only: [(1, None)].
         assert exc_info.value.path == [(1, None)]
+
+
+class TestIncludableConfig:
+    def test_no_include(self, tmp_path):
+        class C(yuio.config.IncludableConfig):
+            name: str = ""
+            count: int = 0
+
+        (tmp_path / "a.json").write_text('{"name": "a", "count": 5}')
+        c = C.load_with_includes(tmp_path / "a.json")
+        assert c.name == "a"
+        assert c.count == 5
+
+    def test_single_include_as_string(self, tmp_path):
+        class C(yuio.config.IncludableConfig):
+            name: str = ""
+            count: int = 0
+
+        (tmp_path / "a.json").write_text('{"include": "b.json", "name": "a"}')
+        (tmp_path / "b.json").write_text('{"count": 5}')
+        c = C.load_with_includes(tmp_path / "a.json")
+        assert c.name == "a"
+        assert c.count == 5
+
+    def test_include_as_list(self, tmp_path):
+        class C(yuio.config.IncludableConfig):
+            name: str = ""
+            count: int = 0
+
+        (tmp_path / "a.json").write_text(
+            '{"include": ["b.json", "c.json"], "name": "a"}'
+        )
+        (tmp_path / "b.json").write_text('{"count": 5}')
+        (tmp_path / "c.json").write_text('{"name": "c-overridden"}')
+        c = C.load_with_includes(tmp_path / "a.json")
+        # Includes are applied in order on top of the including file, so the
+        # last include's scalar wins.
+        assert c.name == "c-overridden"
+        assert c.count == 5
+
+    def test_include_overrides_scalar(self, tmp_path):
+        class C(yuio.config.IncludableConfig):
+            name: str = ""
+
+        (tmp_path / "a.json").write_text('{"include": "b.json", "name": "from-a"}')
+        (tmp_path / "b.json").write_text('{"name": "from-b"}')
+        c = C.load_with_includes(tmp_path / "a.json")
+        # Include is applied on top of the including file -> include wins.
+        assert c.name == "from-b"
+
+    def test_field_level_merge_applies_across_includes(self, tmp_path):
+        class C(yuio.config.IncludableConfig):
+            tags: list[str] = yuio.config.field(default=[], merge=lambda l, r: [*l, *r])
+
+        (tmp_path / "a.json").write_text(
+            '{"include": ["b.json", "c.json"], "tags": ["a"]}'
+        )
+        (tmp_path / "b.json").write_text('{"tags": ["b"]}')
+        (tmp_path / "c.json").write_text('{"tags": ["c"]}')
+        c = C.load_with_includes(tmp_path / "a.json")
+        # The including file's tags come first; then includes are merged in
+        # the order they appear in `include`.
+        assert c.tags == ["a", "b", "c"]
+
+    def test_transitive_include(self, tmp_path):
+        class C(yuio.config.IncludableConfig):
+            a: int = 0
+            b: int = 0
+            d: int = 0
+
+        (tmp_path / "a.json").write_text('{"include": "b.json", "a": 1}')
+        (tmp_path / "b.json").write_text('{"include": "d.json", "b": 2}')
+        (tmp_path / "d.json").write_text('{"d": 4}')
+        c = C.load_with_includes(tmp_path / "a.json")
+        assert (c.a, c.b, c.d) == (1, 2, 4)
+
+    def test_diamond_loads_each_file_per_chain(self, tmp_path):
+        # a includes b and c; both b and c include d. The traversal does
+        # not dedup -- each chain that reaches d loads it again, so a
+        # mergeable field's contribution is doubled.
+        class C(yuio.config.IncludableConfig):
+            counter: int = yuio.config.field(default=0, merge=lambda l, r: l + r)
+
+        (tmp_path / "a.json").write_text('{"include": ["b.json", "c.json"]}')
+        (tmp_path / "b.json").write_text('{"include": "d.json"}')
+        (tmp_path / "c.json").write_text('{"include": "d.json"}')
+        (tmp_path / "d.json").write_text('{"counter": 1}')
+        c = C.load_with_includes(tmp_path / "a.json")
+        # d is loaded twice (once per chain), so the sum-merger gives 2.
+        assert c.counter == 2
+
+    def test_yaml_format(self, tmp_path):
+        pytest.importorskip("yaml")
+
+        class C(yuio.config.IncludableConfig):
+            name: str = ""
+            count: int = 0
+
+        (tmp_path / "a.yaml").write_text("include: b.yaml\nname: a\n")
+        (tmp_path / "b.yaml").write_text("count: 7\n")
+        c = C.load_with_includes(tmp_path / "a.yaml")
+        assert c.name == "a"
+        assert c.count == 7
+
+    def test_toml_format(self, tmp_path):
+        class C(yuio.config.IncludableConfig):
+            name: str = ""
+            count: int = 0
+
+        (tmp_path / "a.toml").write_text('include = "b.toml"\nname = "a"\n')
+        (tmp_path / "b.toml").write_text("count = 9\n")
+        c = C.load_with_includes(tmp_path / "a.toml")
+        assert c.name == "a"
+        assert c.count == 9
+
+    def test_unknown_format_raises(self, tmp_path):
+        class C(yuio.config.IncludableConfig):
+            pass
+
+        (tmp_path / "a.ini").write_text("anything")
+        with pytest.raises(yuio.parse.ParsingError, match=r"unknown config format"):
+            C.load_with_includes(tmp_path / "a.ini")
+
+    def test_missing_file_raises_by_default(self, tmp_path):
+        class C(yuio.config.IncludableConfig):
+            pass
+
+        (tmp_path / "a.json").write_text('{"include": "missing.json"}')
+        with pytest.raises(yuio.parse.ParsingError) as exc_info:
+            C.load_with_includes(tmp_path / "a.json")
+        rendered = str(exc_info.value)
+        assert "missing.json" in rendered
+        # Chain shows the file that requested the missing include.
+        assert "a.json" in rendered
+
+    def test_missing_root_file_raises(self, tmp_path):
+        class C(yuio.config.IncludableConfig):
+            pass
+
+        with pytest.raises(yuio.parse.ParsingError):
+            C.load_with_includes(tmp_path / "missing-root.json")
+
+    def test_missing_file_skip_via_override(self, tmp_path):
+        class C(yuio.config.IncludableConfig):
+            name: str = ""
+
+            @classmethod
+            def _on_missing(cls, path, chain):
+                return None
+
+        (tmp_path / "a.json").write_text('{"include": "missing.json", "name": "a"}')
+        c = C.load_with_includes(tmp_path / "a.json")
+        assert c.name == "a"
+
+    def test_missing_file_substitute_via_override(self, tmp_path):
+        class C(yuio.config.IncludableConfig):
+            name: str = ""
+            count: int = 0
+
+            @classmethod
+            def _on_missing(cls, path, chain):
+                return cls(count=42)
+
+        (tmp_path / "a.json").write_text('{"include": "missing.json", "name": "a"}')
+        c = C.load_with_includes(tmp_path / "a.json")
+        assert c.name == "a"
+        assert c.count == 42
+
+    def test_cycle_raises_by_default(self, tmp_path):
+        class C(yuio.config.IncludableConfig):
+            pass
+
+        (tmp_path / "a.json").write_text('{"include": "b.json"}')
+        (tmp_path / "b.json").write_text('{"include": "a.json"}')
+        with pytest.raises(yuio.parse.ParsingError) as exc_info:
+            C.load_with_includes(tmp_path / "a.json")
+        rendered = str(exc_info.value)
+        assert "cycle" in rendered.lower()
+        # Both files appear in the chain.
+        assert "a.json" in rendered
+        assert "b.json" in rendered
+
+    def test_self_cycle_raises(self, tmp_path):
+        class C(yuio.config.IncludableConfig):
+            pass
+
+        (tmp_path / "a.json").write_text('{"include": "a.json"}')
+        with pytest.raises(yuio.parse.ParsingError, match=r"(?i)cycle"):
+            C.load_with_includes(tmp_path / "a.json")
+
+    def test_cycle_skip_via_override(self, tmp_path):
+        class C(yuio.config.IncludableConfig):
+            name: str = ""
+
+            @classmethod
+            def _on_cycle(cls, path, chain):
+                return None
+
+        (tmp_path / "a.json").write_text('{"include": "b.json", "name": "a"}')
+        (tmp_path / "b.json").write_text('{"include": "a.json", "name": "b"}')
+        c = C.load_with_includes(tmp_path / "a.json")
+        # Loading a: name="a". Recurse into b: name="b"; b's include of a
+        # is the cycle -> skipped -> b unchanged. Then a.update(b) -> "b".
+        assert c.name == "b"
+
+    def test_parse_error_in_include_is_wrapped_with_chain(self, tmp_path):
+        class C(yuio.config.IncludableConfig):
+            pass
+
+        (tmp_path / "a.json").write_text('{"include": "bad.json"}')
+        (tmp_path / "bad.json").write_text("{not json")
+        with pytest.raises(yuio.parse.ParsingError) as exc_info:
+            C.load_with_includes(tmp_path / "a.json")
+        rendered = str(exc_info.value)
+        # Chain mentions the including file; inner error mentions the bad file.
+        assert "a.json" in rendered
+        assert "bad.json" in rendered
+
+    def test_parse_error_at_root_is_not_wrapped(self, tmp_path):
+        class C(yuio.config.IncludableConfig):
+            pass
+
+        (tmp_path / "a.json").write_text("{not json")
+        with pytest.raises(yuio.parse.ParsingError) as exc_info:
+            C.load_with_includes(tmp_path / "a.json")
+        rendered = str(exc_info.value)
+        # No "included from" wrapper at the root.
+        assert "included from" not in rendered
+
+    def test_override_include_paths_to_change_field_name(self, tmp_path):
+        # User stores includes under a custom field name.
+        class C(yuio.config.IncludableConfig):
+            extends: list[str] | None = yuio.config.field(default=None)
+            name: str = ""
+
+            def _include_paths(self, source):
+                if self.extends is None:
+                    return ()
+                base = source.parent
+                return [base / p for p in self.extends]
+
+        (tmp_path / "a.json").write_text('{"extends": ["b.json"], "name": "a"}')
+        (tmp_path / "b.json").write_text('{"name": "b"}')
+        c = C.load_with_includes(tmp_path / "a.json")
+        # Include overrides the including file.
+        assert c.name == "b"
+
+    def test_override_load_one_for_custom_format(self, tmp_path):
+        class C(yuio.config.IncludableConfig):
+            name: str = ""
+
+            @classmethod
+            def _load_one(cls, path):
+                if path.suffix == ".kv":
+                    data = {}
+                    for line in path.read_text().splitlines():
+                        line = line.strip()
+                        if not line:
+                            continue
+                        k, _, v = line.partition("=")
+                        data[k.strip()] = v.strip()
+                    return cls.load_from_parsed_file(data)
+                return super()._load_one(path)
+
+        (tmp_path / "a.kv").write_text("name = hello\n")
+        c = C.load_with_includes(tmp_path / "a.kv")
+        assert c.name == "hello"
+
+    def test_include_paths_resolved_relative_to_including_file(self, tmp_path):
+        # b lives in a subdir; its include is relative to that subdir.
+        class C(yuio.config.IncludableConfig):
+            name: str = ""
+
+        sub = tmp_path / "sub"
+        sub.mkdir()
+        (tmp_path / "a.json").write_text('{"include": "sub/b.json", "name": "a"}')
+        (sub / "b.json").write_text('{"include": "c.json"}')
+        (sub / "c.json").write_text('{"name": "c"}')
+        c = C.load_with_includes(tmp_path / "a.json")
+        # b -> c resolved against sub/ -> c.json found -> c.name="c"
+        # propagates up to a via include.
+        assert c.name == "c"

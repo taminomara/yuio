@@ -303,3 +303,94 @@ nested :meth:`~yuio.config.Config.post_validate`, so when an error is raised,
 the framework attaches a path like ``items[2]`` pointing at the offending
 element. Children are validated **before** parents (bottom-up), so by the time
 your ``_post_validate`` runs, every nested config is already self-consistent.
+
+
+Splitting configs across files
+------------------------------
+
+Once a config grows past a few dozen options, you'll usually want to split it
+across files -- shared defaults in one place, per-environment overrides
+elsewhere, and so on. For this, subclass
+:class:`~yuio.config.IncludableConfig` and use
+:meth:`~yuio.config.IncludableConfig.load_with_includes` instead of
+:meth:`~yuio.config.Config.load_from_json_file`:
+
+.. code-block:: python
+
+    class AppConfig(yuio.config.IncludableConfig):
+        host: str = "localhost"
+        port: int = 8080
+
+Any loaded file may reference other files via the ``include`` field:
+
+.. code-block:: json
+
+    {
+        "include": ["./prod.json"],
+        "host": "my-host"
+    }
+
+Paths in ``include`` are resolved relative to the file that contains them, so
+includes can be reorganized into subdirectories without breaking references.
+A single string is accepted for the common one-include case:
+
+.. code-block:: json
+
+    { "include": "./prod.json" }
+
+When you call :meth:`~yuio.config.IncludableConfig.load_with_includes`,
+each include is fully resolved (its own includes applied first), then merged
+into the including file via :meth:`~yuio.config.Config.update`. So includes
+layer on top of the file that includes them -- the opposite of "fall back to":
+
+.. skip: next
+
+.. code-block:: python
+
+    config = AppConfig.load_with_includes("./config.json")
+
+For scalar fields, the last include wins. For fields with a custom
+:func:`merge function <yuio.config.field>`, the callback is invoked in
+``include``-list order, so list-merging includes simply concatenate their
+contributions. The same file reached through multiple include chains is
+loaded each time -- so a fragment that's pulled in twice contributes twice
+through whatever per-field merge function the field uses.
+
+
+Customizing include resolution
+------------------------------
+
+The default behavior raises :class:`~yuio.parse.ParsingError` for missing
+files and include cycles. If you need different behavior -- skip silently,
+warn, or substitute a placeholder -- override
+:meth:`~yuio.config.IncludableConfig._on_missing` or
+:meth:`~yuio.config.IncludableConfig._on_cycle`. Return :data:`None` to
+skip, or return a partial of the same type to substitute:
+
+.. code-block:: python
+
+    class AppConfig(yuio.config.IncludableConfig):
+        host: str = "localhost"
+
+        @classmethod
+        def _on_missing(cls, path, chain):
+            # Tolerate missing optional overrides.
+            return None
+
+To support config formats beyond ``.json``, ``.yaml``, and ``.toml``,
+override :meth:`~yuio.config.IncludableConfig._load_one`:
+
+.. code-block:: python
+
+    class AppConfig(yuio.config.IncludableConfig):
+        host: str = "localhost"
+
+        @classmethod
+        def _load_one(cls, path):
+            if path.suffix == ".ini":
+                return cls.load_from_parsed_file(_parse_ini(path))
+            return super()._load_one(path)
+
+And to read includes from a differently-named field, or to transform paths
+(env-var expansion, globs, ...), override
+:meth:`~yuio.config.IncludableConfig._include_paths`.

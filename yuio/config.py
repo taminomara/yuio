@@ -277,6 +277,54 @@ inside ``_post_validate`` or during field recursion is caught by
 re-raised -- mirroring :meth:`~Config.load_from_parsed_file`.
 
 
+Including other config files
+----------------------------
+
+For configs split across multiple files -- a shared base with per-environment
+overrides, or a tree of fragments under different ownership -- subclass
+:class:`IncludableConfig`. Each loaded file may reference other files via
+an ``include`` field; paths are resolved relative to the including file.
+Use :meth:`~IncludableConfig.load_with_includes` as the entry point:
+
+.. skip: next
+
+.. code-block:: python
+
+    class AppConfig(IncludableConfig):
+        host: str = "localhost"
+        port: int = 8080
+
+
+    config = AppConfig.load_with_includes("./config.json")
+
+Where ``./config.json`` might contain:
+
+.. code-block:: json
+
+    {
+        "include": ["./base.json"],
+        "port": 9090
+    }
+
+Each include is fully resolved (its own includes applied first) and then
+merged into the including file via :meth:`~Config.update`. So for scalar
+fields, includes override the including file (the last include wins); for
+fields with a custom ``merge`` callback, the callback is invoked in
+include-list order. The same file reached through multiple chains is
+loaded once per chain, so its content contributes each time through
+whatever per-field merge the field uses.
+
+Override the hooks :meth:`~IncludableConfig._on_missing` and
+:meth:`~IncludableConfig._on_cycle` to customize how missing files and
+include cycles are handled (both raise :class:`~yuio.parse.ParsingError`
+by default). Override :meth:`~IncludableConfig._load_one` to add support
+for additional file formats, and :meth:`~IncludableConfig._include_paths`
+to change the field name or transform paths (env-var expansion, globs,
+etc.).
+
+.. autoclass:: IncludableConfig
+
+
 Re-imports
 ----------
 
@@ -417,6 +465,7 @@ __all__ = [
     "Config",
     "ConfigParser",
     "HelpGroup",
+    "IncludableConfig",
     "MutuallyExclusiveGroup",
     "OptionCtor",
     "OptionSettings",
@@ -1849,6 +1898,223 @@ class Config:
 
 
 Config.__init_subclass__(_allow_positionals=False)
+
+
+def _format_include_chain(chain: list[pathlib.Path]) -> yuio.string.Format:
+    if not chain:
+        return yuio.string.Format("")
+    return yuio.string.Format(
+        " (included from %s)",
+        yuio.string.JoinStr(chain, sep=" -> ", color="path"),
+    )
+
+
+class IncludableConfig(Config):
+    """
+    A :class:`Config` with support for transitively including other config files.
+
+    A loaded file may reference other files to merge into itself via an
+    ``include`` field. Includes are resolved depth-first, then merged using
+    the same field-level merge semantics as :meth:`Config.update`.
+
+    Override the hooks :meth:`_include_paths`, :meth:`_load_one`,
+    :meth:`_on_missing`, and :meth:`_on_cycle` to customize behavior.
+
+    .. automethod:: load_with_includes
+
+    .. automethod:: _include_paths
+
+    .. automethod:: _load_one
+
+    .. automethod:: _on_missing
+
+    .. automethod:: _on_cycle
+
+    """
+
+    include: list[str] | str | None = field(
+        default=None, env=yuio.DISABLED, flags=yuio.DISABLED
+    )
+    """
+    Paths of other config files to include. Resolved relative to the directory
+    of the including file. May be a single string or a list of strings.
+
+    """
+
+    def _include_paths(self, source: pathlib.Path) -> _t.Iterable[pathlib.Path]:
+        """
+        Return paths to include from this partial.
+
+        The default reads the :attr:`include` field, resolves each entry
+        relative to ``source.parent``, and returns the result. Override to
+        use a different field name, support env-var expansion or globs,
+        or to disable includes entirely (return an empty iterable).
+
+        :param source:
+            on-disk path that this partial was loaded from. Used as the base
+            for resolving relative include paths.
+        :returns:
+            an iterable of paths to load and merge.
+
+        """
+
+        include = self.include
+        if include is None:
+            return ()
+        if isinstance(include, str):
+            include = [include]
+        base = source.parent
+        return [base / p for p in include]
+
+    @classmethod
+    def _load_one(cls, path: pathlib.Path) -> _t.Self:
+        """
+        Load a single file as a partial config.
+
+        The default dispatches on the file suffix: ``.json`` calls
+        :meth:`Config.load_from_json_file`, ``.yaml`` and ``.yml`` call
+        :meth:`Config.load_from_yaml_file`, and ``.toml`` calls
+        :meth:`Config.load_from_toml_file`. Override to add support for
+        additional formats or to pass other options through.
+
+        :param path:
+            on-disk path of the file to load.
+        :returns:
+            a partial config.
+        :raises:
+            :class:`~yuio.parse.ParsingError` on a parse error.
+
+        """
+
+        suffix = path.suffix.lower()
+        if suffix == ".json":
+            return cls.load_from_json_file(path)
+        if suffix in (".yaml", ".yml"):
+            return cls.load_from_yaml_file(path)
+        if suffix == ".toml":
+            return cls.load_from_toml_file(path)
+        raise yuio.parse.ParsingError("unknown config format for <c path>%s</c>", path)
+
+    @classmethod
+    def _on_missing(
+        cls, path: pathlib.Path, chain: list[pathlib.Path]
+    ) -> _t.Self | None:
+        """
+        Handle a missing included file.
+
+        Called when an included path does not exist or is not a regular file.
+        ``chain`` is a root-first list of files that led to this include;
+        ``chain[-1]`` is the file that requested ``path``.
+
+        The default raises :class:`~yuio.parse.ParsingError`. Override to
+        return :data:`None` to skip the include, or to return a partial
+        of type ``cls`` to substitute.
+
+        :param path:
+            on-disk path of the missing file (as resolved from the parent).
+        :param chain:
+            root-first list of files that led to this include.
+        :returns:
+            a substitute partial, or :data:`None` to skip the include.
+
+        """
+
+        raise yuio.parse.ParsingError(
+            "Invalid config <c path>%s</c>%s:\n  File doesn't exist",
+            path,
+            _format_include_chain(chain),
+        )
+
+    @classmethod
+    def _on_cycle(cls, path: pathlib.Path, chain: list[pathlib.Path]) -> _t.Self | None:
+        """
+        Handle an include cycle.
+
+        Called when ``path`` would re-enter the active include chain (i.e.
+        ``path`` is already in ``chain``). The default raises
+        :class:`~yuio.parse.ParsingError`. Override to return :data:`None`
+        to silently skip the include and continue loading, or to return
+        a substitute partial of type ``cls``.
+
+        :param path:
+            on-disk path of the file that would close the cycle.
+        :param chain:
+            root-first list of files leading up to (but not including)
+            this re-entry.
+        :returns:
+            a substitute partial, or :data:`None` to skip the include.
+
+        """
+
+        raise yuio.parse.ParsingError(
+            "Invalid config <c path>%s</c>%s:\n  Include cycle detected",
+            path,
+            _format_include_chain(chain),
+        )
+
+    @classmethod
+    def load_with_includes(cls, path: str | pathlib.Path, /) -> _t.Self:
+        """
+        Load a config file, transitively resolving includes.
+
+        Walks include directives depth-first. Each include is fully resolved
+        (its own includes applied recursively) and then merged into the
+        including file via :meth:`Config.update`, so include order in the
+        file is the merge order, and the same file reached through multiple
+        chains is loaded once per chain (its content contributes each time
+        through whatever per-field merge function the field uses).
+
+        Cycles trigger :meth:`_on_cycle`; missing files trigger
+        :meth:`_on_missing`.
+
+        :param path:
+            path of the root config file.
+        :returns:
+            the merged config.
+        :raises:
+            :class:`~yuio.parse.ParsingError` on a parse error in any file
+            in the include tree. The error message names the file and the
+            chain of files that led to it.
+
+        """
+
+        return cls.__resolve_includes(pathlib.Path(path), [])
+
+    @classmethod
+    def __resolve_includes(
+        cls,
+        path: pathlib.Path,
+        chain: list[pathlib.Path],
+    ) -> _t.Self:
+        resolved = path.resolve()
+
+        if resolved in chain:
+            replacement = cls._on_cycle(resolved, chain)
+            return replacement if replacement is not None else cls()
+
+        if not resolved.exists() or not resolved.is_file():
+            replacement = cls._on_missing(resolved, chain)
+            return replacement if replacement is not None else cls()
+
+        try:
+            cfg = cls._load_one(resolved)
+        except yuio.parse.ParsingError as e:
+            if not chain:
+                raise
+            raise yuio.parse.ParsingError(
+                "included from %s:\n%s",
+                yuio.string.JoinStr(
+                    [yuio.string.Format("<c path>%s</c>", p) for p in chain],
+                    sep=" -> ",
+                ),
+                yuio.string.Indent(e),
+            ) from None
+
+        child_chain = chain + [resolved]
+        for next_path in cfg._include_paths(resolved):
+            cfg.update(cls.__resolve_includes(next_path, child_chain))
+
+        return cfg
 
 
 @dataclass(eq=False, kw_only=True)
