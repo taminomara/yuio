@@ -297,7 +297,7 @@ class Repo:
         self.__is_repo = None
 
         try:
-            version = self.git("--version")
+            version = self.git("--version").stdout
         except GitExecError:
             raise GitUnavailableError("git executable is not available")
 
@@ -326,6 +326,7 @@ class Repo:
 
         return pathlib.Path(
             self.git("rev-parse", "--path-format=absolute", "--show-toplevel")
+            .stdout
             .decode()
             .strip()
         ).resolve()
@@ -339,26 +340,31 @@ class Repo:
 
         return pathlib.Path(
             self.git("rev-parse", "--path-format=absolute", "--git-dir")
+            .stdout
             .decode()
             .strip()
         ).resolve()
 
     @_t.overload
-    def git(self, *args: str | pathlib.Path) -> bytes: ...
+    def git(self, *args: str | pathlib.Path) -> yuio.exec.ExecResult[bytes]: ...
     @_t.overload
     def git(self, *args: str | pathlib.Path, capture_io: _t.Literal[False]) -> None: ...
     @_t.overload
-    def git(self, *args: str | pathlib.Path, capture_io: bool) -> bytes | None: ...
+    def git(
+        self, *args: str | pathlib.Path, capture_io: bool
+    ) -> yuio.exec.ExecResult[bytes] | None: ...
     def git(self, *args: str | pathlib.Path, capture_io: bool = True):
         """
-        Call git and return its stdout.
+        Call git and return its captured output.
 
         :param args:
             arguments for the :flag:`git` command.
         :param capture_io:
-            If set to :data:`False`, command's stderr and stdout are not captured.
+            If set to :data:`False`, command's stderr and stdout are not captured,
+            and this method returns :data:`None`.
         :returns:
-            output of the git command.
+            an :class:`yuio.exec.ExecResult` with the command's captured stdout
+            and stderr as bytes, or :data:`None` when `capture_io` is :data:`False`.
         :raises:
             :class:`GitError`, :class:`OSError`.
 
@@ -405,7 +411,7 @@ class Repo:
             "--untracked-files=normal",
             "--ignore-submodules=" + ("none" if include_submodules else "all"),
             "--ignored=" + ("matching" if include_ignored else "no"),
-        )
+        ).stdout
         lines = iter(text.split(b"\0"))
 
         status = Status(commit=None)
@@ -520,31 +526,31 @@ class Repo:
 
         try:
             status.cherry_pick_head = (
-                self.git("rev-parse", "--verify", "CHERRY_PICK_HEAD").decode().strip()
+                self.git("rev-parse", "--verify", "CHERRY_PICK_HEAD").stdout.decode().strip()
             )
         except GitError:
             pass
         try:
             status.merge_head = (
-                self.git("rev-parse", "--verify", "MERGE_HEAD").decode().strip()
+                self.git("rev-parse", "--verify", "MERGE_HEAD").stdout.decode().strip()
             )
         except GitError:
             pass
         try:
             status.rebase_head = (
-                self.git("rev-parse", "--verify", "REBASE_HEAD").decode().strip()
+                self.git("rev-parse", "--verify", "REBASE_HEAD").stdout.decode().strip()
             )
         except GitError:
             pass
         try:
             status.revert_head = (
-                self.git("rev-parse", "--verify", "REVERT_HEAD").decode().strip()
+                self.git("rev-parse", "--verify", "REVERT_HEAD").stdout.decode().strip()
             )
         except GitError:
             pass
         try:
             status.bisect_start = (
-                self.git("rev-parse", "--verify", "BISECT_START").decode().strip()
+                self.git("rev-parse", "--verify", "BISECT_START").stdout.decode().strip()
             )
         except GitError:
             pass
@@ -585,7 +591,7 @@ class Repo:
 
         args += list(refs)
 
-        text = self.git("log", *args)
+        text = self.git("log", *args).stdout
         lines = iter(text.decode().split("\n"))
 
         commits = []
@@ -629,7 +635,7 @@ class Repo:
 
         args += list(refs)
 
-        text = self.git("log", *args)
+        text = self.git("log", *args).stdout
         lines = iter(text.decode().split("\n"))
 
         trailers = []
@@ -755,6 +761,7 @@ class Repo:
 
         return (
             self.git("for-each-ref", "--format=%(refname:short)", "refs/tags")
+            .stdout
             .decode()
             .splitlines()
         )
@@ -773,6 +780,7 @@ class Repo:
 
         return (
             self.git("for-each-ref", "--format=%(refname:short)", "refs/heads")
+            .stdout
             .decode()
             .splitlines()
         )
@@ -794,6 +802,7 @@ class Repo:
             for remote in self.git(
                 "for-each-ref", "--format=%(refname:short)", "refs/remotes"
             )
+            .stdout
             .decode()
             .splitlines()
             if "/" in remote

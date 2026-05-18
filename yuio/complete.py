@@ -1599,7 +1599,7 @@ def _write_bash_script(
             "bash",
             "-lc",
             'echo -n "${BASH_COMPLETION_USER_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/bash-completion}/completions/"',
-        ).splitlines()[-1]
+        ).stdout.splitlines()[-1]
     except (subprocess.CalledProcessError, IndexError, FileNotFoundError):
         bash_completions_home = data_home / "bash-completion/completions/"
     bash_completions_home = pathlib.Path(bash_completions_home)
@@ -1664,6 +1664,7 @@ def _write_zsh_script(
                 "-lc",
                 "echo -n $FPATH",
             )
+            .stdout
             .splitlines()[-1]
             .split(":")
         )
@@ -1675,7 +1676,7 @@ def _write_zsh_script(
             "zsh",
             "-lc",
             "echo -n ${ZDOTDIR:-$HOME}",
-        ).splitlines()[-1]
+        ).stdout.splitlines()[-1]
     except (subprocess.CalledProcessError, IndexError, FileNotFoundError):
         zhome = pathlib.Path.home()
 
@@ -1790,6 +1791,7 @@ def _write_pwsh_script(
                 "-Command",
                 'Write-Host "$($PSVersionTable.PSVersion);$PROFILE"',
             )
+            .stdout
             .splitlines()[-1]
             .strip()
         )
@@ -1847,6 +1849,7 @@ def _write_pwsh_script(
                 "-Command",
                 'Write-Host ($_YUIO_COMPL_V1_INIT_PATHS -join "`n")',
             )
+            .stdout
             .strip()
             .splitlines()
         ]

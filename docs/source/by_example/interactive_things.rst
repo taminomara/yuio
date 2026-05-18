@@ -376,8 +376,11 @@ does just that:
 
 .. tip::
 
-    :mod:`yuio.exec` provides a simple wrapper around :mod:`subprocess` that will
-    log process' ``stderr``, and return process' ``stdout``.
+    :mod:`yuio.exec` provides a simple wrapper around :mod:`subprocess` that captures
+    both ``stdout`` and ``stderr`` and can forward them, line by line, to a logger or
+    a :class:`yuio.io.MessageChannel`. By default, ``stderr`` is mirrored to the
+    ``yuio.exec`` logger; redirect either stream by passing ``stdout=``/``stderr=``
+    with a handler, a list of handlers, or a :func:`yuio.exec.with_prefix` wrapper.
 
 
 :class:`yuio.io.SuspendOutput` will disable all output, including prints

@@ -40,6 +40,36 @@ output (the same pipeline used by :func:`~yuio.io.info` /
 stream -- nothing is silently dropped.
 
 
+Streaming subprocess output into the pane
+-----------------------------------------
+
+:func:`yuio.exec.exec` accepts a per-line handler for each of its
+streams. Because the channel's methods (``info``, ``warning``, ...) are
+themselves per-line callables, you can wire a subprocess straight into
+the pane without an intermediate buffer:
+
+.. skip: next
+
+.. code-block:: python
+
+    with yuio.io.LogTask("Building", max_lines=10) as t:
+        yuio.exec.exec(
+            "make", "build",
+            stdout=t.channel.info,
+            stderr=t.channel.warning,
+        )
+
+Each line the subprocess writes appears in the pane as it arrives,
+and the captured streams are still returned in the
+:class:`~yuio.exec.ExecResult`. Pass a list of handlers to fan out --
+for example, ``stdout=[t.channel.info, logging.getLogger("build").debug]``
+streams to both the pane and a logger.
+
+When the subprocess produces noisy output you want to hide from the
+pane but keep in the captured result, pass ``stdout=None`` (or
+``stderr=None``) to suppress forwarding without disabling capture.
+
+
 Customizing the pane decoration
 -------------------------------
 

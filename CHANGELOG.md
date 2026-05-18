@@ -14,6 +14,19 @@ and run `poe lint` to replace:
 
 ## [Unreleased]
 
+- 💥 `yuio.exec.exec` now returns a `yuio.exec.ExecResult` with both `stdout` and
+  `stderr` attributes (rather than just stdout). Replaced the `logger=` /
+  `level=` kwargs with per-stream `stdout=` / `stderr=` handler arguments that
+  accept a callable, `yuio.io.MessageChannel`, `logging.Logger`, logger name, or
+  list thereof. Handlers follow the printf-style `(msg, *args)` calling
+  convention; the framework passes each line as a format argument so subprocess
+  output is never parsed as color tags or `%`-style format specifiers. Use
+  `yuio.exec.as_line_handler` to wrap a plain `(line) -> None` callable into a
+  handler. Added `yuio.exec.with_prefix` adapter to recover the previous `"-> "`
+  line prefix on stderr forwarding (used by default).
+- 💥 `yuio.git.Repo.git` now returns the `yuio.exec.ExecResult` from the
+  underlying `exec()` call instead of just its `stdout` bytes. Callers must
+  unwrap `.stdout` themselves.
 - ✨ Added `total` parameter to `yuio.io.Task.iter`, allowing its usage with
   unsized iterators. Helpful when used with `as_completed`-like functions.
 - ✨ Added utilities for displaying progress while sleeping or polling with
@@ -36,6 +49,81 @@ and run `poe lint` to replace:
   through layers of functions.
 - 🔧 Sub-tasks are now non-persistent by default.
 - 🐛 Fixed JsonSchema for enums when `to_dash_case` is enabled.
+
+### Migrating to 3.0
+
+The 3.0 release reshapes how `yuio.exec.exec` reports a subprocess result and
+how output forwarding is configured. Callers must update for the new return
+shape; logger configuration becomes per-stream handler configuration.
+
+**`yuio.exec.exec` returns `ExecResult`, not stdout.**
+
+Before:
+
+```python
+stdout = yuio.exec.exec("git", "branch", "--show-current")
+branch = stdout.strip()
+```
+
+After:
+
+```python
+result = yuio.exec.exec("git", "branch", "--show-current")
+branch = result.stdout.strip()
+# `result.stderr` is also available now.
+```
+
+`text=False` similarly returns `ExecResult[bytes]`. With `capture_io=False`,
+`exec` still returns `None`.
+
+**`logger=` and `level=` removed; use `stdout=`/`stderr=` instead.**
+
+Before:
+
+```python
+yuio.exec.exec("make", "build", logger="my.builder", level=logging.INFO)
+```
+
+After:
+
+```python
+yuio.exec.exec(
+    "make", "build",
+    stderr=logging.getLogger("my.builder").info,
+)
+```
+
+The `stdout=`/`stderr=` arguments accept a `yuio.io.MessageChannel`, a
+`logging.Logger` or `LoggerAdapter`, a logger name (`str`), a callable, or a
+list of any of the above. Handlers follow the printf-style `(msg, *args)`
+convention (so channel and logger methods like `channel.warning` or
+`logger.info` plug in directly and subprocess output is never parsed as a format
+string). Wrap a plain `(line) -> None` callable with
+`yuio.exec.as_line_handler(...)`:
+
+```python
+seen: list[str] = []
+yuio.exec.exec("make", "build", stdout=yuio.exec.as_line_handler(seen.append))
+```
+
+Wrap with `yuio.exec.with_prefix(...)` to add a per-line prefix (the default
+stderr handler is `with_prefix(logging.getLogger("yuio.exec"))`, which
+reproduces the historical `"-> "` prefix). Pass `stderr=None` to silence the
+default forwarding entirely.
+
+**`yuio.git.Repo.git` returns `ExecResult[bytes]`, not bytes.**
+
+Before:
+
+```python
+head = repo.git("rev-parse", "HEAD").decode().strip()
+```
+
+After:
+
+```python
+head = repo.git("rev-parse", "HEAD").stdout.decode().strip()
+```
 
 ## [2.5.1] - 2026-03-25
 
