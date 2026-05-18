@@ -1664,8 +1664,7 @@ def _write_zsh_script(
                 "-lc",
                 "echo -n $FPATH",
             )
-            .stdout
-            .splitlines()[-1]
+            .stdout.splitlines()[-1]
             .split(":")
         )
     except (subprocess.CalledProcessError, IndexError, FileNotFoundError):
@@ -1791,8 +1790,7 @@ def _write_pwsh_script(
                 "-Command",
                 'Write-Host "$($PSVersionTable.PSVersion);$PROFILE"',
             )
-            .stdout
-            .splitlines()[-1]
+            .stdout.splitlines()[-1]
             .strip()
         )
     except (subprocess.CalledProcessError, IndexError) as e:
@@ -1849,8 +1847,7 @@ def _write_pwsh_script(
                 "-Command",
                 'Write-Host ($_YUIO_COMPL_V1_INIT_PATHS -join "`n")',
             )
-            .stdout
-            .strip()
+            .stdout.strip()
             .splitlines()
         ]
     except (subprocess.CalledProcessError, FileNotFoundError):

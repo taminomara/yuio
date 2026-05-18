@@ -1,11 +1,12 @@
 import logging
 import os
 import pathlib
-from typing import Any
 
 import pytest
 
 import yuio.exec
+
+from typing import Any
 
 
 def make_script(exitcode=0, as_shell=False):

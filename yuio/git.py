@@ -326,8 +326,7 @@ class Repo:
 
         return pathlib.Path(
             self.git("rev-parse", "--path-format=absolute", "--show-toplevel")
-            .stdout
-            .decode()
+            .stdout.decode()
             .strip()
         ).resolve()
 
@@ -340,8 +339,7 @@ class Repo:
 
         return pathlib.Path(
             self.git("rev-parse", "--path-format=absolute", "--git-dir")
-            .stdout
-            .decode()
+            .stdout.decode()
             .strip()
         ).resolve()
 
@@ -526,7 +524,9 @@ class Repo:
 
         try:
             status.cherry_pick_head = (
-                self.git("rev-parse", "--verify", "CHERRY_PICK_HEAD").stdout.decode().strip()
+                self.git("rev-parse", "--verify", "CHERRY_PICK_HEAD")
+                .stdout.decode()
+                .strip()
             )
         except GitError:
             pass
@@ -550,7 +550,9 @@ class Repo:
             pass
         try:
             status.bisect_start = (
-                self.git("rev-parse", "--verify", "BISECT_START").stdout.decode().strip()
+                self.git("rev-parse", "--verify", "BISECT_START")
+                .stdout.decode()
+                .strip()
             )
         except GitError:
             pass
@@ -761,8 +763,7 @@ class Repo:
 
         return (
             self.git("for-each-ref", "--format=%(refname:short)", "refs/tags")
-            .stdout
-            .decode()
+            .stdout.decode()
             .splitlines()
         )
 
@@ -780,8 +781,7 @@ class Repo:
 
         return (
             self.git("for-each-ref", "--format=%(refname:short)", "refs/heads")
-            .stdout
-            .decode()
+            .stdout.decode()
             .splitlines()
         )
 
@@ -802,8 +802,7 @@ class Repo:
             for remote in self.git(
                 "for-each-ref", "--format=%(refname:short)", "refs/remotes"
             )
-            .stdout
-            .decode()
+            .stdout.decode()
             .splitlines()
             if "/" in remote
         ]
