@@ -115,6 +115,24 @@ class TestResolveGuidance:
         # assistant can tell an unwritable cache from a too-old/broken bundle.
         assert not isinstance(exc.value, _resolve.GuidanceUnavailable)
 
+    def test_no_home_dir_raises_cannot_prepare(self, tmp_path, monkeypatch):
+        # A wheel install where no per-user cache dir can be located
+        # (pathlib.Path.home() raises RuntimeError, e.g. a restricted-UID
+        # container with $HOME and $XDG_CACHE_HOME unset) must surface as a
+        # typed CannotPrepareGuidance, keeping resolve's return-or-raise-AppError
+        # contract intact rather than leaking a bare RuntimeError.
+        _wheel_bundle(tmp_path, monkeypatch, members={"index.md": b"# index\n"})
+        monkeypatch.delenv("XDG_CACHE_HOME", raising=False)
+        monkeypatch.delenv("LOCALAPPDATA", raising=False)
+
+        def _no_home():
+            raise RuntimeError("Could not determine home directory.")
+
+        monkeypatch.setattr(pathlib.Path, "home", staticmethod(_no_home))
+
+        with pytest.raises(_resolve.CannotPrepareGuidance):
+            _resolve.resolve_guidance()
+
     def test_lost_publish_race_reuses_winners_complete_tree(
         self, tmp_path, monkeypatch
     ):

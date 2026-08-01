@@ -50,7 +50,16 @@ def resolve_guidance() -> pathlib.Path:
         # Source / editable install: the bundle is a real on-disk tree.
         return _verified_index(real)
     # Wheel/zip install: materialize the bundle once per yuio version.
-    stable = _cache_root() / _safe_version(yuio.__version__)
+    try:
+        stable = _cache_root() / _safe_version(yuio.__version__)
+    except RuntimeError as e:
+        # pathlib.Path.home() raises when no home dir can be determined (e.g. a
+        # restricted-UID container with $HOME and $XDG_CACHE_HOME both unset);
+        # keep resolve's contract of raising a typed AppError, not a bare error.
+        raise CannotPrepareGuidance(
+            "could not locate a per-user cache directory for the yuio AI guidance: %s",
+            e,
+        ) from e
     if (idx := _index_if_ok(stable)) is not None:
         # A prior call already published a complete tree here; reuse it.
         return idx

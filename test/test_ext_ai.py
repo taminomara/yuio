@@ -174,6 +174,55 @@ class TestCheckSkill:
 
         assert yuio.ext.ai._check_skill(tmp_path) is None
 
+    def test_present_but_guidance_unavailable_raises(self, tmp_path, monkeypatch):
+        # A present-and-current skill whose guidance nonetheless fails to resolve
+        # (a too-old/broken bundle) is the false-green D6 closes: check must probe
+        # resolve and report a distinct "guidance-unresolvable" failure.
+        yuio.ext.ai._install_skill(tmp_path)  # present and current
+
+        def _unavailable():
+            raise yuio.ext.ai._resolve.GuidanceUnavailable(
+                "guidance is not available in this installation of yuio"
+            )
+
+        monkeypatch.setattr(yuio.ext.ai._resolve, "resolve_guidance", _unavailable)
+
+        with pytest.raises(yuio.app.AppError) as exc:
+            yuio.ext.ai._check_skill(tmp_path)
+
+        message = str(exc.value)
+        # Distinct from the not-installed and stale-or-modified states.
+        assert "not installed" not in message
+        assert "differs" not in message
+        assert "resolve" in message
+        # The underlying reason is surfaced and the original error is chained.
+        assert "not available in this installation of yuio" in message
+        assert isinstance(exc.value.__cause__, yuio.ext.ai._resolve.GuidanceUnavailable)
+
+    def test_present_but_cannot_prepare_guidance_raises(self, tmp_path, monkeypatch):
+        # An unusable cache location is the other way resolve fails; check must
+        # surface it with the same check-context "guidance-unresolvable" framing,
+        # not leak the raw resolve-side error.
+        yuio.ext.ai._install_skill(tmp_path)  # present and current
+
+        def _cannot_prepare():
+            raise yuio.ext.ai._resolve.CannotPrepareGuidance(
+                "could not prepare the yuio AI guidance cache"
+            )
+
+        monkeypatch.setattr(yuio.ext.ai._resolve, "resolve_guidance", _cannot_prepare)
+
+        with pytest.raises(yuio.app.AppError) as exc:
+            yuio.ext.ai._check_skill(tmp_path)
+
+        message = str(exc.value)
+        assert "present and current" in message
+        assert "could not be resolved" in message
+        assert "could not prepare the yuio AI guidance cache" in message
+        assert isinstance(
+            exc.value.__cause__, yuio.ext.ai._resolve.CannotPrepareGuidance
+        )
+
 
 class TestCli:
     def test_install_writes_skill_and_exits_zero(self, tmp_path):
@@ -196,6 +245,21 @@ class TestCli:
         assert exc.value.code == 0
 
     def test_check_not_installed_exits_nonzero(self, tmp_path):
+        with pytest.raises(SystemExit) as exc:
+            yuio.ext.ai.main.run(["check", str(tmp_path)])
+
+        assert exc.value.code == 1
+
+    def test_check_unresolvable_guidance_exits_nonzero(self, tmp_path, monkeypatch):
+        # A present-and-current skill whose guidance does not resolve must fail
+        # the CI-facing check, not pass on the pointer alone (D6 false green).
+        yuio.ext.ai._install_skill(tmp_path)
+
+        def _unavailable():
+            raise yuio.ext.ai._resolve.GuidanceUnavailable("nope")
+
+        monkeypatch.setattr(yuio.ext.ai._resolve, "resolve_guidance", _unavailable)
+
         with pytest.raises(SystemExit) as exc:
             yuio.ext.ai.main.run(["check", str(tmp_path)])
 
