@@ -17,7 +17,6 @@ import pathlib
 
 import yuio._pkg_data
 import yuio.app
-import yuio.ext.ai._resolve as _resolve
 import yuio.io
 import yuio.term
 
@@ -107,23 +106,6 @@ def _check_skill(target: pathlib.Path | None) -> None:
             "bundled skill: reinstall to update it",
             target,
         )
-    # The pointer file is present and current, but that alone is a false green:
-    # it can still point at guidance that fails to resolve (a too-old or broken
-    # bundle, an unusable cache). Probe resolve so a green check means the
-    # guidance is actually reachable, not merely that the file matches (D6).
-    try:
-        _resolve.resolve_guidance()
-    except (_resolve.GuidanceUnavailable, _resolve.CannotPrepareGuidance) as e:
-        # resolve_guidance raises exactly these two typed AppErrors when guidance
-        # can't be resolved; catch them (not the base AppError) and re-frame in
-        # check terms so the reason is surfaced. Any other error is an unexpected
-        # bug and is left to propagate rather than mislabeled as unresolvable.
-        raise yuio.app.AppError(
-            "the installed skill in <c path>%s</c> is present and current, but "
-            "its guidance could not be resolved: %s",
-            target,
-            e,
-        ) from e
 
 
 @yuio.app.app
@@ -148,34 +130,12 @@ def install(target: pathlib.Path | None = None, /):
 @main.subcommand
 def check(target: pathlib.Path | None = None, /):
     """
-    Check that the yuio AI guidance skill is installed, current, and resolvable.
+    Check that the yuio AI guidance skill is installed and current.
 
-    Beyond confirming the pointer file is present and matches the bundled skill,
-    this also resolves the guidance for the installed yuio version, so a green
-    check means the guidance is actually reachable -- not merely that the file
-    exists.
-
-    This never prompts, so it is safe to run in CI. A missing, stale, modified,
-    or unresolvable skill exits with a non-zero status.
+    This never prompts, so it is safe to run in CI. A missing, stale, or
+    modified skill exits with a non-zero status.
 
     """
 
     _check_skill(target)
-    yuio.io.success("The installed skill is present, current, and resolvable.")
-
-
-@main.subcommand
-def resolve():
-    """
-    Print the path to the version-matched yuio AI guidance index.
-
-    Only the resolved path is written to stdout; all notes and errors go to
-    stderr, and a failure to resolve exits with a non-zero status, so an AI
-    assistant can consume the path directly.
-
-    """
-
-    # Sole stdout output: the bare path. Do not decorate it -- yuio.io routes
-    # every human-readable note and error to stderr, and App.run maps a raised
-    # AppError to exit 1, which is the whole machine-output contract.
-    print(_resolve.resolve_guidance())  # noqa: T201 -- the machine-output contract
+    yuio.io.success("The installed skill is present and current.")
