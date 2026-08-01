@@ -7,6 +7,7 @@ import pytest
 import yuio._pkg_data
 import yuio.app
 import yuio.ext.ai
+import yuio.ext.ai._resolve
 import yuio.io
 import yuio.term
 
@@ -218,3 +219,27 @@ class TestCli:
         assert (target / "SKILL.md").read_text() == yuio._pkg_data.read_text(
             yuio.ext.ai._SKILL_SRC
         )
+
+    def test_resolve_prints_only_the_index_path_to_stdout(self):
+        result = subprocess.run(
+            [sys.executable, "-m", "yuio.ext.ai", "resolve"],
+            capture_output=True,
+            text=True,
+        )
+
+        expected = yuio.ext.ai._resolve.resolve_guidance()
+        assert result.returncode == 0
+        # The machine-output contract: stdout carries only the index path, so an
+        # automated caller can consume it directly.
+        assert result.stdout == f"{expected}\n"
+
+    def test_resolve_exits_nonzero_when_guidance_unresolvable(self, monkeypatch):
+        def _unavailable():
+            raise yuio.ext.ai._resolve.GuidanceUnavailable("nope")
+
+        monkeypatch.setattr(yuio.ext.ai._resolve, "resolve_guidance", _unavailable)
+
+        with pytest.raises(SystemExit) as exc:
+            yuio.ext.ai.main.run(["resolve"])
+
+        assert exc.value.code == 1

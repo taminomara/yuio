@@ -17,6 +17,7 @@ import pathlib
 
 import yuio._pkg_data
 import yuio.app
+import yuio.ext.ai._resolve as _resolve
 import yuio.io
 import yuio.term
 
@@ -139,3 +140,20 @@ def check(target: pathlib.Path | None = None, /):
 
     _check_skill(target)
     yuio.io.success("The installed skill is present and current.")
+
+
+@main.subcommand
+def resolve():
+    """
+    Print the path to the version-matched yuio AI guidance index.
+
+    Only the resolved path is written to stdout; all notes and errors go to
+    stderr, and a failure to resolve exits with a non-zero status, so an AI
+    assistant can consume the path directly.
+
+    """
+
+    # Sole stdout output: the bare path. Do not decorate it -- yuio.io routes
+    # every human-readable note and error to stderr, and App.run maps a raised
+    # AppError to exit 1, which is the whole machine-output contract.
+    print(_resolve.resolve_guidance())  # noqa: T201 -- the machine-output contract
