@@ -401,6 +401,31 @@ def test_extend(text, expected):
 
 
 @pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("", []),
+        ("a", ["a"]),
+        ("a\n", ["a"]),
+        ("a\nb", ["a", "b"]),
+        ("a\nb\n", ["a", "b"]),
+        ("a\n\n", ["a", ""]),
+        ("\n", [""]),
+        ("\n\n", ["", ""]),
+    ],
+)
+def test_splitlines_matches_str(text, expected):
+    lines = _s(text).splitlines()
+    assert [str(line) for line in lines] == expected
+    assert [str(line) for line in lines] == text.splitlines()
+
+
+def test_splitlines_preserves_colors():
+    lines = _s(Color.FORE_RED, "a\nb").splitlines()
+    assert [str(line) for line in lines] == ["a", "b"]
+    assert Color.FORE_RED in lines[0]._parts
+
+
+@pytest.mark.parametrize(
     ("text", "kwargs", "expect"),
     [
         pytest.param(

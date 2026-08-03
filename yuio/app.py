@@ -1091,6 +1091,7 @@ class App(_t.Generic[C]):
         help: str | yuio.Disabled | None = None,
         description: str | None = None,
         epilog: str | None = None,
+        subcommand_required: bool = True,
     ) -> SubcommandRegistrar: ...
     @_t.overload
     def subcommand(
@@ -1104,6 +1105,7 @@ class App(_t.Generic[C]):
         help: str | yuio.Disabled | None = None,
         description: str | None = None,
         epilog: str | None = None,
+        subcommand_required: bool = True,
     ) -> App[C2]: ...
     @_t.overload
     def subcommand(

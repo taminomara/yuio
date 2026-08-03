@@ -73,9 +73,20 @@ class TestGetHighlighter:
         assert syntax == "py"
 
     def test_get_unknown_highlighter_returns_dummy(self):
-        highlighter, syntax = yuio.hl.get_highlighter("unknown-language")
+        with pytest.warns(
+            yuio.YuioWarning, match="no highlighter registered for syntax"
+        ):
+            highlighter, syntax = yuio.hl.get_highlighter("unknown-language")
         assert isinstance(highlighter, yuio.hl._DummySyntaxHighlighter)
         assert syntax == "unknown-language"
+
+    def test_get_highlighter_empty_syntax_does_not_warn(self):
+        import warnings
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            highlighter, _ = yuio.hl.get_highlighter("")
+        assert isinstance(highlighter, yuio.hl._DummySyntaxHighlighter)
 
     @pytest.mark.parametrize(
         ("name", "expected_syntax"),

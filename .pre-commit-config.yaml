@@ -16,7 +16,7 @@ repos:
       - id: check-preamble
         name: check that python files start with license comment
         language: system
-        entry: uv run --active --no-sync scripts/check_file_headers
+        entry: uv run --active --no-sync --with-editable . scripts/check_file_headers
         types: [python]
         files: 'yuio/.*'
         exclude: '^(yuio/_dist/.*|yuio/_version.py)'

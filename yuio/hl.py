@@ -156,6 +156,7 @@ from __future__ import annotations
 import abc
 import functools
 import re
+import warnings
 
 import yuio.color
 import yuio.string
@@ -268,10 +269,17 @@ def get_highlighter(syntax: str, /) -> tuple[SyntaxHighlighter, str]:
 
     """
 
-    return _SYNTAXES.get(syntax.lower().replace("_", "-")) or (
-        _DummySyntaxHighlighter(),
-        syntax,
-    )
+    result = _SYNTAXES.get(syntax.lower().replace("_", "-"))
+    if result is not None:
+        return result
+    if syntax:
+        warnings.warn(
+            f"no highlighter registered for syntax {syntax!r}; "
+            f"rendering it without highlighting",
+            yuio.YuioWarning,
+            stacklevel=2,
+        )
+    return _DummySyntaxHighlighter(), syntax
 
 
 class _DummySyntaxHighlighter(SyntaxHighlighter):

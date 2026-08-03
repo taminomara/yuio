@@ -268,7 +268,9 @@ if sys.version_info >= (3, 14):
     from string.templatelib import Template as _Template
 else:
 
-    class _Interpolation: ...
+    class _Interpolation:
+        def __class_getitem__(cls, item):
+            return cls
 
     class _Template: ...
 
@@ -1035,9 +1037,8 @@ class ColorizedString:
         Split this string on ``\\n`` boundaries, preserving colors, no-wrap
         regions, and link markers.
 
-        Empty trailing entries (produced when the input ends with a newline)
-        are kept; callers can skip them explicitly. Unlike :meth:`str.splitlines`,
-        this method always preserves the trailing empty line.
+        Line boundaries follow :meth:`str.splitlines`: a single trailing empty
+        line produced by a final newline is dropped.
 
         :returns:
             list of :class:`ColorizedString` objects, one per line.
@@ -1067,6 +1068,8 @@ class ColorizedString:
             elif isinstance(part, LinkMarker):
                 current.append_link(part.url)
         lines.append(current)
+        if lines and not lines[-1]:
+            lines.pop()
         return lines
 
     def as_code(self, color_support: yuio.color.ColorSupport, /) -> list[str]:
@@ -1554,7 +1557,9 @@ def _percent_format_repl_str(
     return arg_index, res.with_base_color(base_color)
 
 
-def _format_interpolation(interp: _Interpolation, ctx: ReprContext) -> ColorizedString:
+def _format_interpolation(
+    interp: _Interpolation[object], ctx: ReprContext
+) -> ColorizedString:
     value = interp.value
     if (
         interp.conversion is not None
@@ -1666,7 +1671,7 @@ def colorize(
 
     """
 
-    interpolations: list[tuple[int, _Interpolation]] = []
+    interpolations: list[tuple[int, _Interpolation[object]]] = []
     if isinstance(template, _Template):
         if args:
             raise TypeError("args can't be given with template")
