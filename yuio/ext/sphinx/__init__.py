@@ -310,8 +310,9 @@ Referencing objects
 
 .. rst:role:: cli:any
 
-    References any Yuio object. First it tries to look up object in |cmd| namespace,
-    then in |cfg| namespace, and finally in namespace for environment variables.
+    References any Yuio object. If the target has a dotted-identifier shape, it
+    first tries the |cfg| namespace, then the |cmd| namespace, and finally the
+    namespace for environment variables.
 
 
 Target specification

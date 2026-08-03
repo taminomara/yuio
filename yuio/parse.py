@@ -2728,9 +2728,9 @@ class Literal(_EnumBase[L, tuple[L, ...]], _t.Generic[L]):
                     value = value.name
                 else:
                     value = value.value
-                if getattr(type(value), "__yuio_to_dash_case__", False) and isinstance(
-                    value, str
-                ):
+                if getattr(
+                    type(orig_value), "__yuio_to_dash_case__", False
+                ) and isinstance(value, str):
                     value = _to_dash_case(value)
                 self._converted_values[orig_value] = value
 
@@ -2784,7 +2784,7 @@ class Literal(_EnumBase[L, tuple[L, ...]], _t.Generic[L]):
         return value == given
 
     def _value_to_json(self, value: L) -> JsonValue:
-        return value  # type: ignore
+        return self._converted_values.get(value, value)
 
     def __repr__(self):
         if self._inner_raw is not None:

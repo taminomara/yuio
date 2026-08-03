@@ -1196,7 +1196,7 @@ class Status:
 
     def has_staged_changes(self) -> bool:
         """
-        Return :data:`True` if there are unstaged changes in this repository.
+        Return :data:`True` if there are staged changes in this repository.
 
         """
 
@@ -1204,7 +1204,7 @@ class Status:
 
     def get_staged_changes(self) -> _t.Iterator[PathStatus]:
         """
-        Return iterator over all unstaged changes in this repository.
+        Return iterator over all staged changes in this repository.
 
         """
 
@@ -1230,7 +1230,7 @@ class Status:
 
     def get_unstaged_changes(self) -> _t.Iterator[PathStatus]:
         """
-        Return iterator over all staged changes in this repository.
+        Return iterator over all unstaged changes in this repository.
 
         """
 

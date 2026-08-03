@@ -2406,6 +2406,8 @@ class VerticalLayout(Widget[T], _t.Generic[T]):
     or you can use it as a standalone widget. See :class:`~VerticalLayoutBuilder`
     for an example.
 
+    .. automethod:: builder
+
     .. automethod:: append
 
     .. automethod:: extend
@@ -2429,6 +2431,16 @@ class VerticalLayout(Widget[T], _t.Generic[T]):
         self.__layouts: list[tuple[int, int]] = []
         self.__min_h: int = 0
         self.__max_h: int = 0
+
+    @classmethod
+    def builder(cls) -> VerticalLayoutBuilder[_t.Never]:
+        """
+        Create a :class:`VerticalLayoutBuilder` for controlling which stacked
+        widget receives keyboard events.
+
+        """
+
+        return VerticalLayoutBuilder()
 
     def append(self, widget: Widget[_t.Any], /):
         """

@@ -1197,7 +1197,8 @@ def hl(
     :param args:
         arguments for ``%``-formatting the highlighted code.
     :param syntax:
-        name of syntax or a :class:`~yuio.hl.SyntaxHighlighter` instance.
+        name of syntax. To use a custom highlighter, register it via
+        :func:`yuio.hl.register_highlighter` and pass its name.
     :param dedent:
         whether to remove leading indent from `msg`.
     :param kwargs:
@@ -3902,6 +3903,12 @@ class _LogTaskChannel(MessageChannel):
         owner = self._owner
         with owner._lock:
             if not owner._widgets_are_displayed():
+                super()._print(
+                    msg,
+                    ctx,
+                    ignore_suspended=ignore_suspended,
+                    heading=heading,
+                )
                 return
             lines = msg.splitlines()
             while lines and not lines[-1]:
@@ -3964,7 +3971,7 @@ class LogTask(Task):
         /,
         *args,
         comment: str | None = None,
-        max_lines: int = 10,
+        max_lines: int = 5,
         persistent: bool = False,
         initial_status: Task.Status = yuio.widget.Task.Status.RUNNING,
         parent: TaskBase | None | yuio.Missing = yuio.MISSING,
@@ -3976,7 +3983,7 @@ class LogTask(Task):
         /,
         *,
         comment: str | None = None,
-        max_lines: int = 10,
+        max_lines: int = 5,
         persistent: bool = False,
         initial_status: Task.Status = yuio.widget.Task.Status.RUNNING,
         parent: TaskBase | None | yuio.Missing = yuio.MISSING,
@@ -3987,7 +3994,7 @@ class LogTask(Task):
         /,
         *args,
         comment: str | None = None,
-        max_lines: int = 10,
+        max_lines: int = 5,
         persistent: bool = False,
         initial_status: Task.Status = yuio.widget.Task.Status.RUNNING,
         parent: TaskBase | None | yuio.Missing = yuio.MISSING,

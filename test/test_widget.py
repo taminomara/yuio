@@ -4544,3 +4544,18 @@ class TestLogTaskWidget:
         # 1 header + 3 lines, regardless of how many were appended.
         assert w.layout(rc) == (1, 4)
         assert len(w._log_lines) == 3
+
+
+class TestVerticalLayout:
+    def test_builder_returns_builder(self):
+        builder = yuio.widget.VerticalLayout.builder()
+        assert isinstance(builder, yuio.widget.VerticalLayoutBuilder)
+
+    def test_builder_builds_layout(self):
+        widget = (
+            yuio.widget.VerticalLayout.builder()
+            .add(yuio.widget.Line("hi"))
+            .add(yuio.widget.Input(), receive_events=True)
+            .build()
+        )
+        assert isinstance(widget, yuio.widget.VerticalLayout)

@@ -1,5 +1,6 @@
 import pytest
 
+import yuio.io
 import yuio.string
 from yuio.color import Color
 from yuio.string import NO_WRAP_END, NO_WRAP_START
@@ -349,3 +350,14 @@ def test_colorize(text, kwargs, expect, ctx):
     assert _join_consecutive_strings(formatted._parts) == _join_consecutive_strings(
         expect
     )
+
+
+def test_format_template_with_args_raises_eagerly():
+    with pytest.raises(TypeError, match="args can't be given with template"):
+        yuio.string.Format(t"foo {'x'}", "bar")  # type: ignore
+
+
+def test_info_template_with_args_raises_eagerly(io_mocker):
+    with io_mocker.mock():
+        with pytest.raises(TypeError, match="args can't be given with template"):
+            yuio.io.info(t"foo {'x'}", "bar")  # type: ignore

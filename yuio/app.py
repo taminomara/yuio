@@ -516,6 +516,12 @@ def app(
     usage: str | None = None,
     description: str | None = None,
     epilog: str | None = None,
+    allow_abbrev: bool = False,
+    subcommand_required: bool = True,
+    setup_logging: bool = True,
+    theme: (
+        yuio.theme.Theme | _t.Callable[[yuio.term.Term], yuio.theme.Theme] | None
+    ) = None,
     version: str | None = None,
     bug_report: yuio.dbg.ReportSettings | bool = False,
     is_dev_mode: bool | None = None,
@@ -530,6 +536,12 @@ def app(
     usage: str | None = None,
     description: str | None = None,
     epilog: str | None = None,
+    allow_abbrev: bool = False,
+    subcommand_required: bool = True,
+    setup_logging: bool = True,
+    theme: (
+        yuio.theme.Theme | _t.Callable[[yuio.term.Term], yuio.theme.Theme] | None
+    ) = None,
     version: str | None = None,
     bug_report: yuio.dbg.ReportSettings | bool = False,
     is_dev_mode: bool | None = None,

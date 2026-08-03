@@ -26,8 +26,7 @@ class BlockProgressTheme(yuio.theme.DefaultTheme):
         # By default, color of the first level heading is `accent_color`;
         # Reset it to `heading_color`.
         "msg/text:heading/1": "heading_color",
-        # Decoration and progress bar for tasks.
-        "msg/decoration:task": "accent_color",
+        # Progress bar for tasks.
         "task/progressbar/done/start": "term/bright_yellow",
         "task/progressbar/done/end": "term/bright_red",
     }

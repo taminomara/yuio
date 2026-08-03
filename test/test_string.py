@@ -5888,6 +5888,13 @@ class TestHl:
         )
         assert str(r) == "".join(part for part in expected if isinstance(part, str))
 
+    def test_non_string_syntax_raises_eagerly(self):
+        class MyHighlighter:
+            pass
+
+        with pytest.raises(TypeError, match="syntax must be a syntax name"):
+            yuio.string.Hl("code", syntax=MyHighlighter())  # type: ignore
+
 
 class TestWrap:
     @pytest.mark.parametrize(

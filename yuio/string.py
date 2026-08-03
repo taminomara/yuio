@@ -3087,6 +3087,8 @@ class Format(_StrBase):
     @_t.overload
     def __init__(self, msg: _Template, /): ...
     def __init__(self, msg: str | _Template, /, *args: _t.Any):
+        if isinstance(msg, _Template) and args:
+            raise TypeError("args can't be given with template")
         self._msg: str | _Template = msg
         self._args: tuple[_t.Any, ...] = args
 
@@ -3723,12 +3725,13 @@ class Hl(_StrBase):
 
     Lazy wrapper that highlights code during formatting.
 
-    :param md:
+    :param code:
         code to highlight.
     :param args:
         arguments for ``%``-formatting the highlighted code.
     :param syntax:
-        name of syntax or a :class:`~yuio.hl.SyntaxHighlighter` instance.
+        name of syntax. To use a custom highlighter, register it via
+        :func:`yuio.hl.register_highlighter` and pass its name.
     :param dedent:
         whether to remove leading indent from code.
 
@@ -3760,6 +3763,12 @@ class Hl(_StrBase):
         syntax: str,
         dedent: bool = True,
     ):
+        if not isinstance(syntax, str):
+            raise TypeError(
+                f"syntax must be a syntax name, not {_tx.type_repr(type(syntax))}; "
+                f"register a custom highlighter with "
+                f"yuio.hl.register_highlighter and pass its name"
+            )
         self._code: str = code
         self._args: tuple[_t.Any, ...] = args
         self._syntax: str = syntax

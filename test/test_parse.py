@@ -1083,6 +1083,30 @@ class TestLiteral:
         assert literal.to_json_value("a") == "a"
         assert literal.to_json_value("b") == "b"
 
+    def test_enum_to_dash_case_magic(self):
+        class Colors(enum.Enum):
+            __yuio_to_dash_case__ = True
+
+            RED = "RED"
+            GREEN_FORE = "GREEN_FORE"
+            GREEN_BACK = "GREEN_BACK"
+
+        literal = yuio.parse.Literal(Colors.GREEN_FORE, Colors.GREEN_BACK)
+        assert literal.parse("green-fore") is Colors.GREEN_FORE
+        assert literal.parse("green-back") is Colors.GREEN_BACK
+
+    def test_enum_by_name_and_to_dash_case_magic(self):
+        class LogLevel(enum.Enum):
+            __yuio_by_name__ = True
+            __yuio_to_dash_case__ = True
+
+            DEBUG_VERBOSE = 0
+            INFO = 1
+
+        literal = yuio.parse.Literal(LogLevel.DEBUG_VERBOSE, LogLevel.INFO)
+        assert literal.parse("debug-verbose") is LogLevel.DEBUG_VERBOSE
+        assert literal.to_json_value(LogLevel.DEBUG_VERBOSE) == "debug-verbose"
+
 
 class TestDecimal:
     def test_basics(self):

@@ -3829,6 +3829,13 @@ class TestLogTask:
                 rendered = str(t._widget._log_lines[-1])
                 assert "uh oh" in rendered
 
+    def test_default_max_lines_matches_widget(self, io_mocker: IOMocker):
+        """A LogTask without an explicit max_lines keeps the widget default (5)."""
+        t = yuio.io.LogTask("Working", persistent=True)
+        for i in range(7):
+            t._widget.append_log_line(yuio.string.ColorizedString(f"l{i}"))
+        assert len(t._widget._log_lines) == 5
+
     def test_ring_buffer_limits(self, io_mocker: IOMocker):
         """LogTask's ring buffer respects max_lines."""
         with io_mocker.mock():
@@ -3870,34 +3877,27 @@ class TestLogTask:
                 assert "oops" in str(t._widget._log_lines[-1])
 
     def test_plain_mode_falls_back_to_super_print(
-        self, monkeypatch: pytest.MonkeyPatch
+        self, monkeypatch: pytest.MonkeyPatch, ostream: io.StringIO
     ):
-        """When widgets aren't displayed, messages bypass the pane.
+        """When widgets aren't displayed, channel messages still reach output.
 
-        In non-interactive / plain-mode environments,
-        ``_widgets_are_displayed()`` returns False and the channel's
-        ``_print`` hook must delegate to ``MessageChannel._print`` instead
-        of routing the message into the widget's rolling log pane.
+        In plain-mode environments (CI, redirected shells) the channel's
+        ``_print`` must delegate to ``MessageChannel._print`` instead of
+        dropping the message.
         """
 
-        # Force "widgets not displayed" for ALL TaskBase instances so the
-        # plain-mode branch in _LogTaskChannel._print is exercised.
         monkeypatch.setattr(
             yuio.io.TaskBase, "_widgets_are_displayed", lambda self: False
         )
 
-        # persistent=True keeps the widget around after exit so we can
-        # introspect its log buffer.
         t = yuio.io.LogTask("Working", persistent=True)
-        # Sanity check: the override is in effect.
         assert t._widgets_are_displayed() is False
 
         t.channel.info("hello-from-plain-mode")
 
-        # Core invariant: in plain mode the pane stays empty, proving the
-        # fallback branch (super()._print) was taken instead of the
-        # widget-routing branch.
+        # Not routed into the pane, but emitted through the regular pipeline.
         assert len(t._widget._log_lines) == 0
+        assert "hello-from-plain-mode" in ostream.getvalue()
 
 
 class TestCurrentTask:
