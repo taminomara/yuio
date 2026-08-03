@@ -27,6 +27,14 @@ and run `poe lint` to replace:
 - 💥 `yuio.git.Repo.git` now returns the `yuio.exec.ExecResult` from the
   underlying `exec()` call instead of just its `stdout` bytes. Callers must
   unwrap `.stdout` themselves.
+- 💥 `yuio.io.ask[T](...)` is now inferred correctly by `ty` and mypy, not just
+  pyright — it returns `T` under all three checkers for plain types, enums,
+  generic collections, and classes (previously every `ask[...]` call needed a
+  `# ty:ignore`). As a trade-off, an `ask[...]` whose subscript is a
+  `typing.Literal`, `typing.Annotated`, or a union no longer type-checks (it
+  still works at runtime): pass such a type via `parser=` or add a
+  `# type: ignore`. `yuio.io.ask` is now a callable instance rather than a
+  class.
 - ✨ Added `total` parameter to `yuio.io.Task.iter`, allowing its usage with
   unsized iterators. Helpful when used with `as_completed`-like functions.
 - ✨ Added utilities for displaying progress while sleeping or polling with

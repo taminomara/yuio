@@ -1357,12 +1357,15 @@ class _AskWidget(yuio.widget.Widget[T], _t.Generic[T]):
         return self._inner.help_data
 
 
-class _AskMeta(type):
-    __hint = None
+class _Asker(_t.Generic[S]):
+    # Result of subscripting `ask`; holds the type hint from the subscript and
+    # builds the parser from it on call.
+    def __init__(self, hint: _t.Any, /):
+        self._hint = hint
 
     @_t.overload
     def __call__(
-        cls: type[ask[S]],
+        self,
         msg: _t.LiteralString,
         /,
         *args,
@@ -1374,7 +1377,7 @@ class _AskMeta(type):
     ) -> S | M: ...
     @_t.overload
     def __call__(
-        cls: type[ask[S]],
+        self,
         msg: str,
         /,
         *,
@@ -1384,30 +1387,18 @@ class _AskMeta(type):
         input_description: str | None = None,
         default_description: str | None = None,
     ) -> S | M: ...
-    def __call__(cls, *args, **kwargs):
+    def __call__(self, *args, **kwargs):
         if "parser" not in kwargs:
-            hint = cls.__hint
-            if hint is None:
-                hint = str
+            hint = self._hint if self._hint is not None else str
             kwargs["parser"] = yuio.parse.from_type_hint(hint)
         return _ask(*args, **kwargs)
 
-    def __getitem(cls, ty):
-        return _AskMeta("ask", (), {"_AskMeta__hint": ty})
-
-    # A dirty hack to hide `__getitem__` from type checkers. `ask` should look like
-    # an ordinary class with overloaded `__new__` for the magic to work.
-    locals()["__getitem__"] = __getitem
-
-    def __repr__(cls) -> str:
-        if cls.__hint is None:
-            return cls.__name__
-        else:
-            return f"{cls.__name__}[{_tx.type_repr(cls.__hint)}]"
+    def __repr__(self) -> str:
+        return f"ask[{_tx.type_repr(self._hint)}]"
 
 
 @_t.final
-class ask(_t.Generic[S], metaclass=_AskMeta):
+class _Ask:
     """ask[T](msg: typing.LiteralString, /, *args, parser: ~yuio.parse.Parser[T] | None = None, default: U, default_non_interactive: U, input_description: str | None = None, default_description: str | None = None) -> T | U
     ask[T](msg: str, /, *, parser: ~yuio.parse.Parser[T] | None = None, default: U, default_non_interactive: U, input_description: str | None = None, default_description: str | None = None) -> T | U
 
@@ -1428,6 +1419,13 @@ class ask(_t.Generic[S], metaclass=_AskMeta):
     You can also supply a custom :class:`~yuio.parse.Parser`,
     which will determine the widget that is displayed to the user,
     the way autocompletion works, etc.
+
+    .. note::
+
+        Type checkers infer ``ask[T]``'s result for plain types, enums, and
+        generic collections, but not for :obj:`~typing.Literal`,
+        :obj:`~typing.Annotated`, or unions. Those still work at runtime; pass
+        `parser` or add a ``# type: ignore`` when you type-check such calls.
 
     .. note::
 
@@ -1479,33 +1477,43 @@ class ask(_t.Generic[S], metaclass=_AskMeta):
 
     """
 
-    if TYPE_CHECKING:
+    def __getitem__(self, ty: type[S], /) -> _Asker[S]:
+        return _Asker(ty)
 
-        @_t.overload
-        def __new__(
-            cls: type[ask[S]],
-            msg: _t.LiteralString,
-            /,
-            *args,
-            default: M | yuio.Missing = yuio.MISSING,
-            default_non_interactive: _t.Any = yuio.MISSING,
-            parser: yuio.parse.Parser[S] | None = None,
-            input_description: str | None = None,
-            default_description: str | None = None,
-        ) -> S | M: ...
-        @_t.overload
-        def __new__(
-            cls: type[ask[S]],
-            msg: str,
-            /,
-            *,
-            default: M | yuio.Missing = yuio.MISSING,
-            default_non_interactive: _t.Any = yuio.MISSING,
-            parser: yuio.parse.Parser[S] | None = None,
-            input_description: str | None = None,
-            default_description: str | None = None,
-        ) -> S | M: ...
-        def __new__(cls: _t.Any, *_, **__) -> _t.Any: ...
+    @_t.overload
+    def __call__(
+        self,
+        msg: _t.LiteralString,
+        /,
+        *args,
+        default: M | yuio.Missing = yuio.MISSING,
+        default_non_interactive: _t.Any = yuio.MISSING,
+        parser: yuio.parse.Parser[S] | None = None,
+        input_description: str | None = None,
+        default_description: str | None = None,
+    ) -> S | M: ...
+    @_t.overload
+    def __call__(
+        self,
+        msg: str,
+        /,
+        *,
+        default: M | yuio.Missing = yuio.MISSING,
+        default_non_interactive: _t.Any = yuio.MISSING,
+        parser: yuio.parse.Parser[S] | None = None,
+        input_description: str | None = None,
+        default_description: str | None = None,
+    ) -> S | M: ...
+    def __call__(self, *args, **kwargs):
+        if "parser" not in kwargs:
+            kwargs["parser"] = yuio.parse.from_type_hint(str)
+        return _ask(*args, **kwargs)
+
+    def __repr__(self) -> str:
+        return "ask"
+
+
+ask = _Ask()
 
 
 def _ask(
