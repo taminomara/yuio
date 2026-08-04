@@ -1,8 +1,13 @@
 import pathlib
+import re
 import shutil
 import subprocess
 
 import pytest
+
+_ESCAPE_RE = re.compile(
+    r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-Z\\-_]"
+)
 
 
 @pytest.fixture(autouse=True)
@@ -25,6 +30,7 @@ def setup_completions_home(tmp_path: pathlib.Path, monkeypatch):
     git_template_dir.mkdir()
 
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("ZDOTDIR", str(home))
     monkeypatch.setenv("XDG_DATA_HOME", str(data_home))
     monkeypatch.setenv("XDG_CACHE_HOME", str(cache_home))
     monkeypatch.setenv("XDG_CONFIG_HOME", str(config_home))
@@ -159,7 +165,7 @@ def _prepare_test_case(args_s: str):
 
 
 def extract_results(output: str, strip_prefix: str = ""):
-    lines = output.splitlines()
+    lines = [_ESCAPE_RE.sub("", line) for line in output.splitlines()]
     i = lines.index("--BEGIN RESULTS--")
     j = lines.index("--END RESULTS--")
     res = list(
