@@ -12,6 +12,11 @@ help = "Run tests"
 cmd = "tox -e 3.14,coverage-combine --"
 executor = { group = "ci" }
 
+[tasks.type]
+help = "Run type checks (pyright, ty, pyrefly)"
+cmd = "tox -e type-pyright,type-ty,type-pyrefly"
+executor = { group = "ci" }
+
 [tasks.test-all]
 help = "Run tests for all pythons"
 cmd = "tox p --"

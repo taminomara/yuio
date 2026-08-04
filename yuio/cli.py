@@ -547,7 +547,7 @@ class ArgumentError(yuio.PrettyException, ValueError):
             if sep:
                 msg.append(", ")
             msg.append("in <c msg/text:code/sh-usage hl/flag:sh-usage>%s</c>")
-            args.append(yuio.parse._PathRenderer(self.path))
+            args.append(yuio.parse._PathRenderer(self.path))  # pyrefly: ignore[bad-argument-type]
 
         if sep:
             msg.insert(0, "Error ")
@@ -555,7 +555,7 @@ class ArgumentError(yuio.PrettyException, ValueError):
 
             colorable = yuio.string.Stack(
                 yuio.string.WithBaseColor(
-                    yuio.string.Format("".join(msg), *args),
+                    yuio.string.Format("".join(msg), *args),  # pyrefly: ignore[no-matching-overload]
                     base_color="msg/text:failure",
                 ),
                 yuio.string.Indent(colorable),

@@ -853,7 +853,7 @@ class PartialParser(abc.ABC):
 
         """
 
-        return _copy(self)  # pyright: ignore[reportReturnType]
+        return _copy(self)  # pyright: ignore[reportReturnType]  # ty: ignore[invalid-return-type] # pyrefly: ignore[bad-return]
 
 
 class Parser(PartialParser, _t.Generic[T_co]):
@@ -1428,7 +1428,7 @@ class ValueParser(Parser[T], PartialParser, _t.Generic[T]):
                     "    field: typing.Annotated[pathlib.Path, Path(extensions=[...])]\n"
                     "                                          ^^^^^^^^^^^^^^^^^^^^^^"
                 )
-        return super().wrap(parser)  # pyright: ignore[reportReturnType]
+        return super().wrap(parser)  # pyright: ignore[reportReturnType]  # ty: ignore[invalid-super-argument] # pyrefly: ignore[bad-return]
 
     def parse_many_with_ctx(self, ctxs: _t.Sequence[StrParsingContext], /) -> T:
         raise RuntimeError("unable to parse multiple values")
@@ -1611,7 +1611,7 @@ class MappingParser(WrappingParser[T, Parser[U]], _t.Generic[T, U]):
 
     def wrap(self, parser: Parser[_t.Any]) -> Parser[_t.Any]:
         result = super().wrap(parser)
-        result._inner = parser  # pyright: ignore[reportAttributeAccessIssue]
+        result._inner = parser  # pyright: ignore[reportAttributeAccessIssue]  # pyrefly: ignore[missing-attribute]
         return result
 
     def supports_parse_many(self) -> bool:
@@ -1818,7 +1818,7 @@ def Lower(*args) -> _t.Any:
 
     """
 
-    return Map(*args, str.lower)  # pyright: ignore[reportCallIssue]
+    return Map(*args, str.lower)  # pyright: ignore[reportCallIssue]  # ty: ignore[no-matching-overload] # pyrefly: ignore[no-matching-overload]
 
 
 @_t.overload
@@ -1835,7 +1835,7 @@ def Upper(*args) -> _t.Any:
 
     """
 
-    return Map(*args, str.upper)  # pyright: ignore[reportCallIssue]
+    return Map(*args, str.upper)  # pyright: ignore[reportCallIssue]  # ty: ignore[no-matching-overload] # pyrefly: ignore[no-matching-overload]
 
 
 @_t.overload
@@ -1852,7 +1852,7 @@ def CaseFold(*args) -> _t.Any:
 
     """
 
-    return Map(*args, str.casefold)  # pyright: ignore[reportCallIssue]
+    return Map(*args, str.casefold)  # pyright: ignore[reportCallIssue]  # ty: ignore[no-matching-overload] # pyrefly: ignore[no-matching-overload]
 
 
 @_t.overload
@@ -1869,7 +1869,7 @@ def Strip(*args) -> _t.Any:
 
     """
 
-    return Map(*args, str.strip)  # pyright: ignore[reportCallIssue]
+    return Map(*args, str.strip)  # pyright: ignore[reportCallIssue]  # ty: ignore[no-matching-overload] # pyrefly: ignore[no-matching-overload]
 
 
 @_t.overload
@@ -2650,7 +2650,7 @@ class Enum(_EnumBase[E, type[E]], _t.Generic[E]):
                 res[e] = text[:index]
             else:
                 res[e] = text
-        return res
+        return res  # pyrefly: ignore[bad-return]
 
     def _get_desc(self) -> str:
         return self._inner.__name__
@@ -2688,7 +2688,7 @@ class Enum(_EnumBase[E, type[E]], _t.Generic[E]):
 
 class _LiteralType:
     def __init__(self, allowed_values: tuple[L, ...]) -> None:
-        self._allowed_values = allowed_values
+        self._allowed_values = allowed_values  # pyrefly: ignore[invalid-type-var]
 
     def __instancecheck__(self, instance: _t.Any) -> bool:
         return instance in self._allowed_values
@@ -2890,7 +2890,7 @@ class Fraction(ValueParser[fractions.Fraction]):
             and all(isinstance(v, (float, int)) for v in value)
         ):
             try:
-                return fractions.Fraction(*value)
+                return fractions.Fraction(*value)  # ty: ignore[no-matching-overload]
             except (ValueError, TypeError):
                 raise ParsingError(
                     "Can't parse `%s/%s` as `fraction`",
@@ -3763,7 +3763,7 @@ class CollectionParser(
         ty: type[C],
         ctor: _t.Callable[[_t.Iterable[T]], C],
         iter: _t.Callable[[C], _t.Iterable[T]] = iter,
-        config_type: type[C2] | tuple[type[C2], ...] = list,
+        config_type: type[C2] | tuple[type[C2], ...] = list,  # ty: ignore[invalid-parameter-default]
         config_type_iter: _t.Callable[[C2], _t.Iterable[T]] = iter,
         delimiter: str | None = None,
     ):
@@ -3774,16 +3774,16 @@ class CollectionParser(
         self._ty = ty
         self._ctor = ctor
         self._iter = iter
-        self._config_type = config_type
-        self._config_type_iter = config_type_iter
+        self._config_type = config_type  # pyrefly: ignore[invalid-type-var]
+        self._config_type_iter = config_type_iter  # pyrefly: ignore[invalid-type-var]
         self._delimiter = delimiter
 
         super().__init__(inner, ty)
 
     def wrap(self: P, parser: Parser[_t.Any]) -> P:
-        result = super().wrap(parser)
+        result = super().wrap(parser)  # ty: ignore[invalid-super-argument]
         result._inner = parser._inner  # type: ignore
-        return result
+        return result  # pyrefly: ignore[bad-return]
 
     def parse_with_ctx(self, ctx: StrParsingContext, /) -> C:
         return self._ctor(
@@ -4114,13 +4114,13 @@ class Dict(CollectionParser[dict[K, V], tuple[K, V]], _t.Generic[K, V]):
 
     def wrap(self, parser: Parser[_t.Any]) -> Parser[_t.Any]:
         result = super().wrap(parser)
-        result._inner._delimiter = self._pair_delimiter  # pyright: ignore[reportAttributeAccessIssue]
+        result._inner._delimiter = self._pair_delimiter  # pyright: ignore[reportAttributeAccessIssue]  # pyrefly: ignore[missing-attribute]
         return result
 
     @staticmethod
     def __config_type_iter(x) -> _t.Iterator[tuple[K, V]]:
         if isinstance(x, dict):
-            return iter(x.items())
+            return iter(x.items())  # ty: ignore[invalid-return-type]
         else:
             return iter(x)
 
@@ -4914,7 +4914,7 @@ class Union(WrappingParser[T, tuple[Parser[T], ...]], ValueParser[T], _t.Generic
         elif len(completers) == 1:
             return completers[0][1]
         else:
-            return yuio.complete.Alternative(completers)
+            return yuio.complete.Alternative(completers)  # pyrefly: ignore[bad-argument-type]
 
     def widget(
         self,
@@ -4943,7 +4943,7 @@ class Union(WrappingParser[T, tuple[Parser[T], ...]], ValueParser[T], _t.Generic
             else:
                 options.insert(
                     0,
-                    yuio.widget.Option(
+                    yuio.widget.Option(  # pyrefly: ignore[bad-argument-type]
                         yuio.MISSING, default_description or str(default)
                     ),
                 )
@@ -5172,7 +5172,7 @@ class Bound(_BoundImpl[Cmp, Cmp], _t.Generic[Cmp]):
             ] = self._upper_bound
         if bound:
             return yuio.json_schema.AllOf(
-                [super().to_json_schema(ctx), yuio.json_schema.Opaque(bound)]
+                [super().to_json_schema(ctx), yuio.json_schema.Opaque(bound)]  # pyrefly: ignore[bad-argument-type]
             )
         else:
             return super().to_json_schema(ctx)
@@ -5386,7 +5386,7 @@ class LenBound(_BoundImpl[Sz, int], _t.Generic[Sz]):
             bound["maxLength"] = bound["maxItems"] = bound["maxProperties"] = max_bound
         if bound:
             return yuio.json_schema.AllOf(
-                [super().to_json_schema(ctx), yuio.json_schema.Opaque(bound)]
+                [super().to_json_schema(ctx), yuio.json_schema.Opaque(bound)]  # pyrefly: ignore[bad-argument-type]
             )
         else:
             return super().to_json_schema(ctx)
@@ -6174,7 +6174,7 @@ class _CodeRenderer:
             res.append_colorized_str(
                 ctx.str(
                     yuio.string.Hl(
-                        left.replace("%", "%%") + "%s" + right.replace("%", "%%"),  # pyright: ignore[reportArgumentType]
+                        left.replace("%", "%%") + "%s" + right.replace("%", "%%"),  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type] # pyrefly: ignore[bad-argument-type]
                         yuio.string.WithBaseColor(
                             center, base_color="hl/error:sh-usage"
                         ),

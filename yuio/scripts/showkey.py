@@ -51,7 +51,7 @@ def main(
                 yuio.io.info("<c d>Read: %r</c>", keycode, to_stdout=True)
                 return keycode
 
-            yuio.term._read_keycode = read_keycode
+            yuio.term._read_keycode = read_keycode  # ty: ignore[invalid-assignment]
         for event in yuio.widget._event_stream(term.ostream, term.istream):
             if isinstance(event.key, str):
                 r = repr(event.key)

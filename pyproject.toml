@@ -34,6 +34,8 @@ dev = [
 test = [
     "jsonschema==4.26.0",
     "pyright==1.1.410",
+    "pyrefly==1.2.0",
+    "ty==0.0.23",
     "pytest-cov==7.1.0",
     "pytest-regressions==2.11.0",
     "pytest==9.1.0",
@@ -101,6 +103,43 @@ reportConstantRedefinition = "none"
 reportRedeclaration = "none"
 reportDeprecated = "none"
 deprecateTypingAliases = true
+
+[tool.ty.environment]
+python-version = "3.14"
+
+[tool.ty.src]
+include = ["yuio", "examples"]
+exclude = [
+    "**/__pycache__",
+    "yuio/_version.py",
+    "yuio/ext/sphinx",
+    "yuio/_dist",
+]
+
+[tool.ty.rules]
+# Intentional patterns pyright already vets, disabled for the whole tree:
+# covariant `Self` returns from str/parser wrappers, deprecated re-exports,
+# ignores other checkers need, and `str` shadowed by a same-named method/attr
+# in annotations (see `ReprContext.str`). Anything else is silenced inline.
+invalid-method-override = "ignore"
+deprecated = "ignore"
+unused-type-ignore-comment = "ignore"
+invalid-type-form = "ignore"
+
+[tool.pyrefly]
+python-version = "3.14.0"
+project-includes = ["yuio", "examples"]
+project-excludes = [
+    "**/__pycache__",
+    "yuio/_version.py",
+    "yuio/ext/sphinx",
+    "yuio/_dist",
+]
+
+[tool.pyrefly.errors]
+# See the matching `tool.ty.rules` note above.
+bad-override = false
+not-a-type = false
 
 [tool.ruff]
 exclude = ["examples/docs/*", "yuio/_dist/*"]

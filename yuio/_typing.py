@@ -16,6 +16,7 @@ try:
     from typing_extensions import *  # type: ignore
 except ImportError:
     import yuio._dist.typing_extensions as _typing_extensions
+    from yuio._dist.typing_extensions import *  # pyrefly: ignore[bad-assignment]
 
 assert _typing.Union is _typing_extensions.Union  # type: ignore
 assert _typing.Annotated is _typing_extensions.Annotated

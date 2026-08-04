@@ -288,7 +288,7 @@ def _normalize_handlers(
     ):
         return [_resolve_handler(value)]
     if callable(value):
-        return [_resolve_handler(value)]
+        return [_resolve_handler(value)]  # ty: ignore[invalid-argument-type]
     return [_resolve_handler(h) for h in value]
 
 

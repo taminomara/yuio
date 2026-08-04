@@ -278,7 +278,7 @@ def merge_dicts(
     def merge(lhs: dict[K, V], rhs: dict[K, V]) -> dict[K, V]:
         # Handle `None` in case we're joining `dict[K, V] | None`.
         if lhs is None and rhs is None:  # pyright: ignore[reportUnnecessaryComparison]
-            return None
+            return None  # pyrefly: ignore[bad-return] # ty: ignore[invalid-return-type]
         elif lhs is None:  # pyright: ignore[reportUnnecessaryComparison]
             return rhs.copy()
         elif rhs is None:  # pyright: ignore[reportUnnecessaryComparison]
@@ -305,7 +305,7 @@ def merge_dicts_opt(
 
     # `merge_dicts` actually handles `None`, we need `merge_dicts_opt`
     # only for correct type hints.
-    return merge_dicts(merge_values)  # pyright: ignore[reportReturnType]
+    return merge_dicts(merge_values)  # pyright: ignore[reportReturnType]  # ty: ignore[invalid-return-type] # pyrefly: ignore[bad-return]
 
 
 if TYPE_CHECKING:

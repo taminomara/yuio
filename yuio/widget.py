@@ -936,7 +936,7 @@ class RenderContext:
                 url = s.url or ""
                 continue
 
-            s = s.translate(_UNPRINTABLE_TRANS)
+            s = s.translate(_UNPRINTABLE_TRANS)  # pyrefly: ignore[missing-attribute]
 
             if s.isascii():
                 # Fast track.

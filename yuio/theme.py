@@ -762,7 +762,7 @@ class _ThemeMeta(type):
             if base_data := base.__dict__.get(attr_orig):
                 data.update(base_data)
                 sources.update(dict.fromkeys(base_data, base))
-        return _ImmutableDict(data, sources, attr)
+        return _ImmutableDict(data, sources, attr)  # pyrefly: ignore[bad-argument-type]
 
 
 class Theme(metaclass=_ThemeMeta):
@@ -1093,7 +1093,7 @@ class Theme(metaclass=_ThemeMeta):
 
         color = yuio.color.Color.NONE
         for path in paths.split():
-            color |= self.__get_color(path)
+            color |= self.__get_color(path)  # ty: ignore[invalid-argument-type, missing-argument]
         return color
 
     def __get_color(self, path: str, /) -> yuio.color.Color:
@@ -1206,16 +1206,16 @@ class Theme(metaclass=_ThemeMeta):
 
         def get_color(path: str):
             recursive_path.append(path)
-            return get_color_inner(path)
+            return get_color_inner(path)  # ty: ignore[invalid-argument-type, missing-argument]
 
-        self.__get_color = get_color
+        self.__get_color = get_color  # ty: ignore[invalid-assignment]
 
         try:
             with warnings.catch_warnings():
                 warnings.simplefilter("error", category=RecursiveThemeWarning)
                 self.get_color(err_path)
         except RecursiveThemeWarning:
-            self.__get_color = get_color_inner
+            self.__get_color = get_color_inner  # ty: ignore[invalid-assignment]
         else:
             assert False, (
                 "unreachable, please report hitting this assert "

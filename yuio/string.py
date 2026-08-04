@@ -1289,11 +1289,11 @@ class ColorizedString:
         elif isinstance(rhs, _Color):
             self.append_color(rhs)
         elif rhs in (NO_WRAP_START, NO_WRAP_END):
-            self.append_no_wrap(rhs)
+            self.append_no_wrap(rhs)  # ty: ignore[invalid-argument-type]
         elif isinstance(rhs, LinkMarker):
             self.append_link(rhs.url)
         else:
-            self.extend(rhs)
+            self.extend(rhs)  # pyrefly: ignore[bad-argument-type]
 
         return self
 
@@ -2487,7 +2487,7 @@ class ReprContext:
         self,
         value: _t.Any,
         conversion: _t.Literal["a", "r", "s"] | None,
-        format_spec: str | None = None,
+        format_spec: str | None = None,  # pyrefly: ignore[unsupported-operation]
         /,
         *,
         multiline: bool | None = None,

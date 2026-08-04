@@ -369,7 +369,7 @@ class Repo:
         """
 
         try:
-            return yuio.exec.exec(
+            return yuio.exec.exec(  # ty: ignore[no-matching-overload]
                 "git",
                 *args,
                 cwd=self.__path,

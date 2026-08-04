@@ -609,7 +609,7 @@ class Color:
 
     """
 
-    STYLE_NORMAL: _ClassVar[Color] = dict(
+    STYLE_NORMAL: _ClassVar[Color] = dict(  # pyrefly: ignore[bad-assignment]
         bold=False,
         dim=False,
         underline=False,

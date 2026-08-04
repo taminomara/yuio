@@ -6,7 +6,9 @@ env_list = [
     "3.12",
     "3.11",
     "3.10",
-    "type",
+    "type-pyright",
+    "type-ty",
+    "type-pyrefly",
     "lint",
     "coverage-clean",
     "coverage-combine",
@@ -37,11 +39,25 @@ depends = ["coverage-clean"]
 package = "uv"
 set_env = { COVERAGE_FILE = "{env:COVERAGE_FILE:.coverage}.{envname}" }
 
-[env.type]
-description = "Run type check"
+[env.type-pyright]
+description = "Run type check with pyright"
 dependency_groups = ["test"]
 skip_install = true
 commands = [["pyright"]]
+base_python = ["3.14"]
+
+[env.type-ty]
+description = "Run type check with ty"
+dependency_groups = ["test"]
+skip_install = true
+commands = [["ty", "check"]]
+base_python = ["3.14"]
+
+[env.type-pyrefly]
+description = "Run type check with pyrefly"
+dependency_groups = ["test"]
+skip_install = true
+commands = [["pyrefly", "check"]]
 base_python = ["3.14"]
 
 [env.lint]

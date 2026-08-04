@@ -3,10 +3,14 @@ from __future__ import annotations
 import contextlib
 import dataclasses
 import io
+import json
 import os
 import pathlib
 import re
+import shutil
+import subprocess
 import sys
+import textwrap
 import traceback
 from dataclasses import dataclass
 
@@ -264,6 +268,177 @@ def setup_io(
 def original_datadir(request: pytest.FixtureRequest):
     root = request.config.rootpath / "test"
     return root / "regression_data" / request.path.relative_to(root).with_suffix("")
+
+
+_REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
+_TYPE_CHECK_PY = "3.14"
+
+
+# A diagnostic pinned as `(line, rule-code)`: the line the error is reported on
+# and the checker's own rule name (e.g. "reportArgumentType" / "invalid-argument-type").
+Diagnostic = tuple[int, str]
+
+
+def _pyright_diagnostics(workdir: pathlib.Path) -> set[Diagnostic]:
+    exe = shutil.which("pyright")
+    if exe is None:
+        pytest.skip("pyright is not installed")
+    # A local pyrightconfig makes pyright check the snippet with defaults and
+    # resolve `yuio` from source, ignoring the repo's own `[tool.pyright]`.
+    (workdir / "pyrightconfig.json").write_text(
+        json.dumps({"extraPaths": [str(_REPO_ROOT)], "pythonVersion": _TYPE_CHECK_PY})
+    )
+    proc = subprocess.run(
+        [exe, "--outputjson", "snippet.py"],
+        cwd=workdir,
+        capture_output=True,
+        text=True,
+        timeout=180,
+    )
+    data = json.loads(proc.stdout)
+    return {
+        (d["range"]["start"]["line"] + 1, d.get("rule") or "error")
+        for d in data["generalDiagnostics"]
+        if d["severity"] == "error"
+    }
+
+
+def _ty_diagnostics(workdir: pathlib.Path) -> set[Diagnostic]:
+    exe = shutil.which("ty")
+    if exe is None:
+        pytest.skip("ty is not installed")
+    proc = subprocess.run(
+        [
+            exe,
+            "check",
+            "--python-version",
+            _TYPE_CHECK_PY,
+            "--extra-search-path",
+            str(_REPO_ROOT),
+            "--output-format",
+            "concise",
+            "snippet.py",
+        ],
+        cwd=workdir,
+        capture_output=True,
+        text=True,
+        timeout=180,
+    )
+    out = proc.stdout + proc.stderr
+    return {
+        (int(m.group(1)), m.group(2))
+        for m in re.finditer(r":(\d+):\d+: error\[([a-z-]+)\]", out)
+    }
+
+
+def _pyrefly_diagnostics(workdir: pathlib.Path) -> set[Diagnostic]:
+    exe = shutil.which("pyrefly")
+    if exe is None:
+        pytest.skip("pyrefly is not installed")
+    # Without a config pyrefly falls back to the lax `basic` preset (which does
+    # not report `bad-index` / `no-matching-overload`); an empty config selects
+    # the `default` preset the project uses.
+    (workdir / "pyrefly.toml").write_text("")
+    proc = subprocess.run(
+        [
+            exe,
+            "check",
+            "--python-version",
+            _TYPE_CHECK_PY + ".0",
+            "--search-path",
+            str(_REPO_ROOT),
+            "--output-format",
+            "json",
+            "snippet.py",
+        ],
+        cwd=workdir,
+        capture_output=True,
+        text=True,
+        timeout=180,
+    )
+    data = json.loads(proc.stdout)
+    return {(e["line"], e["name"]) for e in data.get("errors", [])}
+
+
+_TYPE_CHECKERS = {
+    "pyright": _pyright_diagnostics,
+    "ty": _ty_diagnostics,
+    "pyrefly": _pyrefly_diagnostics,
+}
+
+
+# The snippets pin `--python-version 3.14`, so a checker's verdict is the same
+# whatever host runs it; run these once, on 3.14, rather than under every tox env.
+_needs_314 = pytest.mark.skipif(
+    sys.version_info < (3, 14), reason="type-check snippets run once, on 3.14"
+)
+
+
+@pytest.fixture(
+    params=[
+        # ty and pyrefly are sub-second, so they run in the quick `poe test`;
+        # pyright cold-starts a node process, so gate it behind `full` (CI only).
+        pytest.param("ty", marks=[_needs_314]),
+        pytest.param("pyrefly", marks=[_needs_314]),
+        pytest.param("pyright", marks=[_needs_314, pytest.mark.full]),
+    ]
+)
+def assert_types(request: pytest.FixtureRequest, tmp_path: pathlib.Path):
+    """
+    Type-check a code snippet with a single type checker (pyright, ty, or
+    pyrefly). The fixture is parametrized over the three, so a test that uses it
+    runs once per checker; the marks that gate them (``full`` for pyright,
+    skip-off-3.14 for all) live on the fixture params, not on the tests.
+
+    Write positive expectations as ``assert_type(...)`` calls inside the snippet
+    and call ``assert_types(code)``; the checker must then report no errors.
+
+    For code that is expected to be a type error (e.g. the documented
+    non-inferring ``ask[...]`` forms, which diverge across checkers), pass
+    ``expect`` a mapping of checker name to the exact diagnostics it must
+    produce, as ``(line, rule_code)`` pairs — a checker omitted from the mapping
+    must be clean. The match is exact on both line and code, so a test fails if
+    the expected error moves, changes code, disappears, or is joined by an
+    unrelated one (which a looser "any error" check would mask).
+
+    Snippets are self-contained (include their own imports); ``yuio`` resolves
+    from source, so tests run against the working tree, not an installed build.
+
+    """
+
+    name = request.param
+    run = _TYPE_CHECKERS[name]
+
+    def check(
+        code: str,
+        *,
+        expect: _t.Mapping[str, _t.Iterable[Diagnostic]] | None = None,
+    ):
+        expect = expect or {}
+        unknown = expect.keys() - _TYPE_CHECKERS.keys()
+        assert not unknown, f"unknown checkers in expect=: {sorted(unknown)}"
+
+        source = textwrap.dedent(code).strip("\n") + "\n"
+        (tmp_path / "snippet.py").write_text(source)
+
+        expected = {(int(line), rule) for line, rule in expect.get(name, ())}
+        actual = run(tmp_path)
+        if actual != expected:
+            detail = []
+            if missing := expected - actual:
+                detail.append(f"missing {sorted(missing)}")
+            if extra := actual - expected:
+                detail.append(f"unexpected {sorted(extra)}")
+            numbered = "\n".join(
+                f"    {i + 1:>2} {line}" for i, line in enumerate(source.splitlines())
+            )
+            raise AssertionError(
+                f"{name}: type-check expectations not met: "
+                + "; ".join(detail)
+                + f"\n\nsnippet:\n{numbered}"
+            )
+
+    return check
 
 
 @dataclass

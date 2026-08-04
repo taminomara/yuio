@@ -1542,7 +1542,7 @@ def _ask(
     msg = msg.rstrip()
     if msg.endswith(":"):
         needs_colon = True
-        msg = msg[:-1]
+        msg = msg[:-1]  # pyrefly: ignore[bad-assignment]
     else:
         needs_colon = msg and msg[-1] not in string.punctuation
 

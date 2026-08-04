@@ -1426,7 +1426,7 @@ def _command_from_callable(
 ]:
     sig = inspect.signature(cb)
 
-    dct = {}
+    dct: dict[str, _t.Any] = {}
     annotations = {}
 
     try:
@@ -1435,7 +1435,7 @@ def _command_from_callable(
         yuio._logger.warning(
             "unable to get documentation for %s.%s",
             cb.__module__,
-            cb.__qualname__,
+            getattr(cb, "__qualname__", cb),
         )
         docs = {}
 
@@ -1497,11 +1497,14 @@ def _command_from_callable(
     dct["__doc__"] = getattr(cb, "__doc__", None)
     dct["__yuio_pre_parsed_docs__"] = docs
 
-    config = types.new_class(
-        cb.__name__,
-        (_CommandConfig,),
-        {"_allow_positionals": True},
-        exec_body=lambda ns: ns.update(dct),
+    config = _t.cast(
+        "type[_CommandConfig]",
+        types.new_class(
+            getattr(cb, "__name__", "command"),
+            (_CommandConfig,),
+            {"_allow_positionals": True},
+            exec_body=lambda ns: ns.update(dct),
+        ),
     )
     callback = _command_from_callable_run_impl(
         cb, a_params + a_kw_params, var_a_param, kw_params

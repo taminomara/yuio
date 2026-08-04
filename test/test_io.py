@@ -942,6 +942,146 @@ class TestAsk:
             assert yuio.io.ask[list[int]]("Enter some numbers") == [123, 456]
 
 
+class TestAskTyping:
+    """
+    Static type-inference coverage for :obj:`yuio.io.ask`.
+
+    The ``assert_types`` fixture (``test/conftest.py``) runs a type checker on
+    each snippet, so these are real tests in the suite rather than a separate
+    type-check pass. It is parametrized over pyright, ty, and pyrefly and carries
+    the gating marks, so each test runs once per checker: ty/pyrefly in the quick
+    ``poe test``, pyright only under ``full`` (CI).
+
+    """
+
+    def test_ask_subscript_repr(self) -> None:
+        # Subscripting `ask` builds a callable at runtime; its repr echoes the hint.
+        assert repr(yuio.io.ask) == "ask"
+        assert repr(yuio.io.ask[int]) == "ask[int]"
+
+    def test_ask_inference(self, assert_types) -> None:
+        # `S` comes from the subscript, `parser=`, or the `str` default; `default`
+        # widens the result to `S | <default type>`; `default_non_interactive`
+        # never affects it. Every checker must agree, so no `expect=`.
+        assert_types(
+            """
+            import enum
+
+            import yuio
+            import yuio.io
+            import yuio.parse
+            from typing_extensions import assert_type, cast
+
+            class Beverage(enum.Enum):
+                COFFEE = 1
+                TEA = 2
+
+            # Subscript inference: plain types, enums, generic collections.
+            assert_type(yuio.io.ask[int]("n"), int)
+            assert_type(yuio.io.ask[str]("s"), str)
+            assert_type(yuio.io.ask[bool]("y?", default=True), bool)
+            assert_type(yuio.io.ask[Beverage]("drink"), Beverage)
+            assert_type(yuio.io.ask[list[int]]("nums"), list[int])
+            assert_type(yuio.io.ask[dict[str, int]]("m"), dict[str, int])
+
+            # Bare call parses as `str`.
+            assert_type(yuio.io.ask("text"), str)
+
+            # `default=None` widens to `T | None`.
+            assert_type(yuio.io.ask("text", default=None), str | None)
+            assert_type(yuio.io.ask[int]("n", default=None), int | None)
+
+            # A concrete non-None default widens the result; a bare string
+            # literal trips ty's literal inference, so pin the type with `cast`.
+            skip = cast(str, "none")
+            assert_type(yuio.io.ask[int]("n", default=skip), int | str)
+
+            # `default_non_interactive` never leaks into the return type.
+            assert_type(
+                yuio.io.ask[int]("n", default=1, default_non_interactive="skip"), int
+            )
+
+            # `parser=` drives inference, including through a wrapped parser.
+            assert_type(yuio.io.ask("n", parser=yuio.parse.Int()), int)
+            list_parser = yuio.parse.List(yuio.parse.Int())
+            assert_type(yuio.io.ask("nums", parser=list_parser), list[int])
+
+            # An explicitly-annotated empty collection default stays `T` (a bare
+            # `default=[]` would infer differently across checkers).
+            empty: list[int] = []
+            assert_type(yuio.io.ask[list[int]]("nums", default=empty), list[int])
+
+            # Forwarding wrapper: `M` falls back to `Never`, so this returns `int`.
+            def forward(msg: str, default: int | yuio.Missing = yuio.MISSING) -> int:
+                return yuio.io.ask[int](msg, default=default)
+            """
+        )
+
+    @pytest.mark.parametrize(
+        ("code", "expect"),
+        [
+            pytest.param(
+                """
+                import typing
+                import yuio.io
+                yuio.io.ask[typing.Literal["a", "b"]]("x")
+                """,
+                {
+                    "pyright": [(3, "reportArgumentType")],
+                    "ty": [(3, "invalid-argument-type")],
+                    # pyrefly accepts a bare `Literal` subscript.
+                },
+                id="literal",
+            ),
+            pytest.param(
+                """
+                import typing
+                import yuio.io
+                yuio.io.ask[typing.Annotated[int, "meta"]]("x")
+                """,
+                {
+                    "pyright": [(3, "reportArgumentType")],
+                    "ty": [(3, "invalid-argument-type")],
+                    "pyrefly": [(3, "bad-index")],
+                },
+                id="annotated",
+            ),
+            pytest.param(
+                """
+                import yuio.io
+                yuio.io.ask[int | str]("x")
+                """,
+                {
+                    "pyright": [(2, "reportArgumentType")],
+                    "ty": [(2, "invalid-argument-type")],
+                    # pyrefly accepts a bare union subscript.
+                },
+                id="union",
+            ),
+            pytest.param(
+                """
+                import yuio.io
+                import yuio.parse
+                yuio.io.ask[bool]("x", parser=yuio.parse.Int())
+                """,
+                {
+                    "pyright": [(3, "reportArgumentType"), (3, "reportCallIssue")],
+                    "ty": [(3, "no-matching-overload")],
+                    "pyrefly": [(3, "no-matching-overload")],
+                },
+                id="mismatched-parser",
+            ),
+        ],
+    )
+    def test_ask_non_inferring_forms(self, assert_types, code, expect) -> None:
+        # Documented breaking change: these subscript/parser forms are type
+        # errors (they still work at runtime). The exact (line, code) per checker
+        # is pinned so a test can't pass on an unrelated error masking the
+        # expected one; pyrefly accepts bare `Literal`/union subscripts, so it's
+        # omitted for those.
+        assert_types(code, expect=expect)
+
+
 class TestAskNoColor:
     @pytest.fixture
     def term(self, ostream: io.StringIO, istream: _t.TextIO) -> yuio.term.Term:
