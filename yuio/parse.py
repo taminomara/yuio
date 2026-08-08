@@ -2500,9 +2500,10 @@ class Enum(_EnumBase[E, type[E]], _t.Generic[E]):
         If not given, Yuio will search for :data:`__yuio_to_dash_case__` attribute on the
         given enum class to infer value for this option.
     :param doc_inline:
-        inline this enum in json schema and in documentation.
+        inline this enum in json schema.
 
-        Useful for small enums that don't warrant a separate section in documentation.
+        Useful for small enums that don't warrant their own entry in the schema's
+        ``$defs``. This does not affect how the enum is rendered in Sphinx.
 
         If not given, Yuio will search for :data:`__yuio_doc_inline__` attribute on the
         given enum class to infer value for this option.

@@ -1,0 +1,11 @@
+[foo]
+
+[foo]:
+<bar>
+
+
+----------
+
+(Document
+  (Paragraph
+    LinkRegion(content=['foo'], url='bar')))

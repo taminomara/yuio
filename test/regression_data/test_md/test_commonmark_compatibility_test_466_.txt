@@ -1,0 +1,15 @@
+[foo](/url
+
+"title")
+
+
+----------
+
+(Document
+  (Paragraph
+    '['
+    'foo'
+    ']'
+    '(/url')
+  (Paragraph
+    '"title")'))

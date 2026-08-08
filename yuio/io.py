@@ -1075,8 +1075,8 @@ def md(msg: str, /, *, dedent: bool = True, allow_headings: bool = True, **kwarg
     """
     Print a markdown-formatted text.
 
-    Yuio supports all CommonMark block markup except tables.
-    See :mod:`yuio.md` for more info.
+    Yuio supports most CommonMark block markup; tables and raw HTML blocks are
+    not supported. See :mod:`yuio.md` for more info.
 
     :param msg:
         message to print.
@@ -1098,8 +1098,8 @@ def rst(msg: str, /, *, dedent: bool = True, allow_headings: bool = True, **kwar
     """
     Print a RST-formatted text.
 
-    Yuio supports all RST block markup except tables and field lists.
-    See :mod:`yuio.rst` for more info.
+    Yuio supports most RST block markup; tables and option lists are not
+    supported. See :mod:`yuio.rst` for more info.
 
     :param msg:
         message to print.

@@ -57,10 +57,10 @@ Magic variables
 .. data:: __yuio_doc_inline__
     :type: bool
 
-    Can be set on :class:`~enum.Enum` classes to inline their Json schemas and
-    documentation.
+    Can be set on :class:`~enum.Enum` classes to inline their Json schemas.
 
-    Useful for small enums that don't warrant a separate section in documentation.
+    Useful for small enums that don't warrant their own entry in the schema's
+    ``$defs``. This does not affect how the enum is rendered in Sphinx.
 
 .. data:: __yuio_short_help__
     :type: bool

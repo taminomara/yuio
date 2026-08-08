@@ -1951,7 +1951,7 @@ class _TextWrapper:
     def _append_space(self):
         if self.add_spaces_before_word:
             word = " " * self.add_spaces_before_word
-            self._append_word(word, 1)
+            self._append_word(word, self.add_spaces_before_word)
             self.add_spaces_before_word = 0
 
     def _add_ellipsis(self):

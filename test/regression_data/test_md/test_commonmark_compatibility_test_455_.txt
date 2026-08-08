@@ -1,0 +1,10 @@
+![*foo* bar]
+
+[*foo* bar]: /url "title"
+
+
+----------
+
+(Document
+  (Paragraph
+    LinkRegion(content=[HighlightedRegion(content=['foo'], color='em'), ' bar'], url='/url')))

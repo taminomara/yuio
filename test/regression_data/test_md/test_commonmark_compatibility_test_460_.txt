@@ -1,0 +1,13 @@
+![foo][nonexistent]
+
+
+----------
+
+(Document
+  (Paragraph
+    '!['
+    'foo'
+    ']'
+    '['
+    'nonexistent'
+    ']'))

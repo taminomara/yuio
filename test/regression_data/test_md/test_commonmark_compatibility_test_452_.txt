@@ -1,0 +1,10 @@
+![foo][bar]
+
+[bar]: /url
+
+
+----------
+
+(Document
+  (Paragraph
+    LinkRegion(content=['foo'], url='/url')))

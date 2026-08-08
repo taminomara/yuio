@@ -1,6 +1,8 @@
 import pytest
 
 import yuio.doc
+import yuio.md
+import yuio.rst
 import yuio.string
 import yuio.term
 
@@ -760,3 +762,39 @@ class TestRoles:
             f"Role: {role_name}\nText: {text}\nResult: {result}\n",
             encoding="utf-8",
         )
+
+
+def parse_with_directive(doc_format: str, directive: str) -> yuio.doc.Document:
+    if doc_format == "md":
+        src = f"Before\n\n```{{{directive}}}\nInside\n```\n\nAfter"
+        return yuio.md.MdParser().parse(src)
+    else:
+        src = f"Before\n\n.. {directive}::\n\n   Inside\n\nAfter"
+        return yuio.rst.RstParser().parse(src)
+
+
+def paragraph_texts(document: yuio.doc.Document) -> list[str]:
+    return [
+        "".join(item for item in node.items if isinstance(item, str))
+        for node in document.items
+        if isinstance(node, yuio.doc.Paragraph)
+    ]
+
+
+@pytest.mark.parametrize("doc_format", ["md", "rst"])
+class TestConditionalDirectives:
+    """Tests for directives whose meaning inverts between CLI and Sphinx."""
+
+    @pytest.mark.parametrize("directive", ["if-not-sphinx", "if-opt-doc"])
+    def test_content_kept_outside_sphinx(self, doc_format, directive):
+        document = parse_with_directive(doc_format, directive)
+        assert paragraph_texts(document) == ["Before", "Inside", "After"]
+
+    @pytest.mark.parametrize("directive", ["if-sphinx", "if-not-opt-doc"])
+    def test_content_dropped_outside_sphinx(self, doc_format, directive):
+        document = parse_with_directive(doc_format, directive)
+        assert paragraph_texts(document) == ["Before", "After"]
+
+    def test_cut_truncates_the_rest_of_the_document(self, doc_format):
+        document = parse_with_directive(doc_format, "cut-if-not-sphinx")
+        assert paragraph_texts(document) == ["Before"]

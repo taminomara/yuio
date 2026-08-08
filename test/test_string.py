@@ -1465,6 +1465,26 @@ def test_format_error(text, args, exc, match, ctx):
             id="multiple-spaces-preserved-when-no-line-boundary-happened",
         ),
         pytest.param(
+            ["a  a a"],
+            5,
+            {},
+            [
+                [Color.NONE, "a", "  ", "a"],
+                [Color.NONE, "a"],
+            ],
+            id="multiple-spaces-count-towards-line-width",
+        ),
+        pytest.param(
+            ["Done.  Next step here"],
+            20,
+            {},
+            [
+                [Color.NONE, "Done.", "  ", "Next", " ", "step"],
+                [Color.NONE, "here"],
+            ],
+            id="multiple-spaces-count-towards-line-width-long",
+        ),
+        pytest.param(
             ["hello             world!"],
             15,
             {"preserve_spaces": False},
@@ -2733,6 +2753,69 @@ def test_wrap(text, width, kwargs, expect):
     wrapped = _s(text).wrap(width, **kwargs)
     raw = [line._parts for line in wrapped]
     assert raw == expect
+
+
+# `wrap` may return an over-width line in two documented cases: an unbreakable
+# word that is longer than the width, and a forced single character when even one
+# character doesn't fit. Neither is reachable from the parameters below: breaking
+# is enabled for both normal and no-wrap words, `Esc` chunks (which are never
+# broken) are at most two cells wide, and no character is wider than the smallest
+# width tested.
+@pytest.mark.parametrize("width", [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 15, 20])
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        pytest.param({}, id="defaults"),
+        pytest.param({"preserve_spaces": True}, id="preserve-spaces"),
+        pytest.param({"preserve_newlines": False}, id="no-newlines"),
+        pytest.param(
+            {"preserve_spaces": True, "preserve_newlines": False},
+            id="preserve-spaces-no-newlines",
+        ),
+        pytest.param({"overflow": "~"}, id="overflow"),
+        pytest.param(
+            {"preserve_spaces": True, "overflow": "~"}, id="preserve-spaces-overflow"
+        ),
+    ],
+)
+@pytest.mark.parametrize(
+    "text",
+    [
+        pytest.param(["a  a a"], id="short-words"),
+        pytest.param(["Done.  Next step here"], id="sentence"),
+        pytest.param(["hello   world!  and  more"], id="space-runs"),
+        pytest.param(["hello             world!"], id="long-space-run"),
+        pytest.param(["  indented  first  line"], id="leading-spaces"),
+        pytest.param(
+            ["line one\n   indented  second  line"], id="indent-after-newline"
+        ),
+        pytest.param(["tabs\t\there  and\tspaces"], id="tabs"),
+        pytest.param(["trailing  spaces   "], id="trailing-spaces"),
+        pytest.param(["hard\vbreak  after  spaces"], id="vertical-tab"),
+        pytest.param(
+            [Color.FORE_RED, "red  words", Color.NONE, "  plain  words"], id="colors"
+        ),
+        pytest.param(
+            [
+                "link  ",
+                LinkMarker("https://example.com"),
+                "text  here",
+                LinkMarker(None),
+            ],
+            id="links",
+        ),
+        pytest.param(
+            [NO_WRAP_START, "no  wrap  region", NO_WRAP_END, "  tail  words"],
+            id="no-wrap",
+        ),
+        pytest.param(["esc  ", Esc("<>"), "  after  esc"], id="esc"),
+        pytest.param(["日本  語  text"], id="wide-characters"),
+    ],
+)
+def test_wrap_never_exceeds_width(text, width, kwargs):
+    wrapped = _s(text).wrap(width, break_long_nowrap_words=True, **kwargs)
+    for line in wrapped:
+        assert line.width <= width, f"{str(line)!r} is wider than {width}"
 
 
 @pytest.mark.parametrize(

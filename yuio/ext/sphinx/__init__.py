@@ -602,6 +602,8 @@ from sphinx.application import Sphinx
 
 
 def setup(app: Sphinx):
-    import yuio.ext.sphinx.setup
+    # The submodule is named `_setup` rather than `setup`: importing it binds its
+    # name as an attribute of this package, which would shadow this function.
+    import yuio.ext.sphinx._setup
 
-    return yuio.ext.sphinx.setup.setup(app)
+    return yuio.ext.sphinx._setup.setup(app)

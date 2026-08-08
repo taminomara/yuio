@@ -308,7 +308,7 @@ def _char_footnote(n: int, /) -> str:
 @_t.final
 class RstParser(yuio.doc.DocParser):
     """
-    Parses subset of CommonMark/MyST.
+    Parses subset of ReStructuredText.
 
     """
 

@@ -1,0 +1,21 @@
+![[foo]]
+
+[[foo]]: /url "title"
+
+
+----------
+
+(Document
+  (Paragraph
+    '!['
+    '['
+    'foo'
+    ']'
+    ']')
+  (Paragraph
+    '['
+    '['
+    'foo'
+    ']'
+    ']'
+    ': /url "title"'))

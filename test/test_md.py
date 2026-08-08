@@ -447,6 +447,36 @@ COMMONMARK_TEST_CASES = [
     "hello $.;'there\n",
     "Foo χρῆν\n",
     "Multiple     spaces\n",
+    '![foo](/url "title")\n',
+    '![foo *bar*]\n\n[foo *bar*]: train.jpg "train & tracks"\n',
+    "![foo ![bar](/url)](/url2)\n",
+    "![foo [bar](/url)](/url2)\n",
+    '![foo *bar*][foobar]\n\n[FOOBAR]: train.jpg "train & tracks"\n',
+    "![foo](train.jpg)\n",
+    'My ![foo bar](/path/to/train.jpg "title")\n',
+    "![foo](<url>)\n",
+    "![](/url)\n",
+    "![foo][bar]\n\n[bar]: /url\n",
+    "![foo][bar]\n\n[BAR]: /url\n",
+    '![foo]\n\n[foo]: /url "title"\n',
+    '![*foo* bar]\n\n[*foo* bar]: /url "title"\n',
+    '![[foo]]\n\n[[foo]]: /url "title"\n',
+    '![Foo]\n\n[foo]: /url "title"\n',
+    '!\\[foo]\n\n[foo]: /url "title"\n',
+    '\\![foo]\n\n[foo]: /url "title"\n',
+    "![foo][nonexistent]\n",
+    '[link](   /uri\n  "title"  )\n',
+    "[foo]( /url )\n",
+    '[foo](/url "title" )\n',
+    '[foo](<url> "title" )\n',
+    '![foo](  /url  "title"  )\n',
+    '[foo](/url\n\n"title")\n',
+    "[link]()\n",
+    "[link]( )\n",
+    '[link]() "title"\n',
+    "![a]()\n",
+    "[foo]\n\n[foo]:\n<>\n",
+    "[foo]\n\n[foo]:\n<bar>\n",
 ]
 
 
@@ -458,3 +488,65 @@ COMMONMARK_TEST_CASES = [
 def test_commonmark_compatibility(src, file_regression):
     ast = yuio.md.MdParser().parse(src)
     file_regression.check(f"{src}\n\n----------\n\n{ast.dump()}\n", encoding="utf-8")
+
+
+def test_inline_image_renders_as_link_with_alt_text():
+    ast = yuio.md.MdParser().parse("![a](http://x/y.png)")
+    assert ast.dump() == (
+        "(Document\n  (Paragraph\n    LinkRegion(content=['a'], url='http://x/y.png')))"
+    )
+
+
+def test_link_with_an_empty_destination_is_still_a_link():
+    ast = yuio.md.MdParser().parse("[link]()")
+    assert ast.dump() == (
+        "(Document\n  (Paragraph\n    LinkRegion(content=['link'], url='')))"
+    )
+
+
+def test_reference_definition_on_its_own_line_unwraps_an_angled_destination():
+    ast = yuio.md.MdParser().parse("[foo]\n\n[foo]:\n<bar>")
+    assert ast.dump() == (
+        "(Document\n  (Paragraph\n    LinkRegion(content=['foo'], url='bar')))"
+    )
+
+
+def test_link_components_may_be_separated_by_whitespace():
+    ast = yuio.md.MdParser().parse('[link](   /uri\n  "title"  )')
+    assert ast.dump() == (
+        "(Document\n  (Paragraph\n    LinkRegion(content=['link'], url='/uri')))"
+    )
+
+
+def test_unknown_directive_is_titled_without_markup():
+    ast = yuio.md.MdParser().parse("```{custom} arg\nbody\n```")
+    assert ast.dump() == (
+        "(Document\n"
+        "  (Admonition 'unknown-dir'\n"
+        "    (title\n"
+        "      'custom: arg')\n"
+        "    (Paragraph\n"
+        "      'body')))"
+    )
+
+
+def test_unknown_directive_without_argument_is_titled_with_its_name():
+    ast = yuio.md.MdParser().parse("```{custom}\nbody\n```")
+    assert ast.dump() == (
+        "(Document\n"
+        "  (Admonition 'unknown-dir'\n"
+        "    (title\n"
+        "      'custom')\n"
+        "    (Paragraph\n"
+        "      'body')))"
+    )
+
+
+def test_image_alt_text_may_contain_a_link():
+    ast = yuio.md.MdParser().parse("![foo [bar](/url)](/url2)")
+    assert ast.dump() == (
+        "(Document\n"
+        "  (Paragraph\n"
+        "    LinkRegion(content=['foo ', LinkRegion(content=['bar'], url='/url')], "
+        "url='/url2')))"
+    )

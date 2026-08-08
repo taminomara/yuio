@@ -8,8 +8,10 @@
 """
 Parser for Markdown/MyST.
 
-Yuio supports all CommonMark features except tables. It also supports directives
-and interpreted text via MyST_ syntax.
+Yuio supports most CommonMark features. Tables, raw HTML, and autolinks are not
+supported, and a hard line break is written as a trailing backslash rather than
+two trailing spaces. Yuio also supports directives and interpreted text
+via MyST_ syntax.
 
 **Supported block markup:**
 
@@ -54,6 +56,7 @@ and interpreted text via MyST_ syntax.
 -   MyST-style interpreted text (``{role}`content```),
 -   hyperlinks (``[text](link)``, ``[text][anchor]``, ``[anchor]``)
     in terminals that can render them,
+-   images (``![alt](link)``), rendered as hyperlinks with their alt text,
 -   backslash-escaping.
 
 **Supported inline roles:**
@@ -618,8 +621,8 @@ class MdParser(yuio.doc.DocParser):
         line = line.strip()
         if line:
             url, _ = _InlineParser.parse_link(line)
-            if url:
-                self._anchors.setdefault(self._state.anchor, (line, ""))
+            if url is not None:
+                self._anchors.setdefault(self._state.anchor, (url, ""))
         else:
             self._nodes.append(yuio.doc.Paragraph(items=[f"[{self._state.anchor}]:"]))
         self._state = _Default()
@@ -629,8 +632,8 @@ class MdParser(yuio.doc.DocParser):
         line = line.strip()
         if line:
             url, _ = _InlineParser.parse_link(line)
-            if url:
-                self._anchors.setdefault(self._state.anchor, (line, ""))
+            if url is not None:
+                self._anchors.setdefault(self._state.anchor, (url, ""))
             self._state = _Default()
             return True
         else:
@@ -790,13 +793,13 @@ class _InlineParser:
                     strong += token.data.get("strong", 0)
                     text = self._text[token.start : token.start + token.len]
                     add_text(text)
-                case "link_start":
+                case "link_start" | "image_start":
                     if (url := token.data.get("url")) is not None:
                         stack.append(yuio.doc.LinkRegion(url=url))
                     else:
                         text = self._text[token.start : token.start + token.len]
                         add_text(text)
-                case "link_end":
+                case "link_end" | "image_end":
                     assert len(stack) > 1
                     top = stack.pop()
                     stack[-1].content.append(top)
@@ -1004,7 +1007,12 @@ class _InlineParser:
 
         if opener_token.kind == "link_start":
             close_token = _Token(start, self._pos, "link_end")
-            self._link_opener_indices.clear()  # Prevent nested links.
+            # Links can't nest, but images can contain them.
+            self._link_opener_indices = [
+                i
+                for i in self._link_opener_indices
+                if self._tokens[i].kind == "image_start"
+            ]
         else:
             close_token = _Token(start, self._pos, "image_end")
         opener_token.data["url"] = url
@@ -1016,7 +1024,15 @@ class _InlineParser:
         self._tokens.append(close_token)
         self._process_delims(opener_token_idx)
 
+    def _eat_link_space(self):
+        # Link components may be separated by spaces, tabs, and up to one line ending.
+        self._eat_in(" \t")
+        if self._ch_eq(self._pos, "\n"):
+            self._pos += 1
+            self._eat_in(" \t")
+
     def _parse_link(self):
+        self._eat_link_space()
         if self._ch_eq(self._pos, "<"):
             self._pos += 1
             url = self._parse_href_angled()
@@ -1024,7 +1040,7 @@ class _InlineParser:
             url = self._parse_href_bare()
         if url is None:
             return None, None  # Href parsing failed.
-        if self._ch_in(self._pos, " )"):
+        if self._ch_in(self._pos, " \t\n)"):
             title = self._parse_title()
             if title is None:
                 return None, None  # Title parsing failed.
@@ -1057,12 +1073,12 @@ class _InlineParser:
             match self._text[self._pos]:
                 case "\\" if self._ch_in(self._pos + 1, string.punctuation):
                     self._pos += 2
+                case " " | "\t" | "\n":
+                    url = self._text[start : self._pos]
+                    break
                 case ch if 0x00 <= ord(ch) <= 0x1F:
                     break
                 case "\x7f":
-                    break
-                case " ":
-                    url = self._text[start : self._pos]
                     break
                 case "(":
                     paren_level += 1
@@ -1076,13 +1092,11 @@ class _InlineParser:
                         self._pos += 1
                 case _:
                     self._pos += 1
-        if not url:
-            # Empty url is not allowed in this case.
-            url = None
+        # `None` means no terminator was found; `""` is an empty destination.
         return url
 
     def _parse_title(self):
-        self._eat(" ")
+        self._eat_link_space()
         if self._ch_eq(self._pos, ")"):
             self._pos += 1
             return ""  # Empty title is ok.
@@ -1109,6 +1123,7 @@ class _InlineParser:
                     break
                 case _:
                     self._pos += 1
+        self._eat_link_space()
         if self._ch_eq(self._pos, ")"):
             self._pos += 1
         else:

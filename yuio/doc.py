@@ -1098,11 +1098,8 @@ def _process_directive(
     if name in _KNOWN_DIRECTIVES:
         return _KNOWN_DIRECTIVES[name](name, arg, get_lines, get_parsed)
     else:
-        return [
-            Admonition(
-                items=get_parsed(), title=[f".. {name}:: {arg}"], type="unknown-dir"
-            )
-        ]
+        title = f"{name}: {arg}" if arg else name
+        return [Admonition(items=get_parsed(), title=[title], type="unknown-dir")]
 
 
 def _directive(names: list[str]) -> _t.Callable[[_DirectiveHandler], _DirectiveHandler]:

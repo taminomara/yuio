@@ -1,0 +1,11 @@
+# Feature Technical Notes: yuio AI Skill Delivery
+
+Behavioral statements live in [../feature-specification.md](../feature-specification.md); this file captures the one load-bearing mechanic that had to be named to specify a behavior correctly, and that is not discoverable from the yuio repository alone.
+
+## T1: Version-keyed guidance materialization
+
+- **Context:** The Primary Flow commits resolve to returning a valid, stable filesystem location for the guidance regardless of how yuio was installed, and the Edge Cases commit it to never exposing a partially-prepared location — across a cleared location, an interrupted preparation, and simultaneous callers. Those commitments are only correct because of the materialization mechanic below: an install whose files are not available as real files (a wheel/zipimport install) has no guaranteed on-disk path for its bundle.
+- **Technical detail:** resolve first determines whether a real on-disk path to the bundle is available. Source installs and editable/development installs have one, and resolve returns it directly. A zip-backed install does not, so resolve materializes the bundle once per yuio version into a named directory under the system temp root — the pattern used by `vhs.default_cache_path` (`~/p/python-vhs/vhs/__init__.py`), which places a fixed-name directory under `tempfile.gettempdir()` rather than an ephemeral one — keyed by the installed `yuio.__version__`. Later calls reuse that directory. Preparation must never leave a partial location visible at the stable path: materialize into a separate temporary location and move it into place atomically (or otherwise guarantee no partial state is observable), so an interrupted, repeated, or simultaneous preparation yields either a complete location or a clear failure, never a half-written one. The real-path-vs-zip read distinction this generalizes already exists in yuio's shell-completion reader (`yuio/complete.py`; see decision D8) and covers editable installs, but the version-keyed temp-root caching pattern and the no-partial-state guarantee are drawn from an external project and are not discoverable from the yuio repository alone.
+- **Supports decisions:** D1, D3
+- **Driven by findings:** F8, F9, F12
+- **Referenced in spec:** Primary Flow, Edge Cases and Failure Modes, Coordinations

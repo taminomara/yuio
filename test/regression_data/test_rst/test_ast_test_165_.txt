@@ -1,0 +1,12 @@
+.. custom:: arg
+
+   Body of an unknown directive
+
+----------
+
+(Document
+  (Admonition 'unknown-dir'
+    (title
+      'custom: arg')
+    (Paragraph
+      'Body of an unknown directive')))

@@ -1,0 +1,8 @@
+![foo](train.jpg)
+
+
+----------
+
+(Document
+  (Paragraph
+    LinkRegion(content=['foo'], url='train.jpg')))

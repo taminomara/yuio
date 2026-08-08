@@ -6,7 +6,10 @@ import pytest
 import yuio
 import yuio.app
 import yuio.config
+import yuio.doc
 from yuio.app import App, CommandInfo, app, field, inline, positional
+
+from .conftest import RcCompare
 
 
 @pytest.fixture
@@ -1378,3 +1381,134 @@ class TestLazySubcommand:
 
             assert exc_info.value.code == 0
             assert results.get("app_called") is True
+
+
+# A markdown link renders as a hyperlink under `doc_format="md"` and stays
+# literal under RST, which tells the two parsers apart in rendered help.
+MARKDOWN_LINK = "A [link](https://example.com) in the description."
+
+
+class ConstantParser(yuio.doc.DocParser):
+    def parse(self, s: str, /) -> yuio.doc.Document:
+        return yuio.doc.Document(items=[yuio.doc.Paragraph(items=["PARSED BY ME"])])
+
+    def parse_paragraph(self, s: str, /) -> list[str | yuio.doc.TextRegion]:
+        return ["PARSED BY ME"]
+
+
+def rendered_help(stdout, width: int) -> str:
+    screen = RcCompare.from_commands(stdout.getvalue(), width).screen or []
+    return "\n".join(line.rstrip() for line in screen)
+
+
+# `find_docs` reads class sources, so configs whose field docs matter must live
+# at module level.
+class FullHelpConfig(yuio.config.Config):
+    socket: str = "localhost"
+    """
+    First paragraph of the socket help.
+
+    Second paragraph of the socket help.
+    """
+
+
+class ShortHelpConfig(yuio.config.Config):
+    __yuio_short_help__ = True
+
+    socket: str = "localhost"
+    """
+    First paragraph of the socket help.
+
+    Second paragraph of the socket help.
+    """
+
+
+class TestShortHelp:
+    def test_every_paragraph_is_shown_by_default(self, stdout, width):
+        @app
+        def main(cfg: FullHelpConfig):
+            pass
+
+        with pytest.raises(SystemExit):
+            main.run(["--help"])
+
+        text = rendered_help(stdout, width)
+        assert "First paragraph of the socket help." in text
+        assert "Second paragraph of the socket help." in text
+
+    def test_only_the_first_paragraph_is_shown_when_enabled(self, stdout, width):
+        @app
+        def main(cfg: ShortHelpConfig):
+            pass
+
+        with pytest.raises(SystemExit):
+            main.run(["--help"])
+
+        text = rendered_help(stdout, width)
+        assert "First paragraph of the socket help." in text
+        assert "Second paragraph of the socket help." not in text
+
+
+class TestDocFormat:
+    def test_default_format_is_rst(self):
+        @app
+        def main():
+            pass
+
+        assert main.doc_format == "rst"
+
+    def test_markdown_is_not_interpreted_by_default(self, stdout, width):
+        @app
+        def main():
+            """
+            A [link](https://example.com) in the description.
+            """
+
+        with pytest.raises(SystemExit):
+            main.run(["--help"])
+
+        assert MARKDOWN_LINK in rendered_help(stdout, width)
+
+    def test_markdown_is_interpreted_when_requested(self, stdout, width):
+        @app(doc_format="md")
+        def main():
+            """
+            A [link](https://example.com) in the description.
+            """
+
+        with pytest.raises(SystemExit):
+            main.run(["--help"])
+
+        text = rendered_help(stdout, width)
+        assert "A link in the description." in text
+        assert "https://example.com" not in text
+
+    def test_custom_parser_is_used(self, stdout, width):
+        @app(doc_format=ConstantParser())
+        def main():
+            """
+            A [link](https://example.com) in the description.
+            """
+
+        with pytest.raises(SystemExit):
+            main.run(["--help"])
+
+        assert "PARSED BY ME" in rendered_help(stdout, width)
+
+    def test_format_of_a_subcommand_is_ignored(self, stdout, width):
+        @app
+        def main():
+            pass
+
+        @main.subcommand
+        def sub():
+            """
+            A [link](https://example.com) in the description.
+            """
+
+        sub.doc_format = "md"
+
+        with pytest.raises(SystemExit):
+            main.run(["sub", "--help"])
+
+        assert MARKDOWN_LINK in rendered_help(stdout, width)

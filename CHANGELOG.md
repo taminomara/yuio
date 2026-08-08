@@ -56,7 +56,37 @@ and run `poe lint` to replace:
 - 🔧 Tasks now automatically pick up parents, no need to thread parent task
   through layers of functions.
 - 🔧 Sub-tasks are now non-persistent by default.
+- 🔧 Unknown directives now get a syntax-neutral fallback title (`name: arg`)
+  instead of one written in RST syntax (`.. name:: arg`), which was wrong for
+  Markdown input.
 - 🐛 Fixed JsonSchema for enums when `to_dash_case` is enabled.
+- 🐛 Fixed `yuio.md` crashing with an `AssertionError` on image syntax
+  (`![alt](url)`). Images render as hyperlinks carrying their alt text, and an
+  image's alt text may now contain a link (links still can't nest in links).
+- 🐛 Fixed `yuio.md` rejecting links whose components are separated by extra
+  whitespace or a line ending, such as `[text](  /url  "title"  )`. Spaces,
+  tabs, and up to one line ending are now allowed around a link's destination
+  and title, as CommonMark specifies.
+- 🐛 Fixed `yuio.md` rejecting links with an empty destination, such as
+  `[text]()`, which CommonMark renders as a link to an empty URL (the angled
+  form `[text](<>)` already worked). A link reference definition written on the
+  line after its label now also stores the parsed destination rather than the
+  raw line, so `<bar>` resolves to `bar` instead of `<bar>`.
+- 🐛 Fixed `yuio.ext.sphinx` failing to load into a second Sphinx application in
+  the same process (as `sphinx-autobuild` does on every rebuild) with
+  `TypeError: 'module' object is not callable`. Importing the extension's
+  private `setup` submodule was shadowing its `setup()` entry point; the
+  submodule is now named `_setup`.
+- 🐛 Corrected docstrings that described behavior Yuio does not have: the
+  `yuio.rst.RstParser` class docstring described CommonMark, `doc_inline` /
+  `__yuio_doc_inline__` claimed an effect on Sphinx output (it only shapes the
+  Json schema), `yuio.md` claimed full CommonMark support (raw HTML, autolinks,
+  and two-trailing-space hard breaks are not supported), and `yuio.io.md` /
+  `yuio.io.rst` misstated which block markup each parser handles.
+- 🐛 Fixed `yuio.string.ColorizedString.wrap` producing lines wider than the
+  requested width when text contained a run of two or more spaces. Such a run
+  was counted as one cell wide, so every following word on the line was placed
+  using an under-counted width.
 
 ### Migrating to 3.0
 

@@ -1,0 +1,10 @@
+![foo *bar*]
+
+[foo *bar*]: train.jpg "train & tracks"
+
+
+----------
+
+(Document
+  (Paragraph
+    LinkRegion(content=['foo ', HighlightedRegion(content=['bar'], color='em')], url='train.jpg')))

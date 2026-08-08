@@ -168,6 +168,8 @@ TEST_CASES = [
     "empty interpreted text: :role:``",
     "`interpreted text(`)",
     "`interpreted text`___",
+    ".. custom:: arg\n\n   Body of an unknown directive",
+    ".. custom::\n\n   Body of an unknown directive",
 ]
 
 
