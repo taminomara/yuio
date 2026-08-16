@@ -1829,22 +1829,39 @@ class TestIncludableConfig:
             '{"include": ["b.json", "c.json"], "name": "a"}'
         )
         (tmp_path / "b.json").write_text('{"count": 5}')
-        (tmp_path / "c.json").write_text('{"name": "c-overridden"}')
+        (tmp_path / "c.json").write_text('{"name": "from-c"}')
         c = C.load_with_includes(tmp_path / "a.json")
-        # Includes are applied in order on top of the including file, so the
-        # last include's scalar wins.
-        assert c.name == "c-overridden"
+        assert c.name == "a"
         assert c.count == 5
 
-    def test_include_overrides_scalar(self, tmp_path):
+    def test_last_include_wins_among_siblings(self, tmp_path):
+        class C(yuio.config.IncludableConfig):
+            name: str = ""
+
+        (tmp_path / "a.json").write_text('{"include": ["b.json", "c.json"]}')
+        (tmp_path / "b.json").write_text('{"name": "from-b"}')
+        (tmp_path / "c.json").write_text('{"name": "from-c"}')
+        c = C.load_with_includes(tmp_path / "a.json")
+        assert c.name == "from-c"
+
+    def test_including_file_overrides_transitive_include(self, tmp_path):
+        class C(yuio.config.IncludableConfig):
+            name: str = ""
+
+        (tmp_path / "a.json").write_text('{"include": "b.json", "name": "from-a"}')
+        (tmp_path / "b.json").write_text('{"include": "c.json"}')
+        (tmp_path / "c.json").write_text('{"name": "from-c"}')
+        c = C.load_with_includes(tmp_path / "a.json")
+        assert c.name == "from-a"
+
+    def test_including_file_overrides_include_scalar(self, tmp_path):
         class C(yuio.config.IncludableConfig):
             name: str = ""
 
         (tmp_path / "a.json").write_text('{"include": "b.json", "name": "from-a"}')
         (tmp_path / "b.json").write_text('{"name": "from-b"}')
         c = C.load_with_includes(tmp_path / "a.json")
-        # Include is applied on top of the including file -> include wins.
-        assert c.name == "from-b"
+        assert c.name == "from-a"
 
     def test_field_level_merge_applies_across_includes(self, tmp_path):
         class C(yuio.config.IncludableConfig):
@@ -1856,9 +1873,9 @@ class TestIncludableConfig:
         (tmp_path / "b.json").write_text('{"tags": ["b"]}')
         (tmp_path / "c.json").write_text('{"tags": ["c"]}')
         c = C.load_with_includes(tmp_path / "a.json")
-        # The including file's tags come first; then includes are merged in
-        # the order they appear in `include`.
-        assert c.tags == ["a", "b", "c"]
+        # Includes merge in `include` order, then the including file's own
+        # tags are merged on top.
+        assert c.tags == ["b", "c", "a"]
 
     def test_transitive_include(self, tmp_path):
         class C(yuio.config.IncludableConfig):
@@ -1997,9 +2014,9 @@ class TestIncludableConfig:
         (tmp_path / "a.json").write_text('{"include": "b.json", "name": "a"}')
         (tmp_path / "b.json").write_text('{"include": "a.json", "name": "b"}')
         c = C.load_with_includes(tmp_path / "a.json")
-        # Loading a: name="a". Recurse into b: name="b"; b's include of a
-        # is the cycle -> skipped -> b unchanged. Then a.update(b) -> "b".
-        assert c.name == "b"
+        # Recursing into b, b's include of a is the cycle -> skipped, so b
+        # resolves to name="b". a includes b, and a's own name wins.
+        assert c.name == "a"
 
     def test_parse_error_in_include_is_wrapped_with_chain(self, tmp_path):
         class C(yuio.config.IncludableConfig):
@@ -2040,8 +2057,7 @@ class TestIncludableConfig:
         (tmp_path / "a.json").write_text('{"extends": ["b.json"], "name": "a"}')
         (tmp_path / "b.json").write_text('{"name": "b"}')
         c = C.load_with_includes(tmp_path / "a.json")
-        # Include overrides the including file.
-        assert c.name == "b"
+        assert c.name == "a"
 
     def test_override_load_one_for_custom_format(self, tmp_path):
         class C(yuio.config.IncludableConfig):
@@ -2068,13 +2084,14 @@ class TestIncludableConfig:
         # b lives in a subdir; its include is relative to that subdir.
         class C(yuio.config.IncludableConfig):
             name: str = ""
+            deep: str = ""
 
         sub = tmp_path / "sub"
         sub.mkdir()
         (tmp_path / "a.json").write_text('{"include": "sub/b.json", "name": "a"}')
         (sub / "b.json").write_text('{"include": "c.json"}')
-        (sub / "c.json").write_text('{"name": "c"}')
+        (sub / "c.json").write_text('{"deep": "found"}')
         c = C.load_with_includes(tmp_path / "a.json")
-        # b -> c resolved against sub/ -> c.json found -> c.name="c"
-        # propagates up to a via include.
-        assert c.name == "c"
+        # b -> c resolved against sub/, not against a.json's directory.
+        assert c.deep == "found"
+        assert c.name == "a"

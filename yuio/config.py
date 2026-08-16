@@ -306,13 +306,16 @@ Where ``./config.json`` might contain:
         "port": 9090
     }
 
-Each include is fully resolved (its own includes applied first) and then
-merged into the including file via :meth:`~Config.update`. So for scalar
-fields, includes override the including file (the last include wins); for
-fields with a custom ``merge`` callback, the callback is invoked in
-include-list order. The same file reached through multiple chains is
-loaded once per chain, so its content contributes each time through
-whatever per-field merge the field uses.
+Each include is fully resolved (its own includes applied first), then
+includes are merged in list order and the including file is applied last
+via :meth:`~Config.update`. So a file always overrides what it includes:
+includes are the base, and the file that pulls them in refines it. In the
+example above, ``port`` ends up ``9090`` whatever ``base.json`` says.
+Among includes, the last one wins. For fields with a custom ``merge``
+callback, the callback runs once per include in list order, and the
+including file's own value is merged in last. The same file reached
+through multiple chains is loaded once per chain, so its content
+contributes each time through whatever per-field merge the field uses.
 
 Override the hooks :meth:`~IncludableConfig._on_missing` and
 :meth:`~IncludableConfig._on_cycle` to customize how missing files and
@@ -2058,11 +2061,12 @@ class IncludableConfig(Config):
         Load a config file, transitively resolving includes.
 
         Walks include directives depth-first. Each include is fully resolved
-        (its own includes applied recursively) and then merged into the
-        including file via :meth:`Config.update`, so include order in the
-        file is the merge order, and the same file reached through multiple
-        chains is loaded once per chain (its content contributes each time
-        through whatever per-field merge function the field uses).
+        (its own includes applied recursively), then includes are merged in
+        list order via :meth:`Config.update` and the including file is
+        applied last, so a file overrides what it includes. The same file
+        reached through multiple chains is loaded once per chain (its
+        content contributes each time through whatever per-field merge
+        function the field uses).
 
         Cycles trigger :meth:`_on_cycle`; missing files trigger
         :meth:`_on_missing`.
@@ -2110,11 +2114,15 @@ class IncludableConfig(Config):
                 yuio.string.Indent(e),
             ) from None
 
+        # Includes form the base, in list order; the including file goes last
+        # so its own values win.
         child_chain = chain + [resolved]
+        result = cls()
         for next_path in cfg._include_paths(resolved):
-            cfg.update(cls.__resolve_includes(next_path, child_chain))
+            result.update(cls.__resolve_includes(next_path, child_chain))
+        result.update(cfg)
 
-        return cfg
+        return result
 
 
 @dataclass(eq=False, kw_only=True)

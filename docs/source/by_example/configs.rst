@@ -321,13 +321,14 @@ elsewhere, and so on. For this, subclass
         host: str = "localhost"
         port: int = 8080
 
-Any loaded file may reference other files via the ``include`` field:
+Any loaded file may reference other files via the ``include`` field. Here
+``prod.json`` pulls in the shared defaults and overrides one of them:
 
 .. code-block:: json
 
     {
-        "include": ["./prod.json"],
-        "host": "my-host"
+        "include": ["./base.json"],
+        "host": "prod-host"
     }
 
 Paths in ``include`` are resolved relative to the file that contains them, so
@@ -336,23 +337,26 @@ A single string is accepted for the common one-include case:
 
 .. code-block:: json
 
-    { "include": "./prod.json" }
+    { "include": "./base.json" }
 
 When you call :meth:`~yuio.config.IncludableConfig.load_with_includes`,
-each include is fully resolved (its own includes applied first), then merged
-into the including file via :meth:`~yuio.config.Config.update`. So includes
-layer on top of the file that includes them -- the opposite of "fall back to":
+each include is fully resolved (its own includes applied first), then includes
+are merged in list order via :meth:`~yuio.config.Config.update` and the
+including file is applied last. So a file overrides what it includes --
+includes are the base you fall back to:
 
 .. skip: next
 
 .. code-block:: python
 
-    config = AppConfig.load_with_includes("./config.json")
+    config = AppConfig.load_with_includes("./prod.json")
 
-For scalar fields, the last include wins. For fields with a custom
+So ``host`` ends up ``"prod-host"`` whatever ``base.json`` says. Among several
+includes, the last one wins. For fields with a custom
 :func:`merge function <yuio.config.field>`, the callback is invoked in
-``include``-list order, so list-merging includes simply concatenate their
-contributions. The same file reached through multiple include chains is
+``include``-list order and then once more for the including file's own value,
+so list-merging includes concatenate their contributions with the including
+file's last. The same file reached through multiple include chains is
 loaded each time -- so a fragment that's pulled in twice contributes twice
 through whatever per-field merge function the field uses.
 
