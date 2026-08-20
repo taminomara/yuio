@@ -234,3 +234,45 @@ Raised by the synthesising facilitator against the reviewed draft, not by the th
 - **F45:** Every specification link to a decision recorded as a one-line "trivial" entry resolved to nothing, because those entries had no headings to anchor: D9, D13, D14, D15, D16, D17, D18, D20, D25, D26, D27 through D33 — 15 decisions and 21 broken links, including all six links in the Edge cases table's stated-width rows. D4's link to T3 also used the note's pre-rewrite title. Every decision is now a full entry with a heading, and the trivial/full split is gone. While promoting them, D17's record was found still asserting "no borders and no headings", the wording F16 corrected in the spec and which directly contradicts D3. — **Decisions:** D9, D13–D18, D20, D25–D33 (D17 substantively) · **Notes:** T3 · **Spec:** Terms, Primary flow, Alternate flows and states, Edge cases and failure modes, Coordinations, Open items
 - **F46:** Terms said a table "picks one strong family, either heavy or double", which reads as a caller choice while the Deferred table defers exactly that choice and fixes one family for this version. D7 already places character choices with the theme, so Terms now says the theme's choice is what is in effect. — **Decisions:** D7 · **Notes:** T2 · **Spec:** Terms, Deferred (YAGNI)
 - **F47:** Six decisions were referenced by no specification link at all (D4, D5, D8, D10, D12, D15), and several decision records claimed spec sections that did not in fact link them (D1, D3, D7, D21 understated; D13, D20 overstated). The behaviors were present in the spec; the trail from behavior to decision was not. Links added where a behavior is non-obvious, and every record's "Referenced in spec" field now matches the links that exist. — **Decisions:** D1, D3, D4, D5, D7, D8, D10, D12, D13, D15, D20, D21 · **Notes:** — · **Spec:** Primary flow, Alternate flows and states, Edge cases and failure modes
+
+## Round-two findings (implementation planning)
+
+Raised during `plan-implementation` round 1 by `software-architect`, `test-engineer` and `junior-developer`, and resolved by the maintainer. Recorded here so the `F#` citations added to D5, D24, D34, D35 and D36 resolve. Full detail, including the claim ledger these were consolidated from, is in [implementation-iteration-history.md](implementation-iteration-history.md).
+
+### F48: D24's rationale claimed a cheaper default was one argument away
+
+- **Raised by:** `junior-developer`
+- **Finding:** D24's rationale closed with "both cheaper defaults remain one argument away". Neither is: the per-table override covers the outer border only, and rulers are per-row and per-column, so a padding-only or compact table needs one row description per data row. The false sentence supported nothing — D24's decision rests on unambiguous cell boundaries, which stands on its own.
+- **Resolved by:** evidence. The sentence was struck. The decision is unchanged, and a table-level ruler default was deferred rather than added, because its only support was the sentence just disproved.
+- **Affected decisions:** D24
+
+### F49: The spec never named the default column alignment
+
+- **Raised by:** `software-architect`
+- **Finding:** The specification said "every column takes the default alignment" and neither it nor D5 named one. This was the schedule question for the whole feature: if the default were inferred, the default rendering path would depend on the undefined number predicate and nothing could ship.
+- **Resolved by:** user input → the default is left. Inferred and decimal alignment become additive enum members once the predicate is defined, and the alignment layer moves below the first shippable slice.
+- **Affected decisions:** D5
+
+### F50: A technical note justified its measurement rule by an outcome the rule produces
+
+- **Raised by:** `software-architect`, verified by execution
+- **Finding:** T1 claimed its operational definition of the narrowest form avoided space-free content flooring a column at full width, and avoided wide-script text being treated as one unbreakable run. Measurement shows it produces both — a nine-character wide-script string floors at 18 cells, a URL at 44 — because the shared word separator recognises whitespace, hyphens and em-dashes only. The rule is correct; the justification attached to it was false.
+- **Resolved by:** user input. The justification was struck and replaced with what the rule actually produces. The maintainer's framing scoped the cause out: the table chooses a break policy, and the primitive's missing wide-script rule is the primitive's concern.
+- **Affected decisions:** D34 (new), D4
+- **Affected tech-notes:** T1, T3
+
+### F51: A technical note asked for a measurement that cannot be taken safely
+
+- **Raised by:** `junior-developer` and `software-architect`, independently, both verified by execution
+- **Finding:** T4 defined the widest form as what content renders to when unconstrained. There is no unconstrained width in this library, and probing at a large sentinel is unsafe rather than merely inelegant — a single elastic cell materialised a hundred million cells in thirty milliseconds. A rule measuring at infinity also allocates without bound, because such a column's maximum is always the whole budget.
+- **Resolved by:** evidence → two bounded probes. Only one rule survives the memory constraint, so this was a forced correction rather than a choice.
+- **Affected decisions:** D35 (new), D27
+- **Affected tech-notes:** T4
+
+### F52: The degradation ladder's first rung recovered no width
+
+- **Raised by:** `junior-developer`
+- **Finding:** The ladder's trigger is a width shortfall, and its first rung shed row rulers — horizontal lines, which consume no width. The rung recovered nothing, and it shed something the specification's own definition of chrome excludes, that definition being "everything that consumes width".
+- **Resolved by:** user input → the ladder starts at column rulers and row rulers are never shed. The chrome definition stands as written.
+- **Affected decisions:** D36 (new), D23
+- **Affected tech-notes:** T1

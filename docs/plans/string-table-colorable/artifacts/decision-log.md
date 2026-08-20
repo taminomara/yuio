@@ -61,7 +61,7 @@ Decisions are in numeric order. Every decision has a heading, so every `D#` link
 
 ### D5: Alignment choices, and what inference means
 
-- **Outcome:** A column aligns left, right, centered, on the decimal point, or inferred. Inference is decided once per column: if every cell that counts renders as a number the column aligns on the decimal point, otherwise it aligns left. Which cells count is [D21](#d21-inference-ignores-heading-colored-and-empty-cells).
+- **Outcome:** A column aligns left, right, centered, on the decimal point, or inferred. **The default is left** (F49). Inference is decided once per column: if every cell that counts renders as a number the column aligns on the decimal point, otherwise it aligns left. Which cells count is [D21](#d21-inference-ignores-heading-colored-and-empty-cells).
 - **Rationale:** The maintainer asked for both inferred and decimal-point alignment beyond the usual three. Deciding inference per column rather than per cell keeps a column uniform; deciding per cell produces visibly ragged columns exactly when the data is messy, which is when alignment matters most.
 - **Evidence:** Maintainer's direction during the interview. Trust class: provided. Width-aware alignment and fill already exist in the codebase (`yuio/string.py`, the `%`-formatting path reachable through `ColorizedString.percent_format`; `RR` A58, V7), so the mechanic is available. Trust class: codebase.
 - **Rejected alternatives:** Per-cell inference — rejected for raggedness. Treating inferred as a synonym for left — rejected as making the name meaningless.
@@ -173,7 +173,7 @@ Decisions are in numeric order. Every decision has a heading, so every `D#` link
 - **Referenced in spec:** Primary flow
 - **Dependent decisions:** —
 
-### D15: Width comes from the render context, with a per-render override
+### D15: Width comes from the render context, with a construction-time override
 
 - **Outcome:** A table renders into the width of whatever it is printing into, and accepts an explicit width for one render. Where output is not a terminal, the theme's fallback width applies.
 - **Rationale:** This is how every other width-sensitive construct in the library already behaves, so a table needs no new concept and inherits the non-terminal case for free.
@@ -265,7 +265,7 @@ Decisions are in numeric order. Every decision has a heading, so every `D#` link
 
 ### D23: Below the structural minimum, chrome is shed in a stated order
 
-- **Outcome:** When chrome alone exceeds the available width, the table sheds row rulers, then column rulers, then the border, then padding — and only then clips content. Every stage stays rectangular and within the width.
+- **Outcome:** When chrome alone exceeds the available width, the table sheds column rulers, then the border, then padding — and only then clips content. Every stage stays rectangular and within the width. Row rulers are never shed: a horizontal line consumes no width, so shedding it recovers nothing against a width shortfall ([D36](#d36-the-degradation-ladder-starts-at-column-rulers), F52).
 - **Rationale:** Chrome costs roughly three cells per column plus one. At the default fallback width of 80, a twenty-column table leaves under one cell of content per column, and past twenty-seven columns the frame alone exceeds the budget. Reviewers showed the previous spec committed to four things — rectangular, within width, no column dropped, content clipped not omitted — that are jointly unsatisfiable there. This was flagged in the background research and dropped when the spec was written: the research asked for both a policy and a minimum viable width, and only the policy was recorded. Shedding preserves the most information at each step and keeps the invariant true throughout.
 - **Evidence:** Maintainer's decision after review. Trust class: provided. The arithmetic and the unsatisfiability were derived independently by two reviewers, and the case is reachable in this repository — the default test context width is 20 (`test/conftest.py:85`, trust class: codebase, re-verified at synthesis). The fallback width is themeable and defaults to 80 (`yuio/theme.py:814`). The omission against the research is recorded in `RR` (Recommendation, "Case 1 needs a decision, not a default"; V6).
 - **Rejected alternatives:** Refusing below a floor, which matches the existing convention in `parse._CodeRenderer` and the CLI help formatter (`RR` A63, A68) — rejected as silently discarding data. Keeping the frame inviolable and clipping content to nothing, which preserves border alignment at the cost of output carrying no information.
@@ -277,7 +277,7 @@ Decisions are in numeric order. Every decision has a heading, so every `D#` link
 ### D24: The default appearance is a full grid
 
 - **Outcome:** A table with no configuration draws an outer border, a ruler between every pair of columns, and a ruler between every pair of rows.
-- **Rationale:** Review found the commonest call's output was never described — a reader finished the spec unable to picture it, and an implementer would have picked a default nobody reviewed. A full grid makes every cell boundary unambiguous, which suits a feature whose stated purpose is drawing tables, and both cheaper defaults remain one argument away.
+- **Rationale:** Review found the commonest call's output was never described — a reader finished the spec unable to picture it, and an implementer would have picked a default nobody reviewed. A full grid makes every cell boundary unambiguous, which suits a feature whose stated purpose is drawing tables, The cheaper looks are reachable by setting the border and the per-column and per-row rulers, not by a single argument — an earlier draft of this rationale claimed otherwise and was struck (F48).
 - **Evidence:** Maintainer's decision after review. Trust class: provided. The gap was raised twice by one reviewer and corroborated by a second (F4).
 - **Rejected alternatives:** Padding-only separation, matching command-line help output — cheapest in width and best inside indented content, rejected as sitting oddly with a table-drawing feature. Outer border with column rulers but no row rulers, the classic compact form — rejected in favor of unambiguous boundaries.
 - **Trade-off accepted:** a full grid roughly doubles a table's height and is the most expensive default in width, which reaches the degradation ladder sooner.
@@ -390,3 +390,36 @@ Decisions are in numeric order. Every decision has a heading, so every `D#` link
 33 decisions. 14 rest primarily on the maintainer's direction (provided): D2, D3, D4, D5, D6, D7, D8, D10, D12, D19, D21, D22, D23, D24. The remaining 19 rest on existing conventions in the codebase or on review evidence: D1, D9, D11, D13, D14, D15, D16, D17, D18, D20, D25, D26, D27, D28, D29, D30, D31, D32, D33.
 
 Commitments whose evidence is a preference rather than a citation, flagged rather than dressed up: the choice of a single space as the default padding (D13), top rather than bottom or centered vertical placement (D14), and rows rather than columns winning a color collision (D29). All three are one-field reversible and none is load-bearing for the feature's invariant.
+
+### D34: Wide-script wrapping is a wrapper concern, not a table concern
+
+- **Outcome:** The table never breaks a word mid-way, so content with no interior break point floors its column at its full natural width and clips below that. Wide-script text has no break point because the shared word separator recognises whitespace, hyphens and em-dashes only. That is recorded as a limitation of the shared wrapping primitive and is **out of scope for this feature**.
+- **Rationale:** Review found that a technical note justified its measurement rule by claiming the rule avoided exactly this outcome, when measurement shows it produces it — a nine-character wide-script string floors at 18 cells and a typical URL at 44. The maintainer's framing resolved it: the table picks a break policy, and the consequences follow from the primitive's behaviour. Writing a wide-script story into the table would duplicate a rule that belongs one layer down, and if the primitive ever gains one, tables improve with no change here.
+- **Evidence:** Maintainer's direction. Trust class: provided. The floor measurements and the separator's rule set were verified by execution against `main`. Trust class: codebase.
+- **Rejected alternatives:** Adding a wide-script break rule as part of this feature — rejected because the primitive is shared by every other construct, so the change would alter behaviour for callers unrelated to tables, and the specification commits a table to wrapping identically to standalone wrapping. Allowing the table to break words mid-way — rejected because it is what keeps a single-word heading from wrapping and what makes clipping the visible degradation.
+- **Driven by findings:** F50
+- **Linked technical notes:** [T1](feature-technical-notes.md#t1-column-width-selection), [T3](feature-technical-notes.md#t3-what-keeps-a-single-word-heading-from-wrapping)
+- **Referenced in spec:** Edge cases and failure modes
+- **Dependent decisions:** D28
+
+### D35: Width-sensitive content is probed at two bounded widths
+
+- **Outcome:** A cell whose content lays itself out is measured by rendering it at two bounded widths — the content budget and the narrowest width worth considering — never at an unbounded or sentinel width. Content that honours its given width yields a genuinely different pair; fully elastic content yields the same value twice, which correctly reports no preference.
+- **Rationale:** A technical note asked for the widest form to be "what it renders to when unconstrained". There is no unconstrained width in this library, and probing at a large sentinel is unsafe rather than merely inelegant: measurement showed a single elastic cell materialising a hundred million cells in thirty milliseconds. A rule that measures at infinity also allocates without bound, because such a column's maximum is always "everything available". Two bounded probes give the pair the allocator needs and cannot run away.
+- **Evidence:** Verified by execution against `main`; two specialists reached the same correction independently. Trust class: codebase.
+- **Rejected alternatives:** A protocol method letting content report its own structural minimum — rejected as a single-implementation interface with no second caller. A single probe at the content budget — rejected because the allocator needs a pair and one probe yields one point.
+- **Driven by findings:** F51
+- **Linked technical notes:** [T1](feature-technical-notes.md#t1-column-width-selection), [T4](feature-technical-notes.md#t4-width-sensitive-content-must-be-given-its-width)
+- **Referenced in spec:** Primary flow
+- **Dependent decisions:** D27
+
+### D36: The degradation ladder starts at column rulers
+
+- **Outcome:** When chrome exceeds the available width, the shed order is column rulers, then the outer border, then padding, then content is clipped. Row rulers are not shed, because a horizontal line consumes no width.
+- **Rationale:** The ladder's trigger is a width shortfall, and its first rung as previously written recovered zero width — it removed a horizontal line, which frees no cells. It also shed something the specification's own definition of chrome excludes, since that definition is "everything that consumes width". Dropping the rung makes every step of the ladder do work and leaves the definition intact.
+- **Evidence:** Maintainer's decision after review. Trust class: provided. The contradiction between the chrome definition and the ladder was raised at review.
+- **Rejected alternatives:** Widening the chrome definition to cover row rulers and keeping the rung — rejected because it redefines a term to preserve a step that recovers nothing. Keeping both and declaring the ladder more than width recovery — rejected as requiring a second justification for a step with no measured benefit.
+- **Driven by findings:** F52
+- **Linked technical notes:** [T1](feature-technical-notes.md#t1-column-width-selection)
+- **Referenced in spec:** Terms, Edge cases and failure modes
+- **Dependent decisions:** D23

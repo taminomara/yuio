@@ -30,7 +30,7 @@ There is no interactive trigger and no user-facing control surface.
 
 1. The caller constructs a table from a grid of content, where each piece of content is anything the library already knows how to print. The grid is captured at construction; later changes by the caller to the sequence they passed do not affect what renders ([D26](artifacts/decision-log.md#d26-the-grid-is-captured-at-construction)).
 2. The caller optionally names the columns; optionally describes each column's alignment, width limits, color, and the ruler after it; and optionally describes each row's color and the ruler after it ([D2](artifacts/decision-log.md#d2-the-grid-holds-content-only-and-the-two-axes-are-described-separately)). A per-table border override is also available, including turning the border off entirely ([D7](artifacts/decision-log.md#d7-border-appearance-comes-from-the-theme-with-a-per-table-override)).
-3. When rendered, the table is told the width available to it — by default the width of whatever it is printing into ([D15](artifacts/decision-log.md#d15-width-comes-from-the-render-context-with-a-per-render-override)).
+3. When rendered, the table is told the width available to it — by default the width of whatever it is printing into ([D15](artifacts/decision-log.md#d15-width-comes-from-the-render-context-with-a-construction-time-override)).
 4. Chrome is subtracted from that width first. What remains is the content budget, and only content competes for it ([D22](artifacts/decision-log.md#d22-a-stated-column-width-measures-content-cells-only)).
 5. Each column is sized between two bounds: the narrowest it can be without a cell overflowing it, and the widest it would be if nothing wrapped. Columns with a stated width or marked not to wrap take their stated size and do not compete. Of the rest, columns that want less than their share get what they want, and what they do not use goes to the columns that want more ([T1](artifacts/feature-technical-notes.md#t1-column-width-selection)). No column is ever narrower than one cell.
 6. Every cell is rendered *at* its column's width rather than rendered and then wrapped, so content that lays itself out — another table, a highlighted snippet, formatted text — is given its width and honors it ([D27](artifacts/decision-log.md#d27-cells-are-rendered-at-a-width-not-wrapped-afterwards), [T4](artifacts/feature-technical-notes.md#t4-width-sensitive-content-must-be-given-its-width)).
@@ -40,7 +40,7 @@ There is no interactive trigger and no user-facing control surface.
 
 ## Alternate flows and states
 
-**No configuration at all.** Passing only the grid draws a full grid: an outer border, a ruler between every pair of columns, and a ruler between every pair of rows ([D24](artifacts/decision-log.md#d24-the-default-appearance-is-a-full-grid)). Every column takes the default alignment and no width limits.
+**No configuration at all.** Passing only the grid draws a full grid: an outer border, a ruler between every pair of columns, and a ruler between every pair of rows ([D24](artifacts/decision-log.md#d24-the-default-appearance-is-a-full-grid)). Every column aligns left and carries no width limits ([D5](artifacts/decision-log.md#d5-alignment-choices-and-what-inference-means)).
 
 **Column names given.** Naming the columns prepends one content row *and* one row description, so any row descriptions the caller supplied stay matched to the rows the caller wrote — nothing shifts ([D3](artifacts/decision-log.md#d3-headings-are-an-authoring-convenience-not-a-structural-concept)). The prepended description carries the heading color and a ruler. Because names form a row, naming more columns than the content has widens the table; supplying more column *descriptions* than there are columns does not ([D16](artifacts/decision-log.md#d16-ragged-rows-are-padded-not-rejected)).
 
@@ -66,7 +66,7 @@ Nothing in this table raises. Every degenerate input degrades to a rendered resu
 
 | Situation | Behavior |
 |---|---|
-| Chrome alone exceeds the available width | Chrome is shed in a stated order — row rulers, then column rulers, then the border, then padding — and only then is content clipped. Every stage stays rectangular and within the width ([D23](artifacts/decision-log.md#d23-below-the-structural-minimum-chrome-is-shed-in-a-stated-order)) |
+| Chrome alone exceeds the available width | Chrome is shed in a stated order — column rulers, then the border, then padding — and only then is content clipped. Row rulers are not shed, because a horizontal line consumes no width ([D36](artifacts/decision-log.md#d36-the-degradation-ladder-starts-at-column-rulers)) Every stage stays rectangular and within the width ([D23](artifacts/decision-log.md#d23-below-the-structural-minimum-chrome-is-shed-in-a-stated-order)) |
 | A cell is wider than its column, at any width | Clipped to exactly the column width and marked with the overflow indicator ([D28](artifacts/decision-log.md#d28-clipping-is-a-per-cell-guarantee-not-a-fallback-mode)) |
 | A column's content width is smaller than the overflow indicator | The indicator is dropped rather than overflowing; the cell is clipped silently. No column is narrower than one cell |
 | Clipping would cut a double-width character in half | The character is dropped whole and the cell is padded back to exactly its column width |
@@ -76,13 +76,14 @@ Nothing in this table raises. Every degenerate input degrades to a rendered resu
 | A stated minimum exceeds a stated maximum | The minimum wins |
 | Rows have differing numbers of cells | Short rows are padded with empty cells; the table has as many columns as the longest row ([D16](artifacts/decision-log.md#d16-ragged-rows-are-padded-not-rejected)) |
 | Every cell in a column is empty | The column is one cell wide, not zero |
-| The grid is empty, has no columns, or has only empty rows | Nothing is emitted to the output stream at all — not a blank line ([D17](artifacts/decision-log.md#d17-an-empty-table-emits-nothing)) |
+| The grid is empty, has no columns, or has only empty rows | The table renders to nothing at all — not a blank line. This binds the table's own rendering; passing an empty table to a general output routine then does whatever that routine already does with empty content ([D17](artifacts/decision-log.md#d17-an-empty-table-emits-nothing)) |
 | The grid is empty but columns are named | The names make it non-empty; the heading row renders ([D17](artifacts/decision-log.md#d17-an-empty-table-emits-nothing)) |
 | More column or row descriptions than there are columns or rows | Extra descriptions are ignored |
 | A cell's content contains explicit line breaks | Honored; the row grows taller. A trailing line break yields a trailing blank line across that row |
 | A cell contains characters occupying two columns, or combining with their neighbors | Widths are measured in terminal cells, so alignment holds |
 | A cell contains raw escape sequences, or emoji built from joined sequences | Alignment is **not** guaranteed. Content is assumed free of escape sequences, and the width measurement does not resolve joined emoji ([D32](artifacts/decision-log.md#d32-alignment-assumes-content-free-of-escape-sequences)) |
 | A column is named with a single long word | The column never shrinks below that word unless the budget forces clipping ([T3](artifacts/feature-technical-notes.md#t3-what-keeps-a-single-word-heading-from-wrapping)) |
+| A column holds content with no interior break point — wide-script text, a URL, a path, a hash | The column floors at that content's full width and clips below it rather than wrapping. The table never breaks a word mid-way; that wide-script text has no break point is a limitation of the shared wrapping primitive and is out of scope here ([D34](artifacts/decision-log.md#d34-wide-script-wrapping-is-a-wrapper-concern-not-a-table-concern)) |
 | A column mixes numeric and non-numeric cells | Under inferred alignment the column falls back to left. Cells carrying the heading color and empty padding cells are ignored when deciding ([D21](artifacts/decision-log.md#d21-inference-ignores-heading-colored-and-empty-cells)) |
 | A cell contains a table | It is given its column's width and renders within it ([D27](artifacts/decision-log.md#d27-cells-are-rendered-at-a-width-not-wrapped-afterwards)) |
 | Sharing the budget leaves a remainder | Widths are whole cells; the remainder goes to the leftmost competing columns, deterministically ([D33](artifacts/decision-log.md#d33-widths-are-whole-cells-and-the-remainder-is-deterministic)) |
@@ -124,7 +125,7 @@ Not applicable. This feature has no interactive surface.
 
 ## Open items
 
-1. **One junction character in the existing repertoire is wrong**, so an all-strong border draws one corner incorrectly. It must be corrected before borders ship, and testing junctions against the implementation's own lookup would not catch it — the check needs the weight-to-character mapping stated independently ([T2](artifacts/feature-technical-notes.md#t2-junction-appearance-is-derived-not-authored)).
+1. ~~One junction character in the existing repertoire is wrong.~~ **Discharged** in commit `18cb1eb`, which bound the affected code to the correct character. The check this item called for still stands and is now a plan commitment: junctions cannot be verified against the implementation's own lookup, because a stored sample and the implementation share one source ([T2](artifacts/feature-technical-notes.md#t2-junction-appearance-is-derived-not-authored)).
 2. **Selecting a character from a set of line weights is not currently reachable.** It was deferred during a refactor rather than rejected, so restoring it is expected ([D6](artifacts/decision-log.md#d6-border-appearance-is-described-by-line-weights-not-by-glyphs)).
 3. **Which color names the theme defines** for headings, cells, rulers, and borders is unsettled and interacts with in-flight theme work. Two documented flows — stacked heading rows and heading columns — cannot be written by a caller until the heading color is nameable.
 4. **What counts as a number** for inferred alignment is undefined: signs, thousands separators, exponents, infinities, trailing units, and non-ASCII digits are all unanswered. A decimal-aligned column also needs more width than its longest line, since the integer and fractional parts are measured separately ([D21](artifacts/decision-log.md#d21-inference-ignores-heading-colored-and-empty-cells)).
@@ -135,8 +136,8 @@ Not applicable. This feature has no interactive surface.
 
 - **Outcome:** a table described once that lays itself out to whatever width it is rendered into, keeping every line the same width.
 - **Actors:** calling programs, plus the theme for appearance.
-- **Decisions:** 33 — 19 from the maintainer's direction, 14 from existing conventions and review evidence.
+- **Decisions:** 36 — 22 from the maintainer's direction, 14 from existing conventions and review evidence.
 - **Deferred under YAGNI:** 9, each with a reopening trigger.
 - **Technical notes:** 4.
-- **Open items:** 6.
-- **Review:** 3 specialists, 40+ findings, 32 recorded.
+- **Open items:** 5 open, 1 discharged.
+- **Review:** two passes. Spec stage: 3 specialists, 47 findings. Implementation planning: 3 specialists, 28 consolidated claims, 5 recorded as findings.
