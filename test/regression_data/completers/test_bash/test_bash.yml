@@ -8,7 +8,9 @@
   - --color
   - --completions
   - --help
+  - --interactive
   - --no-color
+  - --no-interactive
   - --verbose
   - --version
   - -V
@@ -20,7 +22,9 @@
   - --color
   - --completions
   - --help
+  - --interactive
   - --no-color
+  - --no-interactive
   - --verbose
   - --version
 - cmd: a|

@@ -1,5 +1,6 @@
 import collections
 import dataclasses
+import json
 from dataclasses import dataclass
 
 import pytest
@@ -10,6 +11,8 @@ import yuio.theme
 from yuio.color import Color
 from yuio.string import NO_WRAP_END, NO_WRAP_START, Esc, LinkMarker, ReprContext
 
+from .conftest import run_isolated_snippet
+
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -19,6 +22,11 @@ else:
 
 
 _s = yuio.string.ColorizedString
+
+
+def _pinned_str(cases: list[tuple[_t.Any, ...]]) -> list[tuple[_t.Any, ...]]:
+    # Rows whose plain `str()` rendering is pinned; `None` leaves it unchecked.
+    return [case for case in cases if case[-1] is not None]
 
 
 def _touch_width(s: yuio.string.ColorizedString):
@@ -4731,103 +4739,110 @@ def _join_consecutive_strings(l):
 
 
 class TestFormat:
-    @pytest.mark.parametrize(
-        ("args", "expected"),
-        [
-            (("",), []),
-            (("%s",), [Color.NONE, "%s"]),
-            (("%s", 10), [Color.NONE, "10"]),
-            (("%s %r", 10, "asd"), [Color.NONE, "10 'asd'"]),
-            (("%s", _s(Color.FORE_BLUE, "qux")), [Color.FORE_BLUE, "qux"]),
-        ],
-    )
-    def test_format(self, args, expected, ctx):
+    _CASES = [
+        (("",), [], ""),
+        (("%s",), [Color.NONE, "%s"], "%s"),
+        (("%s", 10), [Color.NONE, "10"], "10"),
+        (("%s %r", 10, "asd"), [Color.NONE, "10 'asd'"], "10 'asd'"),
+        (("%s", _s(Color.FORE_BLUE, "qux")), [Color.FORE_BLUE, "qux"], "qux"),
+    ]
+
+    @pytest.mark.parametrize(("args", "expected", "expected_str"), _CASES)
+    def test_format(self, args, expected, expected_str, ctx):
         r = yuio.string.Format(*args)
         assert _join_consecutive_strings(ctx.str(r)) == _join_consecutive_strings(
             expected
         )
-        assert str(r) == "".join(p for p in expected if isinstance(p, str))
         assert repr(r) == f"Format({', '.join(map(repr, args))})"
+
+    @pytest.mark.parametrize(("args", "expected", "expected_str"), _CASES)
+    def test_format_str(self, args, expected, expected_str):
+        r = yuio.string.Format(*args)
+        assert str(r) == expected_str
 
 
 class TestRepr:
-    @pytest.mark.parametrize(
-        ("value", "kwargs", "expected"),
-        [
-            (None, {}, [Color.NONE, "None"]),
-            ("asd", {}, [Color.NONE, "'asd'"]),
-            ([1, 2, "x\ny"], {}, [Color.NONE, "[1, 2, 'x\\ny']"]),
-            (
-                [1, 2, "x\ny"],
-                {"multiline": True},
-                [Color.NONE, "[\n  1,\n  2,\n  'x\\ny'\n]"],
-            ),
-            (
-                [1, 2, "x\ny"],
-                {"highlighted": True},
-                [
-                    Color.FORE_CYAN,
-                    "[",
-                    Color.FORE_YELLOW,
-                    "1",
-                    Color.FORE_CYAN,
-                    ", ",
-                    Color.FORE_YELLOW,
-                    "2",
-                    Color.FORE_CYAN,
-                    ", ",
-                    Color.FORE_GREEN,
-                    "'x",
-                    Color.FORE_BLUE,
-                    "\\n",
-                    Color.FORE_GREEN,
-                    "y'",
-                    Color.FORE_CYAN,
-                    "]",
-                ],
-            ),
-            (
-                [1, 2, "x\ny"],
-                {"highlighted": True, "multiline": True},
-                [
-                    Color.FORE_CYAN,
-                    "[",
-                    Color.NONE,
-                    "\n  ",
-                    Color.FORE_YELLOW,
-                    "1",
-                    Color.FORE_CYAN,
-                    ",",
-                    Color.NONE,
-                    "\n  ",
-                    Color.FORE_YELLOW,
-                    "2",
-                    Color.FORE_CYAN,
-                    ",",
-                    Color.NONE,
-                    "\n  ",
-                    Color.FORE_GREEN,
-                    "'x",
-                    Color.FORE_BLUE,
-                    "\\n",
-                    Color.FORE_GREEN,
-                    "y'",
-                    Color.NONE,
-                    "\n",
-                    Color.FORE_CYAN,
-                    "]",
-                ],
-            ),
-        ],
-    )
-    def test_repr(self, value, kwargs, expected, ctx):
+    _CASES = [
+        (None, {}, [Color.NONE, "None"], "None"),
+        ("asd", {}, [Color.NONE, "'asd'"], "'asd'"),
+        ([1, 2, "x\ny"], {}, [Color.NONE, "[1, 2, 'x\\ny']"], "[1, 2, 'x\\ny']"),
+        (
+            [1, 2, "x\ny"],
+            {"multiline": True},
+            [Color.NONE, "[\n  1,\n  2,\n  'x\\ny'\n]"],
+            "[\n  1,\n  2,\n  'x\\ny'\n]",
+        ),
+        (
+            [1, 2, "x\ny"],
+            {"highlighted": True},
+            [
+                Color.FORE_CYAN,
+                "[",
+                Color.FORE_YELLOW,
+                "1",
+                Color.FORE_CYAN,
+                ", ",
+                Color.FORE_YELLOW,
+                "2",
+                Color.FORE_CYAN,
+                ", ",
+                Color.FORE_GREEN,
+                "'x",
+                Color.FORE_BLUE,
+                "\\n",
+                Color.FORE_GREEN,
+                "y'",
+                Color.FORE_CYAN,
+                "]",
+            ],
+            "[1, 2, 'x\\ny']",
+        ),
+        (
+            [1, 2, "x\ny"],
+            {"highlighted": True, "multiline": True},
+            [
+                Color.FORE_CYAN,
+                "[",
+                Color.NONE,
+                "\n  ",
+                Color.FORE_YELLOW,
+                "1",
+                Color.FORE_CYAN,
+                ",",
+                Color.NONE,
+                "\n  ",
+                Color.FORE_YELLOW,
+                "2",
+                Color.FORE_CYAN,
+                ",",
+                Color.NONE,
+                "\n  ",
+                Color.FORE_GREEN,
+                "'x",
+                Color.FORE_BLUE,
+                "\\n",
+                Color.FORE_GREEN,
+                "y'",
+                Color.NONE,
+                "\n",
+                Color.FORE_CYAN,
+                "]",
+            ],
+            "[\n  1,\n  2,\n  'x\\ny'\n]",
+        ),
+    ]
+
+    @pytest.mark.parametrize(("value", "kwargs", "expected", "expected_str"), _CASES)
+    def test_repr(self, value, kwargs, expected, expected_str, ctx):
         r = yuio.string.Repr(value, **kwargs)
         assert _join_consecutive_strings(ctx.str(r)) == _join_consecutive_strings(
             expected
         )
-        assert [str(r)] == _join_consecutive_strings(
-            part for part in expected if isinstance(part, str)
-        )
+
+    @pytest.mark.parametrize(("value", "kwargs", "expected", "expected_str"), _CASES)
+    def test_repr_str(self, value, kwargs, expected, expected_str):
+        r = yuio.string.Repr(value, **kwargs)
+        assert str(r) == expected_str
 
     @pytest.mark.parametrize(
         ("value", "kwargs", "expected"),
@@ -4903,381 +4918,405 @@ class TestRepr:
 
 
 class TestTypeRepr:
-    @pytest.mark.parametrize(
-        ("value", "kwargs", "expected"),
-        [
-            (None, {}, [Color.NONE, "None"]),
-            (list, {}, [Color.NONE, "list"]),
-            (list[int], {}, [Color.NONE, "list[int]"]),
-            ("explanation", {}, [Color.NONE, "explanation"]),
-            (
-                list[TestRepr],
-                {"highlighted": True},
-                [
-                    Color.FORE_BLACK,
-                    "list",
-                    Color.FORE_CYAN,
-                    "[",
-                    Color.NONE,
-                    "test.test_string.",
-                    Color.FORE_BLACK,
-                    "TestRepr",
-                    Color.FORE_CYAN,
-                    "]",
-                ],
-            ),
-            (
-                _t.Annotated[list[str], "description"],
-                {"highlighted": True},
-                [
-                    Color.NONE,
-                    "typing.",
-                    Color.FORE_BLACK,
-                    "Annotated",
-                    Color.FORE_CYAN,
-                    "[",
-                    Color.FORE_BLACK,
-                    "list",
-                    Color.FORE_CYAN,
-                    "[",
-                    Color.FORE_BLACK,
-                    "str",
-                    Color.FORE_CYAN,
-                    "],",
-                    Color.NONE,
-                    " ",
-                    Color.FORE_GREEN,
-                    "'description'",
-                    Color.FORE_CYAN,
-                    "]",
-                ],
-            ),
-        ],
-    )
-    def test_repr(self, value, kwargs, expected, ctx):
+    _CASES = [
+        (None, {}, [Color.NONE, "None"], "None"),
+        (list, {}, [Color.NONE, "list"], "list"),
+        (list[int], {}, [Color.NONE, "list[int]"], "list[int]"),
+        ("explanation", {}, [Color.NONE, "explanation"], "explanation"),
+        (
+            list[TestRepr],
+            {"highlighted": True},
+            [
+                Color.FORE_BLACK,
+                "list",
+                Color.FORE_CYAN,
+                "[",
+                Color.NONE,
+                "test.test_string.",
+                Color.FORE_BLACK,
+                "TestRepr",
+                Color.FORE_CYAN,
+                "]",
+            ],
+            "list[test.test_string.TestRepr]",
+        ),
+        (
+            _t.Annotated[list[str], "description"],
+            {"highlighted": True},
+            [
+                Color.NONE,
+                "typing.",
+                Color.FORE_BLACK,
+                "Annotated",
+                Color.FORE_CYAN,
+                "[",
+                Color.FORE_BLACK,
+                "list",
+                Color.FORE_CYAN,
+                "[",
+                Color.FORE_BLACK,
+                "str",
+                Color.FORE_CYAN,
+                "],",
+                Color.NONE,
+                " ",
+                Color.FORE_GREEN,
+                "'description'",
+                Color.FORE_CYAN,
+                "]",
+            ],
+            "typing.Annotated[list[str], 'description']",
+        ),
+    ]
+
+    _HL_CASES = [
+        (list[int], {"highlighted": False}, [Color.NONE, "list[int]"], "list[int]"),
+        ("explanation", {}, [Color.NONE, "explanation"], "explanation"),
+        (
+            list[TestRepr],
+            {},
+            [
+                Color.FORE_BLACK,
+                "list",
+                Color.FORE_CYAN,
+                "[",
+                Color.NONE,
+                "test.test_string.",
+                Color.FORE_BLACK,
+                "TestRepr",
+                Color.FORE_CYAN,
+                "]",
+            ],
+            "list[test.test_string.TestRepr]",
+        ),
+    ]
+
+    @pytest.mark.parametrize(("value", "kwargs", "expected", "expected_str"), _CASES)
+    def test_repr(self, value, kwargs, expected, expected_str, ctx):
         r = yuio.string.TypeRepr(value, **kwargs)
         assert _join_consecutive_strings(ctx.str(r)) == _join_consecutive_strings(
             expected
         )
-        assert [str(r)] == _join_consecutive_strings(
-            part for part in expected if isinstance(part, str)
-        )
 
-    @pytest.mark.parametrize(
-        ("value", "kwargs", "expected"),
-        [
-            (list[int], {"highlighted": False}, [Color.NONE, "list[int]"]),
-            ("explanation", {}, [Color.NONE, "explanation"]),
-            (
-                list[TestRepr],
-                {},
-                [
-                    Color.FORE_BLACK,
-                    "list",
-                    Color.FORE_CYAN,
-                    "[",
-                    Color.NONE,
-                    "test.test_string.",
-                    Color.FORE_BLACK,
-                    "TestRepr",
-                    Color.FORE_CYAN,
-                    "]",
-                ],
-            ),
-        ],
-    )
-    def test_repr_hl(self, value, kwargs, expected, ctx):
+    @pytest.mark.parametrize(("value", "kwargs", "expected", "expected_str"), _CASES)
+    def test_repr_str(self, value, kwargs, expected, expected_str):
+        r = yuio.string.TypeRepr(value, **kwargs)
+        assert str(r) == expected_str
+
+    @pytest.mark.parametrize(("value", "kwargs", "expected", "expected_str"), _HL_CASES)
+    def test_repr_hl(self, value, kwargs, expected, expected_str, ctx):
         r = yuio.string.TypeRepr(value, **kwargs)
         assert _join_consecutive_strings(
             ctx.str(r, highlighted=True)
         ) == _join_consecutive_strings(expected)
-        assert [str(r)] == _join_consecutive_strings(
-            part for part in expected if isinstance(part, str)
-        )
+
+    @pytest.mark.parametrize(("value", "kwargs", "expected", "expected_str"), _HL_CASES)
+    def test_repr_hl_str(self, value, kwargs, expected, expected_str):
+        r = yuio.string.TypeRepr(value, **kwargs)
+        assert str(r) == expected_str
 
 
 class TestJoinStr:
-    @pytest.mark.parametrize(
-        ("value", "kwargs", "expected"),
-        [
-            ((), {}, []),
-            (
-                ("foo", "bar"),
-                {},
-                [
-                    Color.FORE_MAGENTA,
-                    "foo",
-                    Color.NONE,
-                    ", ",
-                    Color.FORE_MAGENTA,
-                    "bar",
-                ],
-            ),
-            (
-                ("foo", _s(Color.FORE_RED, "bar"), "baz"),
-                {},
-                [
-                    Color.FORE_MAGENTA,
-                    "foo",
-                    Color.NONE,
-                    ", ",
-                    Color.FORE_MAGENTA | Color.FORE_RED,
-                    "bar",
-                    Color.NONE,
-                    ", ",
-                    Color.FORE_MAGENTA,
-                    "baz",
-                ],
-            ),
-            (
-                ("foo", "bar", "baz"),
-                {},
-                [
-                    Color.FORE_MAGENTA,
-                    "foo",
-                    Color.NONE,
-                    ", ",
-                    Color.FORE_MAGENTA,
-                    "bar",
-                    Color.NONE,
-                    ", ",
-                    Color.FORE_MAGENTA,
-                    "baz",
-                ],
-            ),
-            (
-                ("foo", "bar", "baz"),
-                {"color": None},
-                [Color.NONE, "foo, bar, baz"],
-            ),
-            (
-                ("foo", "bar", "baz"),
-                {"color": Color.FORE_RED},
-                [
-                    Color.FORE_RED,
-                    "foo",
-                    Color.NONE,
-                    ", ",
-                    Color.FORE_RED,
-                    "bar",
-                    Color.NONE,
-                    ", ",
-                    Color.FORE_RED,
-                    "baz",
-                ],
-            ),
-            (
-                ("foo", "bar"),
-                {"sep": "; ", "sep_last": "; and ", "sep_two": " and "},
-                [
-                    Color.FORE_MAGENTA,
-                    "foo",
-                    Color.NONE,
-                    " and ",
-                    Color.FORE_MAGENTA,
-                    "bar",
-                ],
-            ),
-            (
-                ("foo", "bar", "baz"),
-                {"sep": "; ", "sep_last": "; and ", "sep_two": " and "},
-                [
-                    Color.FORE_MAGENTA,
-                    "foo",
-                    Color.NONE,
-                    "; ",
-                    Color.FORE_MAGENTA,
-                    "bar",
-                    Color.NONE,
-                    "; and ",
-                    Color.FORE_MAGENTA,
-                    "baz",
-                ],
-            ),
-            (
-                ("foo", "bar", "baz", "qux", "duo"),
-                {"sep": "; ", "sep_last": "; and ", "sep_two": " and "},
-                [
-                    Color.FORE_MAGENTA,
-                    "foo",
-                    Color.NONE,
-                    "; ",
-                    Color.FORE_MAGENTA,
-                    "bar",
-                    Color.NONE,
-                    "; ",
-                    Color.FORE_MAGENTA,
-                    "baz",
-                    Color.NONE,
-                    "; ",
-                    Color.FORE_MAGENTA,
-                    "qux",
-                    Color.NONE,
-                    "; and ",
-                    Color.FORE_MAGENTA,
-                    "duo",
-                ],
-            ),
-            (
-                (1, 2, 3, 4, 5),
-                {"limit": 0},
-                [
-                    Color.FORE_MAGENTA,
-                    "1",
-                    Color.NONE,
-                    ", ",
-                    Color.FORE_MAGENTA,
-                    "2",
-                    Color.NONE,
-                    ", ",
-                    Color.FORE_MAGENTA,
-                    "3",
-                    Color.NONE,
-                    ", ",
-                    Color.FORE_MAGENTA,
-                    "4",
-                    Color.NONE,
-                    ", ",
-                    Color.FORE_MAGENTA,
-                    "5",
-                ],
-            ),
-            (
-                (1, 2, 3, 4, 5),
-                {"limit": 1},
-                [
-                    Color.FORE_MAGENTA,
-                    "1",
-                    Color.NONE,
-                    ", +4 more",
-                ],
-            ),
-            (
-                (1, 2, 3, 4, 5),
-                {"limit": 2},
-                [
-                    Color.FORE_MAGENTA,
-                    "1",
-                    Color.NONE,
-                    ", ",
-                    Color.FORE_MAGENTA,
-                    "2",
-                    Color.NONE,
-                    ", +3 more",
-                ],
-            ),
-            (
-                (1, 2, 3, 4, 5),
-                {"limit": 3},
-                [
-                    Color.FORE_MAGENTA,
-                    "1",
-                    Color.NONE,
-                    ", ",
-                    Color.FORE_MAGENTA,
-                    "2",
-                    Color.NONE,
-                    ", ",
-                    Color.FORE_MAGENTA,
-                    "3",
-                    Color.NONE,
-                    ", +2 more",
-                ],
-            ),
-            (
-                (1, 2, 3, 4, 5),
-                {"limit": 4},
-                [
-                    Color.FORE_MAGENTA,
-                    "1",
-                    Color.NONE,
-                    ", ",
-                    Color.FORE_MAGENTA,
-                    "2",
-                    Color.NONE,
-                    ", ",
-                    Color.FORE_MAGENTA,
-                    "3",
-                    Color.NONE,
-                    ", ",
-                    Color.FORE_MAGENTA,
-                    "4",
-                    Color.NONE,
-                    ", ",
-                    Color.FORE_MAGENTA,
-                    "5",
-                ],
-            ),
-            (
-                (1, 2, 3, 4, 5),
-                {"limit": 5},
-                [
-                    Color.FORE_MAGENTA,
-                    "1",
-                    Color.NONE,
-                    ", ",
-                    Color.FORE_MAGENTA,
-                    "2",
-                    Color.NONE,
-                    ", ",
-                    Color.FORE_MAGENTA,
-                    "3",
-                    Color.NONE,
-                    ", ",
-                    Color.FORE_MAGENTA,
-                    "4",
-                    Color.NONE,
-                    ", ",
-                    Color.FORE_MAGENTA,
-                    "5",
-                ],
-            ),
-            (
-                (1, 2, 3, 4, 5),
-                {"limit": 6},
-                [
-                    Color.FORE_MAGENTA,
-                    "1",
-                    Color.NONE,
-                    ", ",
-                    Color.FORE_MAGENTA,
-                    "2",
-                    Color.NONE,
-                    ", ",
-                    Color.FORE_MAGENTA,
-                    "3",
-                    Color.NONE,
-                    ", ",
-                    Color.FORE_MAGENTA,
-                    "4",
-                    Color.NONE,
-                    ", ",
-                    Color.FORE_MAGENTA,
-                    "5",
-                ],
-            ),
-            (
-                (1, 2, 3, 4, 5),
-                {"limit": 2, "limit_msg": "... {n}"},
-                [
-                    Color.FORE_MAGENTA,
-                    "1",
-                    Color.NONE,
-                    ", ",
-                    Color.FORE_MAGENTA,
-                    "2",
-                    Color.NONE,
-                    "... 3",
-                ],
-            ),
-        ],
-    )
-    def test_join(self, value, kwargs, expected, ctx):
+    _CASES = [
+        ((), {}, [], ""),
+        (
+            ("foo", "bar"),
+            {},
+            [
+                Color.FORE_MAGENTA,
+                "foo",
+                Color.NONE,
+                ", ",
+                Color.FORE_MAGENTA,
+                "bar",
+            ],
+            "foo, bar",
+        ),
+        (
+            ("foo", _s(Color.FORE_RED, "bar"), "baz"),
+            {},
+            [
+                Color.FORE_MAGENTA,
+                "foo",
+                Color.NONE,
+                ", ",
+                Color.FORE_MAGENTA | Color.FORE_RED,
+                "bar",
+                Color.NONE,
+                ", ",
+                Color.FORE_MAGENTA,
+                "baz",
+            ],
+            "foo, bar, baz",
+        ),
+        (
+            ("foo", "bar", "baz"),
+            {},
+            [
+                Color.FORE_MAGENTA,
+                "foo",
+                Color.NONE,
+                ", ",
+                Color.FORE_MAGENTA,
+                "bar",
+                Color.NONE,
+                ", ",
+                Color.FORE_MAGENTA,
+                "baz",
+            ],
+            "foo, bar, baz",
+        ),
+        (
+            ("foo", "bar", "baz"),
+            {"color": None},
+            [Color.NONE, "foo, bar, baz"],
+            "foo, bar, baz",
+        ),
+        (
+            ("foo", "bar", "baz"),
+            {"color": Color.FORE_RED},
+            [
+                Color.FORE_RED,
+                "foo",
+                Color.NONE,
+                ", ",
+                Color.FORE_RED,
+                "bar",
+                Color.NONE,
+                ", ",
+                Color.FORE_RED,
+                "baz",
+            ],
+            "foo, bar, baz",
+        ),
+        (
+            ("foo", "bar"),
+            {"sep": "; ", "sep_last": "; and ", "sep_two": " and "},
+            [
+                Color.FORE_MAGENTA,
+                "foo",
+                Color.NONE,
+                " and ",
+                Color.FORE_MAGENTA,
+                "bar",
+            ],
+            "foo and bar",
+        ),
+        (
+            ("foo", "bar", "baz"),
+            {"sep": "; ", "sep_last": "; and ", "sep_two": " and "},
+            [
+                Color.FORE_MAGENTA,
+                "foo",
+                Color.NONE,
+                "; ",
+                Color.FORE_MAGENTA,
+                "bar",
+                Color.NONE,
+                "; and ",
+                Color.FORE_MAGENTA,
+                "baz",
+            ],
+            "foo; bar; and baz",
+        ),
+        (
+            ("foo", "bar", "baz", "qux", "duo"),
+            {"sep": "; ", "sep_last": "; and ", "sep_two": " and "},
+            [
+                Color.FORE_MAGENTA,
+                "foo",
+                Color.NONE,
+                "; ",
+                Color.FORE_MAGENTA,
+                "bar",
+                Color.NONE,
+                "; ",
+                Color.FORE_MAGENTA,
+                "baz",
+                Color.NONE,
+                "; ",
+                Color.FORE_MAGENTA,
+                "qux",
+                Color.NONE,
+                "; and ",
+                Color.FORE_MAGENTA,
+                "duo",
+            ],
+            "foo; bar; baz; qux; and duo",
+        ),
+        (
+            (1, 2, 3, 4, 5),
+            {"limit": 0},
+            [
+                Color.FORE_MAGENTA,
+                "1",
+                Color.NONE,
+                ", ",
+                Color.FORE_MAGENTA,
+                "2",
+                Color.NONE,
+                ", ",
+                Color.FORE_MAGENTA,
+                "3",
+                Color.NONE,
+                ", ",
+                Color.FORE_MAGENTA,
+                "4",
+                Color.NONE,
+                ", ",
+                Color.FORE_MAGENTA,
+                "5",
+            ],
+            "1, 2, 3, 4, 5",
+        ),
+        (
+            (1, 2, 3, 4, 5),
+            {"limit": 1},
+            [
+                Color.FORE_MAGENTA,
+                "1",
+                Color.NONE,
+                ", +4 more",
+            ],
+            "1, +4 more",
+        ),
+        (
+            (1, 2, 3, 4, 5),
+            {"limit": 2},
+            [
+                Color.FORE_MAGENTA,
+                "1",
+                Color.NONE,
+                ", ",
+                Color.FORE_MAGENTA,
+                "2",
+                Color.NONE,
+                ", +3 more",
+            ],
+            "1, 2, +3 more",
+        ),
+        (
+            (1, 2, 3, 4, 5),
+            {"limit": 3},
+            [
+                Color.FORE_MAGENTA,
+                "1",
+                Color.NONE,
+                ", ",
+                Color.FORE_MAGENTA,
+                "2",
+                Color.NONE,
+                ", ",
+                Color.FORE_MAGENTA,
+                "3",
+                Color.NONE,
+                ", +2 more",
+            ],
+            "1, 2, 3, +2 more",
+        ),
+        (
+            (1, 2, 3, 4, 5),
+            {"limit": 4},
+            [
+                Color.FORE_MAGENTA,
+                "1",
+                Color.NONE,
+                ", ",
+                Color.FORE_MAGENTA,
+                "2",
+                Color.NONE,
+                ", ",
+                Color.FORE_MAGENTA,
+                "3",
+                Color.NONE,
+                ", ",
+                Color.FORE_MAGENTA,
+                "4",
+                Color.NONE,
+                ", ",
+                Color.FORE_MAGENTA,
+                "5",
+            ],
+            "1, 2, 3, 4, 5",
+        ),
+        (
+            (1, 2, 3, 4, 5),
+            {"limit": 5},
+            [
+                Color.FORE_MAGENTA,
+                "1",
+                Color.NONE,
+                ", ",
+                Color.FORE_MAGENTA,
+                "2",
+                Color.NONE,
+                ", ",
+                Color.FORE_MAGENTA,
+                "3",
+                Color.NONE,
+                ", ",
+                Color.FORE_MAGENTA,
+                "4",
+                Color.NONE,
+                ", ",
+                Color.FORE_MAGENTA,
+                "5",
+            ],
+            "1, 2, 3, 4, 5",
+        ),
+        (
+            (1, 2, 3, 4, 5),
+            {"limit": 6},
+            [
+                Color.FORE_MAGENTA,
+                "1",
+                Color.NONE,
+                ", ",
+                Color.FORE_MAGENTA,
+                "2",
+                Color.NONE,
+                ", ",
+                Color.FORE_MAGENTA,
+                "3",
+                Color.NONE,
+                ", ",
+                Color.FORE_MAGENTA,
+                "4",
+                Color.NONE,
+                ", ",
+                Color.FORE_MAGENTA,
+                "5",
+            ],
+            "1, 2, 3, 4, 5",
+        ),
+        (
+            (1, 2, 3, 4, 5),
+            {"limit": 2, "limit_msg": "... {n}"},
+            [
+                Color.FORE_MAGENTA,
+                "1",
+                Color.NONE,
+                ", ",
+                Color.FORE_MAGENTA,
+                "2",
+                Color.NONE,
+                "... 3",
+            ],
+            "1, 2... 3",
+        ),
+    ]
+
+    @pytest.mark.parametrize(("value", "kwargs", "expected", "expected_str"), _CASES)
+    def test_join(self, value, kwargs, expected, expected_str, ctx):
         r = yuio.string.JoinStr(value, **kwargs)
         assert _join_consecutive_strings(ctx.str(r)) == _join_consecutive_strings(
             expected
         )
-        assert str(r) == "".join(part for part in expected if isinstance(part, str))
+
+    @pytest.mark.parametrize(("value", "kwargs", "expected", "expected_str"), _CASES)
+    def test_join_str(self, value, kwargs, expected, expected_str):
+        r = yuio.string.JoinStr(value, **kwargs)
+        assert str(r) == expected_str
 
     def test_and(self, ctx):
         r = yuio.string.And("", color=None)
@@ -5325,271 +5364,289 @@ class TestJoinStr:
 
 
 class TestJoinRepr:
-    @pytest.mark.parametrize(
-        ("value", "kwargs", "expected"),
-        [
-            ((), {}, []),
-            (
-                ("foo", "bar"),
-                {},
-                [
-                    Color.FORE_MAGENTA,
-                    "'foo'",
-                    Color.NONE,
-                    ", ",
-                    Color.FORE_MAGENTA,
-                    "'bar'",
-                ],
-            ),
-            (
-                ("foo", "bar", "baz"),
-                {},
-                [
-                    Color.FORE_MAGENTA,
-                    "'foo'",
-                    Color.NONE,
-                    ", ",
-                    Color.FORE_MAGENTA,
-                    "'bar'",
-                    Color.NONE,
-                    ", ",
-                    Color.FORE_MAGENTA,
-                    "'baz'",
-                ],
-            ),
-            (
-                ("foo", "bar", "baz"),
-                {"color": None},
-                [Color.NONE, "'foo', 'bar', 'baz'"],
-            ),
-            (
-                ("foo", "bar", "baz"),
-                {"color": Color.FORE_RED},
-                [
-                    Color.FORE_RED,
-                    "'foo'",
-                    Color.NONE,
-                    ", ",
-                    Color.FORE_RED,
-                    "'bar'",
-                    Color.NONE,
-                    ", ",
-                    Color.FORE_RED,
-                    "'baz'",
-                ],
-            ),
-            (
-                ("foo", "bar"),
-                {"sep": "; ", "sep_last": "; and ", "sep_two": " and "},
-                [
-                    Color.FORE_MAGENTA,
-                    "'foo'",
-                    Color.NONE,
-                    " and ",
-                    Color.FORE_MAGENTA,
-                    "'bar'",
-                ],
-            ),
-            (
-                ("foo", "bar", "baz"),
-                {"sep": "; ", "sep_last": "; and ", "sep_two": " and "},
-                [
-                    Color.FORE_MAGENTA,
-                    "'foo'",
-                    Color.NONE,
-                    "; ",
-                    Color.FORE_MAGENTA,
-                    "'bar'",
-                    Color.NONE,
-                    "; and ",
-                    Color.FORE_MAGENTA,
-                    "'baz'",
-                ],
-            ),
-            (
-                ("foo", "bar", "baz", "qux", "duo"),
-                {"sep": "; ", "sep_last": "; and ", "sep_two": " and "},
-                [
-                    Color.FORE_MAGENTA,
-                    "'foo'",
-                    Color.NONE,
-                    "; ",
-                    Color.FORE_MAGENTA,
-                    "'bar'",
-                    Color.NONE,
-                    "; ",
-                    Color.FORE_MAGENTA,
-                    "'baz'",
-                    Color.NONE,
-                    "; ",
-                    Color.FORE_MAGENTA,
-                    "'qux'",
-                    Color.NONE,
-                    "; and ",
-                    Color.FORE_MAGENTA,
-                    "'duo'",
-                ],
-            ),
-            (
-                (1, 2, 3, 4, 5),
-                {"limit": 0},
-                [
-                    Color.FORE_MAGENTA,
-                    "1",
-                    Color.NONE,
-                    ", ",
-                    Color.FORE_MAGENTA,
-                    "2",
-                    Color.NONE,
-                    ", ",
-                    Color.FORE_MAGENTA,
-                    "3",
-                    Color.NONE,
-                    ", ",
-                    Color.FORE_MAGENTA,
-                    "4",
-                    Color.NONE,
-                    ", ",
-                    Color.FORE_MAGENTA,
-                    "5",
-                ],
-            ),
-            (
-                (1, 2, 3, 4, 5),
-                {"limit": 1},
-                [
-                    Color.FORE_MAGENTA,
-                    "1",
-                    Color.NONE,
-                    ", +4 more",
-                ],
-            ),
-            (
-                (1, 2, 3, 4, 5),
-                {"limit": 2},
-                [
-                    Color.FORE_MAGENTA,
-                    "1",
-                    Color.NONE,
-                    ", ",
-                    Color.FORE_MAGENTA,
-                    "2",
-                    Color.NONE,
-                    ", +3 more",
-                ],
-            ),
-            (
-                (1, 2, 3, 4, 5),
-                {"limit": 3},
-                [
-                    Color.FORE_MAGENTA,
-                    "1",
-                    Color.NONE,
-                    ", ",
-                    Color.FORE_MAGENTA,
-                    "2",
-                    Color.NONE,
-                    ", ",
-                    Color.FORE_MAGENTA,
-                    "3",
-                    Color.NONE,
-                    ", +2 more",
-                ],
-            ),
-            (
-                (1, 2, 3, 4, 5),
-                {"limit": 4},
-                [
-                    Color.FORE_MAGENTA,
-                    "1",
-                    Color.NONE,
-                    ", ",
-                    Color.FORE_MAGENTA,
-                    "2",
-                    Color.NONE,
-                    ", ",
-                    Color.FORE_MAGENTA,
-                    "3",
-                    Color.NONE,
-                    ", ",
-                    Color.FORE_MAGENTA,
-                    "4",
-                    Color.NONE,
-                    ", ",
-                    Color.FORE_MAGENTA,
-                    "5",
-                ],
-            ),
-            (
-                (1, 2, 3, 4, 5),
-                {"limit": 5},
-                [
-                    Color.FORE_MAGENTA,
-                    "1",
-                    Color.NONE,
-                    ", ",
-                    Color.FORE_MAGENTA,
-                    "2",
-                    Color.NONE,
-                    ", ",
-                    Color.FORE_MAGENTA,
-                    "3",
-                    Color.NONE,
-                    ", ",
-                    Color.FORE_MAGENTA,
-                    "4",
-                    Color.NONE,
-                    ", ",
-                    Color.FORE_MAGENTA,
-                    "5",
-                ],
-            ),
-            (
-                (1, 2, 3, 4, 5),
-                {"limit": 6},
-                [
-                    Color.FORE_MAGENTA,
-                    "1",
-                    Color.NONE,
-                    ", ",
-                    Color.FORE_MAGENTA,
-                    "2",
-                    Color.NONE,
-                    ", ",
-                    Color.FORE_MAGENTA,
-                    "3",
-                    Color.NONE,
-                    ", ",
-                    Color.FORE_MAGENTA,
-                    "4",
-                    Color.NONE,
-                    ", ",
-                    Color.FORE_MAGENTA,
-                    "5",
-                ],
-            ),
-            (
-                (1, 2, 3, 4, 5),
-                {"limit": 2, "limit_msg": "... {n}"},
-                [
-                    Color.FORE_MAGENTA,
-                    "1",
-                    Color.NONE,
-                    ", ",
-                    Color.FORE_MAGENTA,
-                    "2",
-                    Color.NONE,
-                    "... 3",
-                ],
-            ),
-        ],
-    )
-    def test_join(self, value, kwargs, expected, ctx):
+    _CASES = [
+        ((), {}, [], ""),
+        (
+            ("foo", "bar"),
+            {},
+            [
+                Color.FORE_MAGENTA,
+                "'foo'",
+                Color.NONE,
+                ", ",
+                Color.FORE_MAGENTA,
+                "'bar'",
+            ],
+            "'foo', 'bar'",
+        ),
+        (
+            ("foo", "bar", "baz"),
+            {},
+            [
+                Color.FORE_MAGENTA,
+                "'foo'",
+                Color.NONE,
+                ", ",
+                Color.FORE_MAGENTA,
+                "'bar'",
+                Color.NONE,
+                ", ",
+                Color.FORE_MAGENTA,
+                "'baz'",
+            ],
+            "'foo', 'bar', 'baz'",
+        ),
+        (
+            ("foo", "bar", "baz"),
+            {"color": None},
+            [Color.NONE, "'foo', 'bar', 'baz'"],
+            "'foo', 'bar', 'baz'",
+        ),
+        (
+            ("foo", "bar", "baz"),
+            {"color": Color.FORE_RED},
+            [
+                Color.FORE_RED,
+                "'foo'",
+                Color.NONE,
+                ", ",
+                Color.FORE_RED,
+                "'bar'",
+                Color.NONE,
+                ", ",
+                Color.FORE_RED,
+                "'baz'",
+            ],
+            "'foo', 'bar', 'baz'",
+        ),
+        (
+            ("foo", "bar"),
+            {"sep": "; ", "sep_last": "; and ", "sep_two": " and "},
+            [
+                Color.FORE_MAGENTA,
+                "'foo'",
+                Color.NONE,
+                " and ",
+                Color.FORE_MAGENTA,
+                "'bar'",
+            ],
+            "'foo' and 'bar'",
+        ),
+        (
+            ("foo", "bar", "baz"),
+            {"sep": "; ", "sep_last": "; and ", "sep_two": " and "},
+            [
+                Color.FORE_MAGENTA,
+                "'foo'",
+                Color.NONE,
+                "; ",
+                Color.FORE_MAGENTA,
+                "'bar'",
+                Color.NONE,
+                "; and ",
+                Color.FORE_MAGENTA,
+                "'baz'",
+            ],
+            "'foo'; 'bar'; and 'baz'",
+        ),
+        (
+            ("foo", "bar", "baz", "qux", "duo"),
+            {"sep": "; ", "sep_last": "; and ", "sep_two": " and "},
+            [
+                Color.FORE_MAGENTA,
+                "'foo'",
+                Color.NONE,
+                "; ",
+                Color.FORE_MAGENTA,
+                "'bar'",
+                Color.NONE,
+                "; ",
+                Color.FORE_MAGENTA,
+                "'baz'",
+                Color.NONE,
+                "; ",
+                Color.FORE_MAGENTA,
+                "'qux'",
+                Color.NONE,
+                "; and ",
+                Color.FORE_MAGENTA,
+                "'duo'",
+            ],
+            "'foo'; 'bar'; 'baz'; 'qux'; and 'duo'",
+        ),
+        (
+            (1, 2, 3, 4, 5),
+            {"limit": 0},
+            [
+                Color.FORE_MAGENTA,
+                "1",
+                Color.NONE,
+                ", ",
+                Color.FORE_MAGENTA,
+                "2",
+                Color.NONE,
+                ", ",
+                Color.FORE_MAGENTA,
+                "3",
+                Color.NONE,
+                ", ",
+                Color.FORE_MAGENTA,
+                "4",
+                Color.NONE,
+                ", ",
+                Color.FORE_MAGENTA,
+                "5",
+            ],
+            "1, 2, 3, 4, 5",
+        ),
+        (
+            (1, 2, 3, 4, 5),
+            {"limit": 1},
+            [
+                Color.FORE_MAGENTA,
+                "1",
+                Color.NONE,
+                ", +4 more",
+            ],
+            "1, +4 more",
+        ),
+        (
+            (1, 2, 3, 4, 5),
+            {"limit": 2},
+            [
+                Color.FORE_MAGENTA,
+                "1",
+                Color.NONE,
+                ", ",
+                Color.FORE_MAGENTA,
+                "2",
+                Color.NONE,
+                ", +3 more",
+            ],
+            "1, 2, +3 more",
+        ),
+        (
+            (1, 2, 3, 4, 5),
+            {"limit": 3},
+            [
+                Color.FORE_MAGENTA,
+                "1",
+                Color.NONE,
+                ", ",
+                Color.FORE_MAGENTA,
+                "2",
+                Color.NONE,
+                ", ",
+                Color.FORE_MAGENTA,
+                "3",
+                Color.NONE,
+                ", +2 more",
+            ],
+            "1, 2, 3, +2 more",
+        ),
+        (
+            (1, 2, 3, 4, 5),
+            {"limit": 4},
+            [
+                Color.FORE_MAGENTA,
+                "1",
+                Color.NONE,
+                ", ",
+                Color.FORE_MAGENTA,
+                "2",
+                Color.NONE,
+                ", ",
+                Color.FORE_MAGENTA,
+                "3",
+                Color.NONE,
+                ", ",
+                Color.FORE_MAGENTA,
+                "4",
+                Color.NONE,
+                ", ",
+                Color.FORE_MAGENTA,
+                "5",
+            ],
+            "1, 2, 3, 4, 5",
+        ),
+        (
+            (1, 2, 3, 4, 5),
+            {"limit": 5},
+            [
+                Color.FORE_MAGENTA,
+                "1",
+                Color.NONE,
+                ", ",
+                Color.FORE_MAGENTA,
+                "2",
+                Color.NONE,
+                ", ",
+                Color.FORE_MAGENTA,
+                "3",
+                Color.NONE,
+                ", ",
+                Color.FORE_MAGENTA,
+                "4",
+                Color.NONE,
+                ", ",
+                Color.FORE_MAGENTA,
+                "5",
+            ],
+            "1, 2, 3, 4, 5",
+        ),
+        (
+            (1, 2, 3, 4, 5),
+            {"limit": 6},
+            [
+                Color.FORE_MAGENTA,
+                "1",
+                Color.NONE,
+                ", ",
+                Color.FORE_MAGENTA,
+                "2",
+                Color.NONE,
+                ", ",
+                Color.FORE_MAGENTA,
+                "3",
+                Color.NONE,
+                ", ",
+                Color.FORE_MAGENTA,
+                "4",
+                Color.NONE,
+                ", ",
+                Color.FORE_MAGENTA,
+                "5",
+            ],
+            "1, 2, 3, 4, 5",
+        ),
+        (
+            (1, 2, 3, 4, 5),
+            {"limit": 2, "limit_msg": "... {n}"},
+            [
+                Color.FORE_MAGENTA,
+                "1",
+                Color.NONE,
+                ", ",
+                Color.FORE_MAGENTA,
+                "2",
+                Color.NONE,
+                "... 3",
+            ],
+            "1, 2... 3",
+        ),
+    ]
+
+    @pytest.mark.parametrize(("value", "kwargs", "expected", "expected_str"), _CASES)
+    def test_join(self, value, kwargs, expected, expected_str, ctx):
         r = yuio.string.JoinRepr(value, **kwargs)
         assert _join_consecutive_strings(ctx.str(r)) == _join_consecutive_strings(
             expected
         )
-        assert str(r) == "".join(part for part in expected if isinstance(part, str))
+
+    @pytest.mark.parametrize(("value", "kwargs", "expected", "expected_str"), _CASES)
+    def test_join_str(self, value, kwargs, expected, expected_str):
+        r = yuio.string.JoinRepr(value, **kwargs)
+        assert str(r) == expected_str
 
     def test_and(self, ctx):
         r = yuio.string.JoinRepr.and_("", color=None)
@@ -5637,364 +5694,407 @@ class TestJoinRepr:
 
 
 class TestStack:
-    @pytest.mark.parametrize(
-        ("args", "expected"),
-        [
-            ((), []),
-            (("a"), [Color.NONE, "a"]),
-            (("a", "b"), [Color.NONE, "a\nb"]),
-            (
-                (_s(Color.FORE_RED, "a"), "x", _s(Color.FORE_GREEN, "b")),
-                [
-                    Color.FORE_RED,
-                    "a",
-                    Color.NONE,
-                    "\n",
-                    "x",
-                    "\n",
-                    Color.FORE_GREEN,
-                    "b",
-                ],
-            ),
-        ],
-    )
-    def test_join(self, args, expected, ctx):
+    _CASES = [
+        ((), [], ""),
+        (("a"), [Color.NONE, "a"], "a"),
+        (("a", "b"), [Color.NONE, "a\nb"], "a\nb"),
+        (
+            (_s(Color.FORE_RED, "a"), "x", _s(Color.FORE_GREEN, "b")),
+            [
+                Color.FORE_RED,
+                "a",
+                Color.NONE,
+                "\n",
+                "x",
+                "\n",
+                Color.FORE_GREEN,
+                "b",
+            ],
+            "a\nx\nb",
+        ),
+    ]
+
+    @pytest.mark.parametrize(("args", "expected", "expected_str"), _CASES)
+    def test_join(self, args, expected, expected_str, ctx):
         r = yuio.string.Stack(*args)
         assert _join_consecutive_strings(ctx.str(r)) == _join_consecutive_strings(
             expected
         )
-        assert str(r) == "".join(part for part in expected if isinstance(part, str))
+
+    @pytest.mark.parametrize(("args", "expected", "expected_str"), _CASES)
+    def test_join_str(self, args, expected, expected_str):
+        r = yuio.string.Stack(*args)
+        assert str(r) == expected_str
 
 
 class TestIndent:
-    @pytest.mark.parametrize(
-        ("value", "kwargs", "expected"),
-        [
-            ("", {}, []),
-            (
-                "foo\nbar",
-                {},
-                [
-                    NO_WRAP_START,
-                    Color.NONE,
-                    "  ",
-                    NO_WRAP_END,
-                    "foo\n",
-                    NO_WRAP_START,
-                    "  ",
-                    NO_WRAP_END,
-                    "bar",
-                ],
-            ),
-            (
-                "foo\nbar\n",
-                {},
-                [
-                    NO_WRAP_START,
-                    Color.NONE,
-                    "  ",
-                    NO_WRAP_END,
-                    "foo\n",
-                    NO_WRAP_START,
-                    "  ",
-                    NO_WRAP_END,
-                    "bar\n",
-                ],
-            ),
-            (
-                "foo\nbar\nbaz",
-                {"indent": 4, "continuation_indent": 2},
-                [
-                    NO_WRAP_START,
-                    Color.NONE,
-                    "    ",
-                    NO_WRAP_END,
-                    "foo\n",
-                    NO_WRAP_START,
-                    "  ",
-                    NO_WRAP_END,
-                    "bar\n",
-                    NO_WRAP_START,
-                    "  ",
-                    NO_WRAP_END,
-                    "baz",
-                ],
-            ),
-            (
-                "foo\nbar\nbaz",
-                {"indent": "> ", "continuation_indent": "| "},
-                [
-                    NO_WRAP_START,
-                    Color.NONE,
-                    "> ",
-                    NO_WRAP_END,
-                    "foo\n",
-                    NO_WRAP_START,
-                    "| ",
-                    NO_WRAP_END,
-                    "bar\n",
-                    NO_WRAP_START,
-                    "| ",
-                    NO_WRAP_END,
-                    "baz",
-                ],
-            ),
-            (
-                _s("abc\n", Color.FORE_YELLOW, "def\nghi"),
-                {
-                    "indent": _s(Color.FORE_RED, "1"),
-                    "continuation_indent": _s(Color.FORE_BLUE, "2"),
-                },
-                [
-                    NO_WRAP_START,
-                    Color.FORE_RED,
-                    "1",
-                    NO_WRAP_END,
-                    Color.NONE,
-                    "abc\n",
-                    NO_WRAP_START,
-                    Color.FORE_BLUE,
-                    "2",
-                    NO_WRAP_END,
-                    Color.FORE_YELLOW,
-                    "def\n",
-                    NO_WRAP_START,
-                    Color.FORE_BLUE,
-                    "2",
-                    NO_WRAP_END,
-                    Color.FORE_YELLOW,
-                    "ghi",
-                ],
-            ),
-            (
-                yuio.string.Wrap(
-                    "Some paragraph that will be wrapped at 20 characters"
-                ),
-                {"indent": ">>> "},
-                [
-                    NO_WRAP_START,
-                    Color.NONE,
-                    ">>> Some paragraph\n>>> that will be\n>>> wrapped at 20\n>>> characters",
-                    NO_WRAP_END,
-                ],
-            ),
-            (
-                yuio.string.Wrap(
-                    "Some paragraph that will be wrapped at 20 characters"
-                ),
-                {"indent": ">>> ", "continuation_indent": "  "},
-                [
-                    NO_WRAP_START,
-                    Color.NONE,
-                    ">>> Some paragraph\n  that will be\n  wrapped at 20\n  characters",
-                    NO_WRAP_END,
-                ],
-            ),
-        ],
-    )
-    def test_indent(self, value, kwargs, expected, ctx):
+    _CASES = [
+        ("", {}, [], ""),
+        (
+            "foo\nbar",
+            {},
+            [
+                NO_WRAP_START,
+                Color.NONE,
+                "  ",
+                NO_WRAP_END,
+                "foo\n",
+                NO_WRAP_START,
+                "  ",
+                NO_WRAP_END,
+                "bar",
+            ],
+            "  foo\n  bar",
+        ),
+        (
+            "foo\nbar\n",
+            {},
+            [
+                NO_WRAP_START,
+                Color.NONE,
+                "  ",
+                NO_WRAP_END,
+                "foo\n",
+                NO_WRAP_START,
+                "  ",
+                NO_WRAP_END,
+                "bar\n",
+            ],
+            "  foo\n  bar\n",
+        ),
+        (
+            "foo\nbar\nbaz",
+            {"indent": 4, "continuation_indent": 2},
+            [
+                NO_WRAP_START,
+                Color.NONE,
+                "    ",
+                NO_WRAP_END,
+                "foo\n",
+                NO_WRAP_START,
+                "  ",
+                NO_WRAP_END,
+                "bar\n",
+                NO_WRAP_START,
+                "  ",
+                NO_WRAP_END,
+                "baz",
+            ],
+            "    foo\n  bar\n  baz",
+        ),
+        (
+            "foo\nbar\nbaz",
+            {"indent": "> ", "continuation_indent": "| "},
+            [
+                NO_WRAP_START,
+                Color.NONE,
+                "> ",
+                NO_WRAP_END,
+                "foo\n",
+                NO_WRAP_START,
+                "| ",
+                NO_WRAP_END,
+                "bar\n",
+                NO_WRAP_START,
+                "| ",
+                NO_WRAP_END,
+                "baz",
+            ],
+            "> foo\n| bar\n| baz",
+        ),
+        (
+            _s("abc\n", Color.FORE_YELLOW, "def\nghi"),
+            {
+                "indent": _s(Color.FORE_RED, "1"),
+                "continuation_indent": _s(Color.FORE_BLUE, "2"),
+            },
+            [
+                NO_WRAP_START,
+                Color.FORE_RED,
+                "1",
+                NO_WRAP_END,
+                Color.NONE,
+                "abc\n",
+                NO_WRAP_START,
+                Color.FORE_BLUE,
+                "2",
+                NO_WRAP_END,
+                Color.FORE_YELLOW,
+                "def\n",
+                NO_WRAP_START,
+                Color.FORE_BLUE,
+                "2",
+                NO_WRAP_END,
+                Color.FORE_YELLOW,
+                "ghi",
+            ],
+            "1abc\n2def\n2ghi",
+        ),
+        (
+            yuio.string.Wrap("Some paragraph that will be wrapped at 20 characters"),
+            {"indent": ">>> "},
+            [
+                NO_WRAP_START,
+                Color.NONE,
+                ">>> Some paragraph\n>>> that will be\n>>> wrapped at 20\n>>> characters",
+                NO_WRAP_END,
+            ],
+            None,
+        ),
+        (
+            yuio.string.Wrap("Some paragraph that will be wrapped at 20 characters"),
+            {"indent": ">>> ", "continuation_indent": "  "},
+            [
+                NO_WRAP_START,
+                Color.NONE,
+                ">>> Some paragraph\n  that will be\n  wrapped at 20\n  characters",
+                NO_WRAP_END,
+            ],
+            None,
+        ),
+    ]
+
+    @pytest.mark.parametrize(("value", "kwargs", "expected", "expected_str"), _CASES)
+    def test_indent(self, value, kwargs, expected, expected_str, ctx):
         r = yuio.string.Indent(value, **kwargs)
         assert _join_consecutive_strings(ctx.str(r)) == _join_consecutive_strings(
             expected
         )
-        assert str(r) == "".join(part for part in expected if isinstance(part, str))
+
+    @pytest.mark.parametrize(
+        ("value", "kwargs", "expected", "expected_str"), _pinned_str(_CASES)
+    )
+    def test_indent_str(self, value, kwargs, expected, expected_str):
+        r = yuio.string.Indent(value, **kwargs)
+        assert str(r) == expected_str
 
 
 class TestMd:
-    @pytest.mark.parametrize(
-        ("args", "kwargs", "expected"),
-        [
-            (("",), {}, []),
-            (
-                ("Hello, world!",),
-                {},
-                [NO_WRAP_START, Color.NONE, "Hello, world!", NO_WRAP_END],
-            ),
-            (
-                ("# Hello, world!",),
-                {},
-                [
-                    NO_WRAP_START,
-                    Color.FORE_MAGENTA,
-                    "⣿ ",
-                    Color.STYLE_BOLD,
-                    "Hello, world!",
-                    Color.NONE,
-                    "\n",
-                    NO_WRAP_END,
-                ],
-            ),
-            (
-                ("# Hello, world!",),
-                {"allow_headings": False},
-                [NO_WRAP_START, Color.NONE, "Hello, world!", NO_WRAP_END],
-            ),
-            (
-                ("Some paragraph that will be wrapped at 20 characters",),
-                {},
-                [
-                    NO_WRAP_START,
-                    Color.NONE,
-                    "Some paragraph that\nwill be wrapped at\n20 characters",
-                    NO_WRAP_END,
-                ],
-            ),
-            (
-                ("Some paragraph that will be wrapped at 10 characters",),
-                {"width": 10},
-                [
-                    NO_WRAP_START,
-                    Color.NONE,
-                    "Some\nparagraph\nthat will\nbe wrapped\nat 10\ncharacters",
-                    NO_WRAP_END,
-                ],
-            ),
-            (
-                ("    Code",),
-                {},
-                [
-                    NO_WRAP_START,
-                    Color.NONE,
-                    "Code",
-                    NO_WRAP_END,
-                ],
-            ),
-            (
-                ("    Code",),
-                {"dedent": False},
-                [
-                    NO_WRAP_START,
-                    Color.FORE_MAGENTA,
-                    "    ",
-                    Color.NONE,
-                    "Code",
-                    NO_WRAP_END,
-                ],
-            ),
-        ],
-    )
-    def test_md(self, args, kwargs, expected, ctx):
+    _CASES = [
+        (("",), {}, [], ""),
+        (
+            ("Hello, world!",),
+            {},
+            [NO_WRAP_START, Color.NONE, "Hello, world!", NO_WRAP_END],
+            "Hello, world!",
+        ),
+        (
+            ("# Hello, world!",),
+            {},
+            [
+                NO_WRAP_START,
+                Color.FORE_MAGENTA,
+                "⣿ ",
+                Color.STYLE_BOLD,
+                "Hello, world!",
+                Color.NONE,
+                "\n",
+                NO_WRAP_END,
+            ],
+            None,
+        ),
+        (
+            ("# Hello, world!",),
+            {"allow_headings": False},
+            [NO_WRAP_START, Color.NONE, "Hello, world!", NO_WRAP_END],
+            "Hello, world!",
+        ),
+        (
+            ("Some paragraph that will be wrapped at 20 characters",),
+            {},
+            [
+                NO_WRAP_START,
+                Color.NONE,
+                "Some paragraph that\nwill be wrapped at\n20 characters",
+                NO_WRAP_END,
+            ],
+            None,
+        ),
+        (
+            ("Some paragraph that will be wrapped at 10 characters",),
+            {"width": 10},
+            [
+                NO_WRAP_START,
+                Color.NONE,
+                "Some\nparagraph\nthat will\nbe wrapped\nat 10\ncharacters",
+                NO_WRAP_END,
+            ],
+            "Some\nparagraph\nthat will\nbe wrapped\nat 10\ncharacters",
+        ),
+        (
+            ("    Code",),
+            {},
+            [
+                NO_WRAP_START,
+                Color.NONE,
+                "Code",
+                NO_WRAP_END,
+            ],
+            "Code",
+        ),
+        (
+            ("    Code",),
+            {"dedent": False},
+            [
+                NO_WRAP_START,
+                Color.FORE_MAGENTA,
+                "    ",
+                Color.NONE,
+                "Code",
+                NO_WRAP_END,
+            ],
+            None,
+        ),
+    ]
+
+    @pytest.mark.parametrize(("args", "kwargs", "expected", "expected_str"), _CASES)
+    def test_md(self, args, kwargs, expected, expected_str, ctx):
         r = yuio.string.Md(*args, **kwargs)
         assert _join_consecutive_strings(ctx.str(r)) == _join_consecutive_strings(
             expected
         )
-        assert str(r) == "".join(part for part in expected if isinstance(part, str))
+
+    @pytest.mark.parametrize(
+        ("args", "kwargs", "expected", "expected_str"), _pinned_str(_CASES)
+    )
+    def test_md_str(self, args, kwargs, expected, expected_str):
+        r = yuio.string.Md(*args, **kwargs)
+        assert str(r) == expected_str
 
 
 class TestRst:
-    @pytest.mark.parametrize(
-        ("args", "kwargs", "expected"),
-        [
-            (("",), {}, []),
-            (
-                ("Hello, world!",),
-                {},
-                [NO_WRAP_START, Color.NONE, "Hello, world!", NO_WRAP_END],
-            ),
-            (
-                ("Hello, world!\n--------------",),
-                {},
-                [
-                    NO_WRAP_START,
-                    Color.FORE_MAGENTA,
-                    "⣿ ",
-                    Color.STYLE_BOLD,
-                    "Hello, world!",
-                    Color.NONE,
-                    "\n",
-                    NO_WRAP_END,
-                ],
-            ),
-            (
-                ("Hello, world!\n--------------",),
-                {"allow_headings": False},
-                [NO_WRAP_START, Color.NONE, "Hello, world!", NO_WRAP_END],
-            ),
-            (
-                ("Some paragraph that will be wrapped at 20 characters",),
-                {},
-                [
-                    NO_WRAP_START,
-                    Color.NONE,
-                    "Some paragraph that\nwill be wrapped at\n20 characters",
-                    NO_WRAP_END,
-                ],
-            ),
-            (
-                ("Some paragraph that will be wrapped at 10 characters",),
-                {"width": 10},
-                [
-                    NO_WRAP_START,
-                    Color.NONE,
-                    "Some\nparagraph\nthat will\nbe wrapped\nat 10\ncharacters",
-                    NO_WRAP_END,
-                ],
-            ),
-            (
-                ("    Code",),
-                {},
-                [
-                    NO_WRAP_START,
-                    Color.NONE,
-                    "Code",
-                    NO_WRAP_END,
-                ],
-            ),
-            (
-                ("    Quote",),
-                {"dedent": False},
-                [
-                    NO_WRAP_START,
-                    Color.FORE_MAGENTA,
-                    ">   ",
-                    Color.NONE,
-                    "Quote",
-                    NO_WRAP_END,
-                ],
-            ),
-        ],
-    )
-    def test_rst(self, args, kwargs, expected, ctx):
+    _CASES = [
+        (("",), {}, [], ""),
+        (
+            ("Hello, world!",),
+            {},
+            [NO_WRAP_START, Color.NONE, "Hello, world!", NO_WRAP_END],
+            "Hello, world!",
+        ),
+        (
+            ("Hello, world!\n--------------",),
+            {},
+            [
+                NO_WRAP_START,
+                Color.FORE_MAGENTA,
+                "⣿ ",
+                Color.STYLE_BOLD,
+                "Hello, world!",
+                Color.NONE,
+                "\n",
+                NO_WRAP_END,
+            ],
+            None,
+        ),
+        (
+            ("Hello, world!\n--------------",),
+            {"allow_headings": False},
+            [NO_WRAP_START, Color.NONE, "Hello, world!", NO_WRAP_END],
+            "Hello, world!",
+        ),
+        (
+            ("Some paragraph that will be wrapped at 20 characters",),
+            {},
+            [
+                NO_WRAP_START,
+                Color.NONE,
+                "Some paragraph that\nwill be wrapped at\n20 characters",
+                NO_WRAP_END,
+            ],
+            None,
+        ),
+        (
+            ("Some paragraph that will be wrapped at 10 characters",),
+            {"width": 10},
+            [
+                NO_WRAP_START,
+                Color.NONE,
+                "Some\nparagraph\nthat will\nbe wrapped\nat 10\ncharacters",
+                NO_WRAP_END,
+            ],
+            "Some\nparagraph\nthat will\nbe wrapped\nat 10\ncharacters",
+        ),
+        (
+            ("    Code",),
+            {},
+            [
+                NO_WRAP_START,
+                Color.NONE,
+                "Code",
+                NO_WRAP_END,
+            ],
+            "Code",
+        ),
+        (
+            ("    Quote",),
+            {"dedent": False},
+            [
+                NO_WRAP_START,
+                Color.FORE_MAGENTA,
+                ">   ",
+                Color.NONE,
+                "Quote",
+                NO_WRAP_END,
+            ],
+            None,
+        ),
+    ]
+
+    @pytest.mark.parametrize(("args", "kwargs", "expected", "expected_str"), _CASES)
+    def test_rst(self, args, kwargs, expected, expected_str, ctx):
         r = yuio.string.Rst(*args, **kwargs)
         assert _join_consecutive_strings(ctx.str(r)) == _join_consecutive_strings(
             expected
         )
-        assert str(r) == "".join(part for part in expected if isinstance(part, str))
+
+    @pytest.mark.parametrize(
+        ("args", "kwargs", "expected", "expected_str"), _pinned_str(_CASES)
+    )
+    def test_rst_str(self, args, kwargs, expected, expected_str):
+        r = yuio.string.Rst(*args, **kwargs)
+        assert str(r) == expected_str
 
 
 class TestHl:
-    @pytest.mark.parametrize(
-        ("args", "kwargs", "expected"),
-        [
-            (("",), {}, []),
-            (
-                ('{"foo": "bar"}',),
-                {},
-                [yuio.string.NO_WRAP_START, Color.NONE, '{"foo": "bar"}', NO_WRAP_END],
-            ),
-            (
-                ('{"foo": "%s"}', "bar"),
-                {},
-                [yuio.string.NO_WRAP_START, Color.NONE, '{"foo": "bar"}', NO_WRAP_END],
-            ),
-            (
-                ('  {"foo": "bar"}',),
-                {},
-                [yuio.string.NO_WRAP_START, Color.NONE, '{"foo": "bar"}', NO_WRAP_END],
-            ),
-            (
-                ('  {"foo": "bar"}',),
-                {"dedent": True},
-                [yuio.string.NO_WRAP_START, Color.NONE, '{"foo": "bar"}', NO_WRAP_END],
-            ),
-        ],
-    )
-    def test_hl(self, args, kwargs, expected, ctx):
+    _CASES = [
+        (("",), {}, [], ""),
+        (
+            ('{"foo": "bar"}',),
+            {},
+            [yuio.string.NO_WRAP_START, Color.NONE, '{"foo": "bar"}', NO_WRAP_END],
+            '{"foo": "bar"}',
+        ),
+        (
+            ('{"foo": "%s"}', "bar"),
+            {},
+            [yuio.string.NO_WRAP_START, Color.NONE, '{"foo": "bar"}', NO_WRAP_END],
+            '{"foo": "bar"}',
+        ),
+        (
+            ('  {"foo": "bar"}',),
+            {},
+            [yuio.string.NO_WRAP_START, Color.NONE, '{"foo": "bar"}', NO_WRAP_END],
+            '{"foo": "bar"}',
+        ),
+        (
+            ('  {"foo": "bar"}',),
+            {"dedent": True},
+            [yuio.string.NO_WRAP_START, Color.NONE, '{"foo": "bar"}', NO_WRAP_END],
+            '{"foo": "bar"}',
+        ),
+    ]
+
+    @pytest.mark.parametrize(("args", "kwargs", "expected", "expected_str"), _CASES)
+    def test_hl(self, args, kwargs, expected, expected_str, ctx):
         r = yuio.string.Hl(*args, syntax="json", **kwargs)
         assert _join_consecutive_strings(ctx.str(r)) == _join_consecutive_strings(
             expected
         )
-        assert str(r) == "".join(part for part in expected if isinstance(part, str))
+
+    @pytest.mark.parametrize(("args", "kwargs", "expected", "expected_str"), _CASES)
+    def test_hl_str(self, args, kwargs, expected, expected_str):
+        r = yuio.string.Hl(*args, syntax="json", **kwargs)
+        assert str(r) == expected_str
 
     def test_non_string_syntax_raises_eagerly(self):
         class MyHighlighter:
@@ -6005,162 +6105,181 @@ class TestHl:
 
 
 class TestWrap:
-    @pytest.mark.parametrize(
-        ("value", "kwargs", "expected"),
-        [
-            ("", {}, []),
-            (
-                _s("foo", Color.FORE_RED, "bar"),
-                {},
-                [
-                    NO_WRAP_START,
-                    Color.NONE,
-                    "foo",
-                    Color.FORE_RED,
-                    "bar",
-                    NO_WRAP_END,
-                ],
-            ),
-            (
-                "Some paragraph that will be wrapped at 20 characters",
-                {},
-                [
-                    NO_WRAP_START,
-                    Color.NONE,
-                    "Some paragraph that\nwill be wrapped at\n20 characters",
-                    NO_WRAP_END,
-                ],
-            ),
-            (
-                "Some paragraph that will be wrapped at 10 characters",
-                {"width": 10},
-                [
-                    NO_WRAP_START,
-                    Color.NONE,
-                    "Some\nparagraph\nthat will\nbe wrapped\nat 10\ncharacters",
-                    NO_WRAP_END,
-                ],
-            ),
-            (
-                yuio.string.Wrap(
-                    "Some paragraph that will be wrapped at 20 characters"
-                ),
-                {"indent": ">>> "},
-                [
-                    NO_WRAP_START,
-                    Color.NONE,
-                    ">>> Some paragraph\n>>> that will be\n>>> wrapped at 20\n>>> characters",
-                    NO_WRAP_END,
-                ],
-            ),
-            (
-                yuio.string.Wrap(
-                    "Some paragraph that will be wrapped at 20 characters"
-                ),
-                {"indent": ">>> ", "continuation_indent": "  "},
-                [
-                    NO_WRAP_START,
-                    Color.NONE,
-                    ">>> Some paragraph\n  that will be\n  wrapped at 20\n  characters",
-                    NO_WRAP_END,
-                ],
-            ),
-            (
-                "Foo\nBar",
-                {"indent": 3, "continuation_indent": 4},
-                [
-                    NO_WRAP_START,
-                    Color.NONE,
-                    "   Foo\n    Bar",
-                    NO_WRAP_END,
-                ],
-            ),
-            (
-                "foo_bar_baz_qux_duo",
-                {"overflow": True, "break_long_words": False, "width": 10},
-                [
-                    NO_WRAP_START,
-                    Color.NONE,
-                    "foo_bar_b…",
-                    NO_WRAP_END,
-                ],
-            ),
-            (
-                "foo_bar_baz_qux_duo",
-                {"overflow": "!", "break_long_words": False, "width": 10},
-                [
-                    NO_WRAP_START,
-                    Color.NONE,
-                    "foo_bar_b!",
-                    NO_WRAP_END,
-                ],
-            ),
-        ],
-    )
-    def test_wrap(self, value, kwargs, expected, ctx):
+    _CASES = [
+        ("", {}, [], ""),
+        (
+            _s("foo", Color.FORE_RED, "bar"),
+            {},
+            [
+                NO_WRAP_START,
+                Color.NONE,
+                "foo",
+                Color.FORE_RED,
+                "bar",
+                NO_WRAP_END,
+            ],
+            "foobar",
+        ),
+        (
+            "Some paragraph that will be wrapped at 20 characters",
+            {},
+            [
+                NO_WRAP_START,
+                Color.NONE,
+                "Some paragraph that\nwill be wrapped at\n20 characters",
+                NO_WRAP_END,
+            ],
+            None,
+        ),
+        (
+            "Some paragraph that will be wrapped at 10 characters",
+            {"width": 10},
+            [
+                NO_WRAP_START,
+                Color.NONE,
+                "Some\nparagraph\nthat will\nbe wrapped\nat 10\ncharacters",
+                NO_WRAP_END,
+            ],
+            "Some\nparagraph\nthat will\nbe wrapped\nat 10\ncharacters",
+        ),
+        (
+            yuio.string.Wrap("Some paragraph that will be wrapped at 20 characters"),
+            {"indent": ">>> "},
+            [
+                NO_WRAP_START,
+                Color.NONE,
+                ">>> Some paragraph\n>>> that will be\n>>> wrapped at 20\n>>> characters",
+                NO_WRAP_END,
+            ],
+            None,
+        ),
+        (
+            yuio.string.Wrap("Some paragraph that will be wrapped at 20 characters"),
+            {"indent": ">>> ", "continuation_indent": "  "},
+            [
+                NO_WRAP_START,
+                Color.NONE,
+                ">>> Some paragraph\n  that will be\n  wrapped at 20\n  characters",
+                NO_WRAP_END,
+            ],
+            None,
+        ),
+        (
+            "Foo\nBar",
+            {"indent": 3, "continuation_indent": 4},
+            [
+                NO_WRAP_START,
+                Color.NONE,
+                "   Foo\n    Bar",
+                NO_WRAP_END,
+            ],
+            "   Foo\n    Bar",
+        ),
+        (
+            "foo_bar_baz_qux_duo",
+            {"overflow": True, "break_long_words": False, "width": 10},
+            [
+                NO_WRAP_START,
+                Color.NONE,
+                "foo_bar_b…",
+                NO_WRAP_END,
+            ],
+            None,
+        ),
+        (
+            "foo_bar_baz_qux_duo",
+            {"overflow": "!", "break_long_words": False, "width": 10},
+            [
+                NO_WRAP_START,
+                Color.NONE,
+                "foo_bar_b!",
+                NO_WRAP_END,
+            ],
+            "foo_bar_b!",
+        ),
+    ]
+
+    @pytest.mark.parametrize(("value", "kwargs", "expected", "expected_str"), _CASES)
+    def test_wrap(self, value, kwargs, expected, expected_str, ctx):
         r = yuio.string.Wrap(value, **kwargs)
         assert _join_consecutive_strings(ctx.str(r)) == _join_consecutive_strings(
             expected
         )
-        assert str(r) == "".join(part for part in expected if isinstance(part, str))
+
+    @pytest.mark.parametrize(
+        ("value", "kwargs", "expected", "expected_str"), _pinned_str(_CASES)
+    )
+    def test_wrap_str(self, value, kwargs, expected, expected_str):
+        r = yuio.string.Wrap(value, **kwargs)
+        assert str(r) == expected_str
 
 
 class TestWithBaseColor:
-    @pytest.mark.parametrize(
-        ("value", "color", "expected"),
-        [
-            ("", None, []),
-            ("", Color.FORE_RED, []),
-            ("foo", None, [Color.NONE, "foo"]),
-            ("foo", Color.FORE_RED, [Color.FORE_RED, "foo"]),
-            ("foo", "code", [Color.FORE_MAGENTA, "foo"]),
-            (
-                _s(Color.STYLE_BOLD, "bold", Color.FORE_RED, "red"),
-                None,
-                [Color.STYLE_BOLD, "bold", Color.FORE_RED, "red"],
-            ),
-            (
-                _s(Color.STYLE_BOLD, "bold", Color.FORE_RED, "red"),
-                Color.FORE_RED,
-                [Color.FORE_RED | Color.STYLE_BOLD, "bold", Color.FORE_RED, "red"],
-            ),
-            (
-                _s(Color.STYLE_BOLD, "bold", Color.FORE_RED, "red"),
-                "code",
-                [Color.FORE_MAGENTA | Color.STYLE_BOLD, "bold", Color.FORE_RED, "red"],
-            ),
-        ],
-    )
-    def test_with_base_color(self, value, color, expected, ctx):
+    _CASES = [
+        ("", None, [], ""),
+        ("", Color.FORE_RED, [], ""),
+        ("foo", None, [Color.NONE, "foo"], "foo"),
+        ("foo", Color.FORE_RED, [Color.FORE_RED, "foo"], "foo"),
+        ("foo", "code", [Color.FORE_MAGENTA, "foo"], "foo"),
+        (
+            _s(Color.STYLE_BOLD, "bold", Color.FORE_RED, "red"),
+            None,
+            [Color.STYLE_BOLD, "bold", Color.FORE_RED, "red"],
+            "boldred",
+        ),
+        (
+            _s(Color.STYLE_BOLD, "bold", Color.FORE_RED, "red"),
+            Color.FORE_RED,
+            [Color.FORE_RED | Color.STYLE_BOLD, "bold", Color.FORE_RED, "red"],
+            "boldred",
+        ),
+        (
+            _s(Color.STYLE_BOLD, "bold", Color.FORE_RED, "red"),
+            "code",
+            [Color.FORE_MAGENTA | Color.STYLE_BOLD, "bold", Color.FORE_RED, "red"],
+            "boldred",
+        ),
+    ]
+
+    @pytest.mark.parametrize(("value", "color", "expected", "expected_str"), _CASES)
+    def test_with_base_color(self, value, color, expected, expected_str, ctx):
         r = yuio.string.WithBaseColor(value, base_color=color)
         assert _join_consecutive_strings(ctx.str(r)) == _join_consecutive_strings(
             expected
         )
-        assert str(r) == "".join(part for part in expected if isinstance(part, str))
+
+    @pytest.mark.parametrize(("value", "color", "expected", "expected_str"), _CASES)
+    def test_with_base_color_str(self, value, color, expected, expected_str):
+        r = yuio.string.WithBaseColor(value, base_color=color)
+        assert str(r) == expected_str
 
     class TestLink:
-        @pytest.mark.parametrize(
-            ("value", "url", "expected"),
-            [
-                ("", "https://a.com", []),
-                (
-                    "foo",
-                    "https://a.com",
-                    [LinkMarker("https://a.com"), Color.NONE, "foo"],
-                ),
-                (
-                    _s(Color.FORE_RED, "red"),
-                    "https://a.com",
-                    [LinkMarker("https://a.com"), Color.FORE_RED, "red"],
-                ),
-            ],
-        )
+        _CASES = [
+            ("", "https://a.com", []),
+            (
+                "foo",
+                "https://a.com",
+                [LinkMarker("https://a.com"), Color.NONE, "foo"],
+            ),
+            (
+                _s(Color.FORE_RED, "red"),
+                "https://a.com",
+                [LinkMarker("https://a.com"), Color.FORE_RED, "red"],
+            ),
+        ]
+
+        @pytest.mark.parametrize(("value", "url", "expected"), _CASES)
         def test_link(self, value, url, expected, ctx):
             r = yuio.string.Link(value, url=url)
             assert _join_consecutive_strings(ctx.str(r)) == _join_consecutive_strings(
                 expected
             )
-            assert str(r) == "".join(part for part in expected if isinstance(part, str))
+
+        def test_link_str(self):
+            # Plain `str()` has no link support, so the URL follows in brackets.
+            assert str(yuio.string.Link("foo", url="https://a.com")) == (
+                "foo [https://a.com]"
+            )
 
         def test_link_no_colors(self, ostream, istream):
             ctx = ReprContext(
@@ -6200,370 +6319,402 @@ class TestHr:
         "right_end": "]]",
     }
 
-    @pytest.mark.parametrize(
-        ("value", "kwargs", "expected"),
-        [
-            (
-                "",
-                {},
-                [
-                    NO_WRAP_START,
-                    Color.FORE_MAGENTA,
-                    "────────────────────",
-                    NO_WRAP_END,
-                ],
-            ),
-            (
+    _CASES = [
+        (
+            "",
+            {},
+            [
+                NO_WRAP_START,
+                Color.FORE_MAGENTA,
+                "────────────────────",
+                NO_WRAP_END,
+            ],
+            None,
+        ),
+        (
+            "foo",
+            {},
+            [
+                NO_WRAP_START,
+                Color.FORE_MAGENTA,
+                "───────╴",
+                Color.NONE,
                 "foo",
-                {},
-                [
-                    NO_WRAP_START,
-                    Color.FORE_MAGENTA,
-                    "───────╴",
-                    Color.NONE,
-                    "foo",
-                    Color.FORE_MAGENTA,
-                    "╶────────",
-                    NO_WRAP_END,
-                ],
-            ),
-            (
-                "foo\nbar",
-                {},
-                [
-                    NO_WRAP_START,
-                    Color.FORE_MAGENTA,
-                    "───────╴",
-                    Color.NONE,
-                    "foo",
-                    Color.FORE_MAGENTA,
-                    "╶────────",
-                    Color.NONE,
-                    "\n",
-                    Color.FORE_MAGENTA,
-                    "───────╴",
-                    Color.NONE,
-                    "bar",
-                    Color.FORE_MAGENTA,
-                    "╶────────",
-                    NO_WRAP_END,
-                ],
-            ),
-            (
+                Color.FORE_MAGENTA,
+                "╶────────",
+                NO_WRAP_END,
+            ],
+            None,
+        ),
+        (
+            "foo\nbar",
+            {},
+            [
+                NO_WRAP_START,
+                Color.FORE_MAGENTA,
+                "───────╴",
+                Color.NONE,
                 "foo",
-                {"weight": 0},
-                [
-                    NO_WRAP_START,
-                    Color.FORE_MAGENTA,
-                    "        ",
-                    Color.NONE,
-                    "foo",
-                    Color.FORE_MAGENTA,
-                    "         ",
-                    NO_WRAP_END,
-                ],
-            ),
-            (
+                Color.FORE_MAGENTA,
+                "╶────────",
+                Color.NONE,
+                "\n",
+                Color.FORE_MAGENTA,
+                "───────╴",
+                Color.NONE,
+                "bar",
+                Color.FORE_MAGENTA,
+                "╶────────",
+                NO_WRAP_END,
+            ],
+            None,
+        ),
+        (
+            "foo",
+            {"weight": 0},
+            [
+                NO_WRAP_START,
+                Color.FORE_MAGENTA,
+                "        ",
+                Color.NONE,
                 "foo",
-                {"weight": 2},
-                [
-                    NO_WRAP_START,
-                    Color.FORE_MAGENTA,
-                    "━━━━━━━╸",
-                    Color.NONE,
-                    "foo",
-                    Color.FORE_MAGENTA,
-                    "╺━━━━━━━━",
-                    NO_WRAP_END,
-                ],
-            ),
-            (
+                Color.FORE_MAGENTA,
+                "         ",
+                NO_WRAP_END,
+            ],
+            None,
+        ),
+        (
+            "foo",
+            {"weight": 2},
+            [
+                NO_WRAP_START,
+                Color.FORE_MAGENTA,
+                "━━━━━━━╸",
+                Color.NONE,
                 "foo",
-                {"width": 3},
-                [
-                    NO_WRAP_START,
-                    Color.NONE,
-                    "foo",
-                    NO_WRAP_END,
-                ],
-            ),
-            (
+                Color.FORE_MAGENTA,
+                "╺━━━━━━━━",
+                NO_WRAP_END,
+            ],
+            None,
+        ),
+        (
+            "foo",
+            {"width": 3},
+            [
+                NO_WRAP_START,
+                Color.NONE,
                 "foo",
-                {"width": 5},
-                [
-                    NO_WRAP_START,
-                    Color.FORE_MAGENTA,
-                    "╴",
-                    Color.NONE,
-                    "foo",
-                    Color.FORE_MAGENTA,
-                    "╶",
-                    NO_WRAP_END,
-                ],
-            ),
-            (
+                NO_WRAP_END,
+            ],
+            "foo",
+        ),
+        (
+            "foo",
+            {"width": 5},
+            [
+                NO_WRAP_START,
+                Color.FORE_MAGENTA,
+                "╴",
+                Color.NONE,
                 "foo",
-                {"width": 7},
-                [
-                    NO_WRAP_START,
-                    Color.FORE_MAGENTA,
-                    "─╴",
-                    Color.NONE,
-                    "foo",
-                    Color.FORE_MAGENTA,
-                    "╶─",
-                    NO_WRAP_END,
-                ],
-            ),
-            (
+                Color.FORE_MAGENTA,
+                "╶",
+                NO_WRAP_END,
+            ],
+            None,
+        ),
+        (
+            "foo",
+            {"width": 7},
+            [
+                NO_WRAP_START,
+                Color.FORE_MAGENTA,
+                "─╴",
+                Color.NONE,
+                "foo",
+                Color.FORE_MAGENTA,
+                "╶─",
+                NO_WRAP_END,
+            ],
+            None,
+        ),
+        (
+            "foobar",
+            {"width": 7},
+            [
+                NO_WRAP_START,
+                Color.NONE,
                 "foobar",
-                {"width": 7},
-                [
-                    NO_WRAP_START,
-                    Color.NONE,
-                    "foobar",
-                    Color.FORE_MAGENTA,
-                    "╶",
-                    NO_WRAP_END,
-                ],
-            ),
-            (
+                Color.FORE_MAGENTA,
+                "╶",
+                NO_WRAP_END,
+            ],
+            None,
+        ),
+        (
+            "foobarbaz",
+            {"width": 7},
+            [
+                NO_WRAP_START,
+                Color.NONE,
+                "foobar…",
+                NO_WRAP_END,
+            ],
+            None,
+        ),
+        (
+            "foobarbaz",
+            {"width": 7, "overflow": ""},
+            [
+                NO_WRAP_START,
+                Color.NONE,
+                "foobarb",
+                NO_WRAP_END,
+            ],
+            "foobarb",
+        ),
+        (
+            "foobarbaz",
+            {"width": 7, "overflow": False},
+            [
+                NO_WRAP_START,
+                Color.NONE,
                 "foobarbaz",
-                {"width": 7},
-                [
-                    NO_WRAP_START,
-                    Color.NONE,
-                    "foobar…",
-                    NO_WRAP_END,
-                ],
-            ),
-            (
-                "foobarbaz",
-                {"width": 7, "overflow": ""},
-                [
-                    NO_WRAP_START,
-                    Color.NONE,
-                    "foobarb",
-                    NO_WRAP_END,
-                ],
-            ),
-            (
-                "foobarbaz",
-                {"width": 7, "overflow": False},
-                [
-                    NO_WRAP_START,
-                    Color.NONE,
-                    "foobarbaz",
-                    NO_WRAP_END,
-                ],
-            ),
-            (
-                "",
-                _HR_KWARGS_1,
-                [
-                    NO_WRAP_START,
-                    Color.FORE_MAGENTA,
-                    "<~~~~~~~~~~~~~~~~~~]",
-                    NO_WRAP_END,
-                ],
-            ),
-            (
+                NO_WRAP_END,
+            ],
+            "foobarbaz",
+        ),
+        (
+            "",
+            _HR_KWARGS_1,
+            [
+                NO_WRAP_START,
+                Color.FORE_MAGENTA,
+                "<~~~~~~~~~~~~~~~~~~]",
+                NO_WRAP_END,
+            ],
+            None,
+        ),
+        (
+            "foo",
+            _HR_KWARGS_1,
+            [
+                NO_WRAP_START,
+                Color.FORE_MAGENTA,
+                "<------>",
+                Color.NONE,
                 "foo",
-                _HR_KWARGS_1,
-                [
-                    NO_WRAP_START,
-                    Color.FORE_MAGENTA,
-                    "<------>",
-                    Color.NONE,
-                    "foo",
-                    Color.FORE_MAGENTA,
-                    "[=======]",
-                    NO_WRAP_END,
-                ],
-            ),
-            (
-                "",
-                _HR_KWARGS_2,
-                [
-                    NO_WRAP_START,
-                    Color.FORE_MAGENTA,
-                    "<<~^~^~^~^~^~^~^~^]]",
-                    NO_WRAP_END,
-                ],
-            ),
-            (
-                "",
-                {**_HR_KWARGS_2, "width": 19},
-                [
-                    NO_WRAP_START,
-                    Color.FORE_MAGENTA,
-                    "<<~^~^~^~^~^~^~^]] ",
-                    NO_WRAP_END,
-                ],
-            ),
-            (
-                "",
-                {**_HR_KWARGS_2, "width": 18},
-                [
-                    NO_WRAP_START,
-                    Color.FORE_MAGENTA,
-                    "<<~^~^~^~^~^~^~^]]",
-                    NO_WRAP_END,
-                ],
-            ),
-            (
-                "",
-                {**_HR_KWARGS_2, "width": 5},
-                [
-                    NO_WRAP_START,
-                    Color.FORE_MAGENTA,
-                    "<<]] ",
-                    NO_WRAP_END,
-                ],
-            ),
-            (
-                "",
-                {**_HR_KWARGS_2, "width": 4},
-                [
-                    NO_WRAP_START,
-                    Color.FORE_MAGENTA,
-                    "<<]]",
-                    NO_WRAP_END,
-                ],
-            ),
-            (
-                "",
-                {**_HR_KWARGS_2, "width": 3},
-                [
-                    NO_WRAP_START,
-                    Color.FORE_MAGENTA,
-                    "<< ",
-                    NO_WRAP_END,
-                ],
-            ),
-            (
-                "",
-                {**_HR_KWARGS_2, "width": 1},
-                [
-                    NO_WRAP_START,
-                    Color.FORE_MAGENTA,
-                    " ",
-                    NO_WRAP_END,
-                ],
-            ),
-            (
+                Color.FORE_MAGENTA,
+                "[=======]",
+                NO_WRAP_END,
+            ],
+            None,
+        ),
+        (
+            "",
+            _HR_KWARGS_2,
+            [
+                NO_WRAP_START,
+                Color.FORE_MAGENTA,
+                "<<~^~^~^~^~^~^~^~^]]",
+                NO_WRAP_END,
+            ],
+            None,
+        ),
+        (
+            "",
+            {**_HR_KWARGS_2, "width": 19},
+            [
+                NO_WRAP_START,
+                Color.FORE_MAGENTA,
+                "<<~^~^~^~^~^~^~^]] ",
+                NO_WRAP_END,
+            ],
+            "<<~^~^~^~^~^~^~^]] ",
+        ),
+        (
+            "",
+            {**_HR_KWARGS_2, "width": 18},
+            [
+                NO_WRAP_START,
+                Color.FORE_MAGENTA,
+                "<<~^~^~^~^~^~^~^]]",
+                NO_WRAP_END,
+            ],
+            "<<~^~^~^~^~^~^~^]]",
+        ),
+        (
+            "",
+            {**_HR_KWARGS_2, "width": 5},
+            [
+                NO_WRAP_START,
+                Color.FORE_MAGENTA,
+                "<<]] ",
+                NO_WRAP_END,
+            ],
+            "<<]] ",
+        ),
+        (
+            "",
+            {**_HR_KWARGS_2, "width": 4},
+            [
+                NO_WRAP_START,
+                Color.FORE_MAGENTA,
+                "<<]]",
+                NO_WRAP_END,
+            ],
+            "<<]]",
+        ),
+        (
+            "",
+            {**_HR_KWARGS_2, "width": 3},
+            [
+                NO_WRAP_START,
+                Color.FORE_MAGENTA,
+                "<< ",
+                NO_WRAP_END,
+            ],
+            "<< ",
+        ),
+        (
+            "",
+            {**_HR_KWARGS_2, "width": 1},
+            [
+                NO_WRAP_START,
+                Color.FORE_MAGENTA,
+                " ",
+                NO_WRAP_END,
+            ],
+            " ",
+        ),
+        (
+            "foo",
+            _HR_KWARGS_2,
+            [
+                NO_WRAP_START,
+                Color.FORE_MAGENTA,
+                "<<@#@#>>",
+                Color.NONE,
                 "foo",
-                _HR_KWARGS_2,
-                [
-                    NO_WRAP_START,
-                    Color.FORE_MAGENTA,
-                    "<<@#@#>>",
-                    Color.NONE,
-                    "foo",
-                    Color.FORE_MAGENTA,
-                    " [[=-=-]]",
-                    NO_WRAP_END,
-                ],
-            ),
-            (
+                Color.FORE_MAGENTA,
+                " [[=-=-]]",
+                NO_WRAP_END,
+            ],
+            None,
+        ),
+        (
+            "foo",
+            {**_HR_KWARGS_2, "width": 19},
+            [
+                NO_WRAP_START,
+                Color.FORE_MAGENTA,
+                "<<@#@#>>",
+                Color.NONE,
                 "foo",
-                {**_HR_KWARGS_2, "width": 19},
-                [
-                    NO_WRAP_START,
-                    Color.FORE_MAGENTA,
-                    "<<@#@#>>",
-                    Color.NONE,
-                    "foo",
-                    Color.FORE_MAGENTA,
-                    "[[=-=-]]",
-                    NO_WRAP_END,
-                ],
-            ),
-            (
+                Color.FORE_MAGENTA,
+                "[[=-=-]]",
+                NO_WRAP_END,
+            ],
+            "<<@#@#>>foo[[=-=-]]",
+        ),
+        (
+            "foo",
+            {**_HR_KWARGS_2, "width": 15},
+            [
+                NO_WRAP_START,
+                Color.FORE_MAGENTA,
+                "<<@#>>",
+                Color.NONE,
                 "foo",
-                {**_HR_KWARGS_2, "width": 15},
-                [
-                    NO_WRAP_START,
-                    Color.FORE_MAGENTA,
-                    "<<@#>>",
-                    Color.NONE,
-                    "foo",
-                    Color.FORE_MAGENTA,
-                    "[[=-]]",
-                    NO_WRAP_END,
-                ],
-            ),
-            (
+                Color.FORE_MAGENTA,
+                "[[=-]]",
+                NO_WRAP_END,
+            ],
+            "<<@#>>foo[[=-]]",
+        ),
+        (
+            "foo",
+            {**_HR_KWARGS_2, "width": 11},
+            [
+                NO_WRAP_START,
+                Color.FORE_MAGENTA,
+                "<<>>",
+                Color.NONE,
                 "foo",
-                {**_HR_KWARGS_2, "width": 11},
-                [
-                    NO_WRAP_START,
-                    Color.FORE_MAGENTA,
-                    "<<>>",
-                    Color.NONE,
-                    "foo",
-                    Color.FORE_MAGENTA,
-                    "[[]]",
-                    NO_WRAP_END,
-                ],
-            ),
-            (
+                Color.FORE_MAGENTA,
+                "[[]]",
+                NO_WRAP_END,
+            ],
+            "<<>>foo[[]]",
+        ),
+        (
+            "foo",
+            {**_HR_KWARGS_2, "width": 10},
+            [
+                NO_WRAP_START,
+                Color.FORE_MAGENTA,
+                ">> ",
+                Color.NONE,
                 "foo",
-                {**_HR_KWARGS_2, "width": 10},
-                [
-                    NO_WRAP_START,
-                    Color.FORE_MAGENTA,
-                    ">> ",
-                    Color.NONE,
-                    "foo",
-                    Color.FORE_MAGENTA,
-                    "[[]]",
-                    NO_WRAP_END,
-                ],
-            ),
-            (
+                Color.FORE_MAGENTA,
+                "[[]]",
+                NO_WRAP_END,
+            ],
+            ">> foo[[]]",
+        ),
+        (
+            "foo",
+            {**_HR_KWARGS_2, "width": 9},
+            [
+                NO_WRAP_START,
+                Color.FORE_MAGENTA,
+                ">> ",
+                Color.NONE,
                 "foo",
-                {**_HR_KWARGS_2, "width": 9},
-                [
-                    NO_WRAP_START,
-                    Color.FORE_MAGENTA,
-                    ">> ",
-                    Color.NONE,
-                    "foo",
-                    Color.FORE_MAGENTA,
-                    " [[",
-                    NO_WRAP_END,
-                ],
-            ),
-            (
+                Color.FORE_MAGENTA,
+                " [[",
+                NO_WRAP_END,
+            ],
+            ">> foo [[",
+        ),
+        (
+            "foo",
+            {**_HR_KWARGS_2, "width": 5},
+            [
+                NO_WRAP_START,
+                Color.FORE_MAGENTA,
+                " ",
+                Color.NONE,
                 "foo",
-                {**_HR_KWARGS_2, "width": 5},
-                [
-                    NO_WRAP_START,
-                    Color.FORE_MAGENTA,
-                    " ",
-                    Color.NONE,
-                    "foo",
-                    Color.FORE_MAGENTA,
-                    " ",
-                    NO_WRAP_END,
-                ],
-            ),
-        ],
-    )
-    def test_hr(self, value, kwargs, expected, ctx):
+                Color.FORE_MAGENTA,
+                " ",
+                NO_WRAP_END,
+            ],
+            " foo ",
+        ),
+    ]
+
+    @pytest.mark.parametrize(("value", "kwargs", "expected", "expected_str"), _CASES)
+    def test_hr(self, value, kwargs, expected, expected_str, ctx):
         r = yuio.string.Hr(value, **kwargs)
         assert _join_consecutive_strings(ctx.str(r)) == _join_consecutive_strings(
             expected
         )
-        assert str(r) == "".join(part for part in expected if isinstance(part, str))
+
+    @pytest.mark.parametrize(
+        ("value", "kwargs", "expected", "expected_str"), _pinned_str(_CASES)
+    )
+    def test_hr_str(self, value, kwargs, expected, expected_str):
+        r = yuio.string.Hr(value, **kwargs)
+        assert str(r) == expected_str
 
     def test_hr_no_args(self, ctx):
         r = yuio.string.Hr()
         assert _join_consecutive_strings(ctx.str(r)) == _join_consecutive_strings(
             [NO_WRAP_START, Color.FORE_MAGENTA, "────────────────────", NO_WRAP_END]
         )
-        assert str(r) == "────────────────────"
 
 
 class TestPlural:
@@ -6740,3 +6891,55 @@ class TestOrdinal:
         assert _join_consecutive_strings(
             ctx.str(r)._parts
         ) == _join_consecutive_strings([Color.NONE, expected])
+
+
+_RENDER_WITHOUT_THE_OUTPUT_LAYER = """
+    import json
+    import signal
+    import sys
+    import threading
+
+    import yuio.string
+
+    def sigcont():
+        return repr(signal.getsignal(signal.SIGCONT)) if hasattr(signal, "SIGCONT") else None
+
+    threads_before = sorted(t.name for t in threading.enumerate())
+    sigcont_before = sigcont()
+
+    rendered = str(yuio.string.Hr())
+
+    print(json.dumps({
+        "rendered": rendered,
+        "output_layer_imported": "yuio.io" in sys.modules,
+        "threads_before": threads_before,
+        "threads_after": sorted(t.name for t in threading.enumerate()),
+        "sigcont_before": sigcont_before,
+        "sigcont_after": sigcont(),
+    }))
+    """
+
+
+@pytest.fixture(scope="module")
+def isolated(tmp_path_factory: pytest.TempPathFactory) -> dict[str, _t.Any]:
+    return json.loads(
+        run_isolated_snippet(
+            _RENDER_WITHOUT_THE_OUTPUT_LAYER,
+            tmp_path_factory.mktemp("render_without_the_output_layer"),
+        )
+    )
+
+
+class TestStrWithoutTheOutputLayer:
+    def test_renders_with_no_capabilities(self, isolated: dict[str, _t.Any]):
+        # With no capabilities the ruler has no glyph, so it renders as spaces.
+        assert isolated["rendered"] == " " * yuio.theme.Theme().fallback_width
+
+    def test_does_not_import_the_output_layer(self, isolated: dict[str, _t.Any]):
+        assert isolated["output_layer_imported"] is False
+
+    def test_starts_no_thread(self, isolated: dict[str, _t.Any]):
+        assert isolated["threads_after"] == isolated["threads_before"] == ["MainThread"]
+
+    def test_installs_no_signal_handler(self, isolated: dict[str, _t.Any]):
+        assert isolated["sigcont_after"] == isolated["sigcont_before"]

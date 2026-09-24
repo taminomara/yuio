@@ -5,6 +5,7 @@ import pathlib
 import pytest
 
 import yuio.exec
+import yuio.io
 
 from typing import Any
 
@@ -200,7 +201,7 @@ def test_stderr_to_message_channel():
         def info(self, msg, *args, **kwargs):
             raw_calls.append((msg, args))
 
-    result = yuio.exec.exec(*make_script(), stderr=_Cap())
+    result = yuio.exec.exec(*make_script(), stderr=_Cap(yuio.io.stderr.term))
     # Line is passed as a format arg, never as the format string itself.
     assert ("%s", ("err_message",)) in raw_calls
     assert result.stderr.strip() == "err_message"
@@ -249,12 +250,21 @@ def test_resolve_handler_logger_name():
 def test_resolve_handler_message_channel():
     from yuio.io import MessageChannel
 
-    channel = MessageChannel()
+    channel = MessageChannel(yuio.io.stderr.term)
     assert yuio.exec._resolve_handler(channel) == channel.info
 
 
+def test_resolve_handler_message_channel_base():
+    from yuio.io import LogTask, SuspendOutput
+
+    with SuspendOutput() as suspender:
+        assert yuio.exec._resolve_handler(suspender) == suspender.info
+    with LogTask("t") as task:
+        assert yuio.exec._resolve_handler(task.channel) == task.channel.info
+
+
 def test_resolve_handler_invalid():
-    with pytest.raises(TypeError):
+    with pytest.raises(TypeError, match=r"MessageChannelBase"):
         yuio.exec._resolve_handler(123)  # type: ignore[arg-type]
 
 

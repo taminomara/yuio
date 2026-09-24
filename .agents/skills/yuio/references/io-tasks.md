@@ -125,22 +125,27 @@ choosing between updating the widget vs. printing a plain message).
 ## SuspendOutput
 
 ```python
-class SuspendOutput(MessageChannel):
-    def __init__(self, initial_channel: MessageChannel | None = None, /): ...
+class SuspendOutput(MessageChannelBase):
+    def __init__(self): ...
     def resume(self): ...
 ```
 
-`SuspendOutput()` pauses the whole output pipeline, including raw
-`print()`s to wrapped `sys.stdout`/`sys.stderr`, until `resume()` runs (called
-automatically on `__exit__`, or earlier if you call it yourself — e.g. before
-handing off to an interactive subprocess). To write through the suspension,
-use the module-level `yuio.io.orig_stdout()` / `yuio.io.orig_stderr()`
-functions (not methods on the class). Since `SuspendOutput` is itself a
-`MessageChannel`, calls on the instance bypass the suspension:
+`SuspendOutput()` pauses everything that goes through the output layer:
+`yuio.io.stderr`/`yuio.io.stdout` when they write to the terminal that tasks
+are drawn on, anything written to `sys.stdout`/`sys.stderr` while those streams
+are wrapped (a `print()`, or a `MessageChannel` built over a wrapped stream),
+and records printed by a `yuio.io.Handler`. Everything else keeps flowing; a
+`MessageChannel` over a log file writes straight through the pause. The pause
+lasts until `resume()` runs (called automatically on `__exit__`, or earlier if
+you call it yourself, e.g. before handing off to an interactive subprocess). To
+write through the suspension, use the module-level `yuio.io.orig_stdout()` /
+`yuio.io.orig_stderr()` functions (not methods on the class). The instance is
+itself a channel that prints through the default channel with
+`ignore_suspended=True`, so calls on it bypass the suspension:
 
 ```python
 with yuio.io.SuspendOutput() as out:
-    print("queued until output resumes")
+    print("queued until output resumes, if sys.stdout is wrapped")
     out.info("printed immediately, bypassing suspension")
 ```
 
@@ -309,9 +314,8 @@ iteration/wait calls themselves need `await`/`async for`.
   `exec.md`.
 - `MessageChannel` override hooks (`_print`/`_make_ctx`/`_get_indent`) for
   building a custom channel like `LogTask.channel` (`_LogTaskChannel`) —
-  `io-output.md`. `SuspendOutput` overrides none of these; it's a
-  `MessageChannel` that sets `ignore_suspended=True` in its own message
-  kwargs instead.
+  `io-output.md`. `SuspendOutput` overrides `_print` to print through the
+  default channel, and defaults `ignore_suspended` to `True`.
 - `task/...`/`task/log` color paths and `msg_decorations_unicode`/
   `msg_decorations_ascii` decoration syntax — `theming.md`.
 - Full `Widget[T]` contract beyond `layout()`/`draw()` — `event(KeyboardEvent)

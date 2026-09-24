@@ -1,8 +1,8 @@
 # Content Audit: AI Skill vs. Human Sphinx Documentation
 
-**Audit Date:** 2026-08-02  
-**Auditor:** Claude (content preservation audit)  
-**Scope:** 27 gaps from gap-analysis-source.md  
+**Audit Date:** 2026-08-02
+**Auditor:** Claude (content preservation audit)
+**Scope:** 27 gaps from gap-analysis-source.md
 **Task:** Classify gaps as missing/partially present/actually present; validate conflicting gaps against code; assess importance.
 
 ---
@@ -575,4 +575,3 @@ The human Sphinx documentation can preserve the full correctness-critical fact s
 The two non-portable structures (traps synthesis, canonical-location table) are agent-specific routing artifacts. They guide agent reasoning across topics but are not individual facts to be scattered throughout docstrings. If preserved, they should live in a front-matter router (like the skill's SKILL.md), not embedded in autodoc stubs.
 
 **Estimated effort:** 10–15 docstring edits + 3–5 prose sections to fully close all gaps.
-

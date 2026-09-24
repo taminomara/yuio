@@ -78,7 +78,7 @@ class ExampleWidget(yuio.widget.Widget[None]):
 
 
 if __name__ == "__main__":
-    term = yuio.io.get_term()
+    term = yuio.io.stderr.term
     theme = yuio.io.get_theme()
 
     widget = ExampleWidget()

@@ -1,4 +1,5 @@
 import io
+import os
 import string
 
 import pytest
@@ -585,6 +586,25 @@ class TestRenderContext:
                 "                    ",
             ],
         )
+
+    def test_the_canvas_measures_the_terminal_it_draws_on(
+        self,
+        term: yuio.term.Term,
+        theme: yuio.theme.Theme,
+        monkeypatch: pytest.MonkeyPatch,
+    ):
+        seen = []
+
+        def spy(stream=None, /, fallback=(80, 24)):
+            seen.append(stream)
+            return os.terminal_size(fallback)
+
+        monkeypatch.setattr(yuio.term, "get_tty_size", spy)
+
+        rc = yuio.widget.RenderContext(term, theme)
+        rc.prepare()
+
+        assert seen == [term.ostream]
 
 
 class TestLine:

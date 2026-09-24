@@ -777,6 +777,19 @@ class ParsingError(yuio.PrettyException, ValueError, argparse.ArgumentTypeError)
         return colorable
 
 
+# XXX: I don't like that we're building something that should be handled by existing describe_* methods.
+def _describe_options(
+    options: _t.Collection[yuio.widget.Option[_t.Any]] | None,
+) -> str | None:
+    if not options:
+        return None
+    desc = "|".join(
+        option.display_text_prefix + option.display_text + option.display_text_suffix
+        for option in options
+    )
+    return f"{{{desc}}}" if len(options) > 1 else desc
+
+
 class PartialParser(abc.ABC):
     """
     An interface of a partial parser.
@@ -1233,6 +1246,11 @@ class Parser(PartialParser, _t.Generic[T_co]):
 
         raise NotImplementedError()
 
+    def _describe_choices(self) -> str | None:
+        # Like `describe`, but lists all options without a length limit.
+        # `yuio.io` shows it in prompts that have no widget.
+        return _describe_options(self.options())
+
     @abc.abstractmethod
     def completer(self) -> yuio.complete.Completer | None:
         """
@@ -1628,6 +1646,14 @@ class MappingParser(WrappingParser[T, Parser[U]], _t.Generic[T, U]):
 
     def describe_many(self) -> str | tuple[str, ...]:
         return self._inner.describe_many()
+
+    def _describe_choices(self) -> str | None:
+        options = self.options()
+        if options is None:
+            # Inner parser may still list choices (e.g. a collection of them).
+            return self._inner._describe_choices()
+        # A wrapper that narrows options (e.g. `OneOf`) lists what's left.
+        return _describe_options(options)
 
     def completer(self) -> yuio.complete.Completer | None:
         return self._inner.completer()
@@ -3670,6 +3696,10 @@ class Secret(Map[SecretValue[T], T], _t.Generic[T]):
     def options(self) -> _t.Collection[yuio.widget.Option[SecretValue[T]]] | None:
         return None
 
+    def _describe_choices(self) -> str | None:
+        # Never list a secret's values.
+        return None
+
     def widget(
         self,
         default: object | yuio.Missing,
@@ -3838,6 +3868,14 @@ class CollectionParser(
 
     def options(self) -> _t.Collection[yuio.widget.Option[C]] | None:
         return None
+
+    def _describe_choices(self) -> str | None:
+        # Unlike `describe`, the item is listed once: the full list is too long
+        # to repeat.
+        value = self._inner._describe_choices()
+        if value is None:
+            return None
+        return f"{value}[{self._delimiter or ' '}...]"
 
     def completer(self) -> yuio.complete.Completer | None:
         completer = self._inner.completer()
@@ -4897,7 +4935,10 @@ class Union(WrappingParser[T, tuple[Parser[T], ...]], ValueParser[T], _t.Generic
         result = []
         got_options = False
         for parser in self._inner:
-            if options := parser.options():
+            options = parser.options()
+            if options is None:
+                return None
+            if options:
                 result.extend(options)
                 got_options = True
         if got_options:
@@ -4923,16 +4964,10 @@ class Union(WrappingParser[T, tuple[Parser[T], ...]], ValueParser[T], _t.Generic
         input_description: str | None,
         default_description: str | None,
     ) -> yuio.widget.Widget[T | yuio.Missing]:
-        options = []
-        for parser in self._inner:
-            parser_options = parser.options()
-            if parser_options is None:
-                options = None
-                break
-            options.extend(parser_options)
-
-        if not options:
+        collected = self.options()
+        if not collected:
             return super().widget(default, input_description, default_description)
+        options: list[yuio.widget.Option[T | yuio.Missing]] = list(collected)
 
         if default is yuio.MISSING:
             default_index = 0
@@ -5610,7 +5645,8 @@ class WithMeta(MappingParser[T, T], _t.Generic[T]):
         inner parser.
     :param desc:
         description override. This short string will be used in CLI, widgets, and
-        completers to describe expected value.
+        completers to describe expected value. It does not hide a fixed set of
+        values: selection widgets and prompts without a widget still list them.
     :param completer:
         completer override. Pass :data:`None` to disable completion.
 

@@ -415,6 +415,7 @@ Re-imports
 
 from __future__ import annotations
 
+import abc
 import dataclasses
 import functools
 import inspect
@@ -1353,6 +1354,7 @@ class App(_t.Generic[C]):
                 options.append(yuio.cli.BugReportOption(app=self))
             options.append(yuio.cli.CompletionOption())
             options.append(_ColorOption())
+            options.append(_InteractiveOption())
 
         subcommands: dict[
             str, yuio.cli.Command[_t.Any] | yuio.cli.LazyCommand[_t.Any]
@@ -1489,6 +1491,7 @@ def _command_from_callable(
             annotations[name] = annotation
 
     dct["_color"] = None
+    dct["_interactive"] = None
     dct["_verbose"] = 0
     dct["_subcommand"] = None
     dct["_subcommand_ns"] = None
@@ -1562,36 +1565,26 @@ def _run_custom_completer(command: yuio.cli.Command[_t.Any], raw_data: str, word
         yuio.complete._run_completer_at_index(completer, is_many, index, word)
 
 
+_ScannedSetting: _t.TypeAlias = "yuio.term.ColorSupport | bool"
+
+
 @dataclass(eq=False, kw_only=True)
-class _ColorOption(yuio.cli.Option[_t.Never]):
-    # `yuio.term` will scan `sys.argv` on its own, this option just checks format
-    # and adds help entry.
+class _PreScannedOption(yuio.cli.Option[_t.Never]):
+    # `yuio.term` scans `sys.argv` for these settings on its own; these options
+    # only check format and add help entries.
 
-    _ALLOWED_VALUES = (
-        "y",
-        "yes",
-        "true",
-        "1",
-        "n",
-        "no",
-        "false",
-        "0",
-        "ansi",
-        "ansi-256",
-        "ansi-true",
-    )
+    _FLAG: _ClassVar[str]
+    _NEGATIVE_FLAG: _ClassVar[str]
+    _DEST: _ClassVar[str]
+    _HELP: _ClassVar[str]
+    _PARSE_ERROR: _ClassVar[_t.LiteralString]
 
-    _PUBLIC_VALUES = (
-        ("true", "3-bit colors or higher"),
-        ("false", "disable colors"),
-        ("ansi", "force 3-bit colors"),
-        ("ansi-256", "force 8-bit colors"),
-        ("ansi-true", "force 24-bit colors"),
-    )
+    # Values shown in help, errors, and completions; `yuio.term` accepts more.
+    _PUBLIC_VALUES: _ClassVar[tuple[tuple[str, str], ...]]
 
     def __init__(self):
         super().__init__(
-            flags=["--color", "--no-color"],
+            flags=[self._FLAG, self._NEGATIVE_FLAG],
             allow_inline_arg=True,
             allow_implicit_inline_arg=True,
             nargs=0,
@@ -1600,13 +1593,17 @@ class _ColorOption(yuio.cli.Option[_t.Never]):
             metavar=(),
             mutex_group=None,
             usage=yuio.COLLAPSE,
-            help="Enable or disable ANSI colors.",
+            help=self._HELP,
             help_group=yuio.cli.MISC_GROUP,
             show_if_inherited=False,
             allow_abbrev=False,
-            dest="_color",
+            dest=self._DEST,
             default_desc=None,
         )
+
+    @staticmethod
+    @abc.abstractmethod
+    def _parse(value: str) -> _ScannedSetting | None: ...
 
     def process(
         self,
@@ -1616,13 +1613,13 @@ class _ColorOption(yuio.cli.Option[_t.Never]):
         ns: yuio.cli.Namespace,
     ):
         if isinstance(arguments, yuio.cli.Argument):
-            if flag and flag.value == "--no-color":
+            if flag and flag.value == self._NEGATIVE_FLAG:
                 raise yuio.cli.ArgumentError(
                     "This flag can't have arguments", flag=flag, arguments=arguments
                 )
-            if arguments.value.casefold() not in self._ALLOWED_VALUES:
+            if self._parse(arguments.value) is None:
                 raise yuio.cli.ArgumentError(
-                    "Can't parse `%r` as color, should be %s",
+                    self._PARSE_ERROR,
                     arguments.value,
                     yuio.string.Or(value for value, _ in self._PUBLIC_VALUES),
                     flag=flag,
@@ -1635,7 +1632,7 @@ class _ColorOption(yuio.cli.Option[_t.Never]):
 
     @functools.cached_property
     def primary_long_flags(self):
-        return ["--color", "--no-color"]
+        return [self._FLAG, self._NEGATIVE_FLAG]
 
     def format_alias_flags(
         self,
@@ -1647,23 +1644,14 @@ class _ColorOption(yuio.cli.Option[_t.Never]):
         list[yuio.string.ColorizedString | tuple[yuio.string.ColorizedString, str]]
         | None
     ):
-        if self.flags is yuio.POSITIONAL:
-            return None
-
-        primary_flags = set(self.primary_long_flags or [])
-        if self.primary_short_flag:
-            primary_flags.add(self.primary_short_flag)
-
-        aliases: list[
-            yuio.string.ColorizedString | tuple[yuio.string.ColorizedString, str]
-        ] = []
+        # `nargs=0` hides the value in usage, so list accepted values as an alias.
         flag_color = ctx.get_color("hl/flag:sh-usage")
         punct_color = ctx.get_color("hl/punct:sh-usage")
         metavar_color = ctx.get_color("hl/metavar:sh-usage")
         res = yuio.string.ColorizedString()
         res.start_no_wrap()
         res.append_color(flag_color)
-        res.append_str("--color")
+        res.append_str(self._FLAG)
         res.end_no_wrap()
         res.append_color(punct_color)
         res.append_str("={")
@@ -1677,8 +1665,7 @@ class _ColorOption(yuio.cli.Option[_t.Never]):
             sep = True
         res.append_color(punct_color)
         res.append_str("}")
-        aliases.append(res)
-        return aliases
+        return [res]
 
     def get_completer(self) -> tuple[yuio.complete.Completer | None, bool]:
         return yuio.complete.Choice(
@@ -1687,3 +1674,40 @@ class _ColorOption(yuio.cli.Option[_t.Never]):
                 for value, comment in self._PUBLIC_VALUES
             ]
         ), False
+
+
+class _ColorOption(_PreScannedOption):
+    _FLAG = yuio.term._COLOR_FLAG
+    _NEGATIVE_FLAG = yuio.term._NO_COLOR_FLAG
+    _DEST = "_color"
+    _HELP = "Enable or disable ANSI colors."
+    _PARSE_ERROR = "Can't parse `%r` as color, should be %s"
+
+    _PUBLIC_VALUES = (
+        ("true", "3-bit colors or higher"),
+        ("false", "disable colors"),
+        ("ansi", "force 3-bit colors"),
+        ("ansi-256", "force 8-bit colors"),
+        ("ansi-true", "force 24-bit colors"),
+    )
+
+    @staticmethod
+    def _parse(value: str) -> _ScannedSetting | None:
+        return yuio.term._parse_color_setting(value)
+
+
+class _InteractiveOption(_PreScannedOption):
+    _FLAG = yuio.term._INTERACTIVE_FLAG
+    _NEGATIVE_FLAG = yuio.term._NO_INTERACTIVE_FLAG
+    _DEST = "_interactive"
+    _HELP = "Enable or disable questions asked on the terminal."
+    _PARSE_ERROR = "Can't parse `%r` as interactivity, should be %s"
+
+    _PUBLIC_VALUES = (
+        ("true", "ask even if the run looks non-interactive"),
+        ("false", "never ask, use defaults instead"),
+    )
+
+    @staticmethod
+    def _parse(value: str) -> _ScannedSetting | None:
+        return yuio.term._parse_interactive_setting(value)

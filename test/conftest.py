@@ -10,6 +10,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import textwrap
 import traceback
 from dataclasses import dataclass
@@ -97,8 +98,16 @@ def height() -> int:
 
 
 @pytest.fixture
-def ostream() -> io.StringIO:
-    return _MockedOStream()
+def term_device() -> _t.Iterator[int]:
+    # One descriptor for both sides of the mocked terminal, so `_same_device` can
+    # stat them. A file, not a pipe: Windows zeroes a pipe's device and inode.
+    with tempfile.TemporaryFile() as file:
+        yield file.fileno()
+
+
+@pytest.fixture
+def ostream(term_device: int) -> io.StringIO:
+    return _MockedOStream(device=term_device)
 
 
 @pytest.fixture
@@ -112,8 +121,20 @@ def stdout() -> io.StringIO:
 
 
 @pytest.fixture
-def istream() -> _t.TextIO:
-    return _MockedIStream()
+def istream(term_device: int) -> _t.TextIO:
+    return _MockedIStream(device=term_device)
+
+
+@pytest.fixture
+def merged_ostreams(tmp_path: pathlib.Path) -> _t.Iterator[MergedOStreams]:
+    merged_path = tmp_path / "merged"
+    # Line-buffered: the handles share an offset but buffer separately.
+    with (
+        open(merged_path, "w", encoding="utf-8", buffering=1) as first,
+        os.fdopen(os.dup(first.fileno()), "w", encoding="utf-8", buffering=1) as second,
+        open(tmp_path / "other", "w", encoding="utf-8", buffering=1) as other,
+    ):
+        yield MergedOStreams(first, second, other, merged_path)
 
 
 @pytest.fixture
@@ -121,16 +142,23 @@ def theme() -> yuio.theme.Theme:
     return TestTheme()
 
 
-@pytest.fixture
-def term(ostream: io.StringIO, istream: _t.TextIO) -> yuio.term.Term:
-    return yuio.term.Term(
-        ostream,
-        istream,
+def make_term(
+    ostream: _t.TextIO, istream: _t.TextIO, **overrides: _t.Any
+) -> yuio.term.Term:
+    # A full-featured terminal unless `overrides` says otherwise.
+    kwargs: dict[str, _t.Any] = dict(
         color_support=yuio.term.ColorSupport.ANSI_TRUE,
         ostream_is_tty=True,
         istream_is_tty=True,
         is_unicode=True,
     )
+    kwargs.update(overrides)
+    return yuio.term.Term(ostream, istream, **kwargs)
+
+
+@pytest.fixture
+def term(ostream: io.StringIO, istream: _t.TextIO) -> yuio.term.Term:
+    return make_term(ostream, istream)
 
 
 @pytest.fixture
@@ -197,71 +225,214 @@ def enable_bg_updates() -> bool:
     return False
 
 
+@pytest.fixture
+def prompt_state() -> yuio.io._PromptState | None:
+    # `None` leaves it unresolved, so `yuio.io.interactive` detects it from the
+    # installed streams.
+    return yuio.io._PromptState.OK
+
+
+@pytest.fixture
+def fresh_output_layer(monkeypatch: pytest.MonkeyPatch, restore_wrapped_streams: None):
+    # No output layer: the test builds one itself, from cold.
+    monkeypatch.setattr("yuio.io._OUTPUT", None)
+    monkeypatch.setattr("yuio.io._STDERR_CHANNEL", None)
+    monkeypatch.setattr("yuio.io._STDOUT_CHANNEL", None)
+
+
+@pytest.fixture
+def restore_wrapped_streams() -> _t.Iterator[None]:
+    yield
+
+    yuio.io.restore_streams()
+    if yuio.io._OUTPUT is not None:
+        yuio.io._OUTPUT.stop()
+
+
+@pytest.fixture
+def install_output(
+    theme: yuio.theme.Theme,
+    stdout: io.StringIO,
+    stderr: io.StringIO,
+    enable_bg_updates: bool,
+    monkeypatch: pytest.MonkeyPatch,
+) -> _t.Iterator[_t.Callable[..., yuio.io._Output]]:
+    # Replaces the output layer for the rest of the test; stops what it built.
+    built: list[yuio.io._Output] = []
+
+    def install(
+        term: yuio.term.Term | None = None,
+        *,
+        theme: yuio.theme.Theme | None = theme,
+        stdout: _t.TextIO = stdout,
+        stderr: _t.TextIO = stderr,
+        enable_bg_updates: bool = enable_bg_updates,
+    ) -> yuio.io._Output:
+        output = _install_io_state(
+            monkeypatch,
+            term,
+            theme,
+            stdout=stdout,
+            stderr=stderr,
+            enable_bg_updates=enable_bg_updates,
+        )
+        built.append(output)
+        return output
+
+    yield install
+
+    for output in built:
+        output.stop()
+
+
+@pytest.fixture(autouse=True)
+def no_ci_markers():
+    # Clears CI markers from the developer's shell. A separate `MonkeyPatch`
+    # keeps this out of the shared `monkeypatch`'s teardown order.
+    with pytest.MonkeyPatch.context() as mp:
+        for name in ("CI", *yuio.term._CI_ENV_VARS):
+            mp.delenv(name, raising=False)
+        yield
+
+
+def _reset_terminal_resolution():
+    yuio.term._TTY_SETUP_PERFORMED = False
+    yuio.term._TTY_OSTREAM = None
+    yuio.term._TTY_ISTREAM = None
+    yuio.term._COLOR_POLICY_PERFORMED = False
+    yuio.term._EXPLICIT_COLOR_SUPPORT = None
+    yuio.term._COLOR_SUPPORT = yuio.color.ColorSupport.NONE
+    yuio.term._INTERACTIVE_POLICY_PERFORMED = False
+    yuio.term._EXPLICIT_INTERACTIVE = None
+    yuio.term._TERMINAL_THEME_PERFORMED = False
+    yuio.term._TERMINAL_THEME = None
+    yuio.term._VT_PROCESSING_PERFORMED = False
+    yuio.term._VT_PROCESSING = False
+    yuio.term._IN_CI = None
+
+
+def _install_io_state(
+    monkeypatch: pytest.MonkeyPatch,
+    term: yuio.term.Term | None,
+    theme: yuio.theme.Theme | None,
+    *,
+    stdout: _t.TextIO,
+    stderr: _t.TextIO,
+    enable_bg_updates: bool,
+) -> yuio.io._Output:
+    # The build below can touch the output layer before `_OUTPUT` is set; the
+    # mocks keep it off the suite's real terminal.
+    prev = yuio.io._ORIG_STDOUT, yuio.io._ORIG_STDERR
+    yuio.io._ORIG_STDOUT, yuio.io._ORIG_STDERR = stdout, stderr
+    try:
+        err_term = term or yuio.term.get_term_from_stream(
+            stderr, sys.stdin, allow_env_overrides=True
+        )
+        out_term = yuio.term.get_term_from_stream(
+            stdout, sys.stdin, allow_env_overrides=True
+        )
+        output = yuio.io._Output(
+            err_term,
+            theme if theme is not None else yuio.theme.load(err_term),
+            enable_bg_updates=enable_bg_updates,
+        )
+        monkeypatch.setattr("yuio.io._OUTPUT", output)
+        monkeypatch.setattr(
+            "yuio.io._STDERR_CHANNEL", yuio.io._build_channel(err_term, err_term)
+        )
+        monkeypatch.setattr(
+            "yuio.io._STDOUT_CHANNEL", yuio.io._build_channel(out_term, err_term)
+        )
+    finally:
+        yuio.io._ORIG_STDOUT, yuio.io._ORIG_STDERR = prev
+    return output
+
+
 @pytest.fixture(autouse=True)
 def setup_io(
+    request: pytest.FixtureRequest,
     term: yuio.term.Term,
     theme: yuio.theme.Theme,
-    monkeypatch: pytest.MonkeyPatch,
     enable_bg_updates: bool,
     width: int,
     height: int,
     stderr: io.StringIO,
     stdout: io.StringIO,
+    prompt_state: yuio.io._PromptState | None,
 ):
+    if request.node.get_closest_marker("no_io_setup") is not None:
+        yield
+        _reset_terminal_resolution()
+        return
+
     assert yuio.term._TTY_SETUP_PERFORMED is False, "previous test didn't clean up"
-    assert not hasattr(yuio.term, "_TTY_OUTPUT"), "previous test didn't clean up"
-    assert not hasattr(yuio.term, "_TTY_INPUT"), "previous test didn't clean up"
-    assert not hasattr(yuio.term, "_TERMINAL_THEME"), "previous test didn't clean up"
-    assert not hasattr(yuio.term, "_EXPLICIT_COLOR_SUPPORT"), (
+    assert yuio.term._COLOR_POLICY_PERFORMED is False, "previous test didn't clean up"
+    assert yuio.term._INTERACTIVE_POLICY_PERFORMED is False, (
         "previous test didn't clean up"
     )
-    assert not hasattr(yuio.term, "_COLOR_SUPPORT"), "previous test didn't clean up"
+    assert yuio.term._TERMINAL_THEME_PERFORMED is False, "previous test didn't clean up"
+    assert yuio.term._VT_PROCESSING_PERFORMED is False, "previous test didn't clean up"
+    assert yuio.term._TTY_OSTREAM is None, "previous test didn't clean up"
+    assert yuio.term._TTY_ISTREAM is None, "previous test didn't clean up"
+    assert yuio.term._TERMINAL_THEME is None, "previous test didn't clean up"
+    assert yuio.term._EXPLICIT_COLOR_SUPPORT is None, "previous test didn't clean up"
+    assert yuio.term._COLOR_SUPPORT is yuio.color.ColorSupport.NONE, (
+        "previous test didn't clean up"
+    )
+    assert yuio.term._EXPLICIT_INTERACTIVE is None, "previous test didn't clean up"
+    assert yuio.io._PROMPT_STATE is None, "previous test didn't clean up"
     assert yuio.io._STREAMS_WRAPPED is False, "previous test didn't clean up"
-    assert yuio.io._IO_MANAGER is None, "previous test didn't clean up"
+    assert yuio.io._OUTPUT is None, "previous test didn't clean up"
+    assert yuio.io._STDERR_CHANNEL is None, "previous test didn't clean up"
+    assert yuio.io._STDOUT_CHANNEL is None, "previous test didn't clean up"
     assert yuio.io._ORIG_STDERR is None, "previous test didn't clean up"
     assert yuio.io._ORIG_STDOUT is None, "previous test didn't clean up"
 
-    monkeypatch.setattr("sys.argv", ["prog"])
+    # A `MonkeyPatch` of its own, so the shared `monkeypatch` fixture is not a
+    # dependency of this one and unwinds before the teardown below.
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr("sys.argv", ["prog"])
+        mp.setattr(
+            "yuio.term.get_tty_size",
+            lambda *_, **__: os.terminal_size((width, height)),
+        )
+        mp.setattr("yuio.term._is_foreground", lambda *_, **__: True)
+        mp.setattr("yuio.io._PROMPT_STATE", prompt_state)
+        yuio.term._TTY_OSTREAM = term.ostream
+        yuio.term._TTY_ISTREAM = term.istream
+        yuio.term._TTY_SETUP_PERFORMED = True
+        yuio.term._EXPLICIT_COLOR_SUPPORT = None
+        yuio.term._COLOR_SUPPORT = term.color_support
+        yuio.term._COLOR_POLICY_PERFORMED = True
+        yuio.term._EXPLICIT_INTERACTIVE = None
+        yuio.term._INTERACTIVE_POLICY_PERFORMED = True
+        yuio.term._TERMINAL_THEME = None
+        yuio.term._TERMINAL_THEME_PERFORMED = True
 
-    monkeypatch.setattr(
-        "yuio.term.get_tty_size",
-        lambda *_, **__: os.terminal_size((width, height)),
-    )
+        output = _install_io_state(
+            mp,
+            term,
+            theme,
+            stdout=stdout,
+            stderr=stderr,
+            enable_bg_updates=enable_bg_updates,
+        )
 
-    monkeypatch.setattr("yuio.term._is_foreground", lambda *_, **__: True)
-    yuio.term._TTY_SETUP_PERFORMED = True
-    yuio.term._TTY_OUTPUT = term.ostream
-    yuio.term._TTY_INPUT = term.istream
-    yuio.term._TERMINAL_THEME = None
-    yuio.term._EXPLICIT_COLOR_SUPPORT = None
-    yuio.term._COLOR_SUPPORT = term.color_support
+        yuio.term._IN_CI = None
 
-    yuio.io._ORIG_STDERR = stderr
-    yuio.io._ORIG_STDOUT = stdout
-    io_manager = yuio.io._IoManager(term, theme, enable_bg_updates=enable_bg_updates)
-    monkeypatch.setattr("yuio.io._IO_MANAGER", io_manager)
-    yuio.io._ORIG_STDERR = yuio.io._ORIG_STDOUT = None
+        yield
 
-    yuio.term._IN_CI = None
+        output.stop()
 
-    yield
-
-    io_manager.stop()
-
-    yuio.term._TTY_SETUP_PERFORMED = False
-    del yuio.term._TTY_OUTPUT
-    del yuio.term._TTY_INPUT
-    del yuio.term._TERMINAL_THEME
-    del yuio.term._EXPLICIT_COLOR_SUPPORT
-    del yuio.term._COLOR_SUPPORT
-    try:
-        assert yuio.io._STREAMS_WRAPPED is False, "this test didn't clean up"
-        assert yuio.io._ORIG_STDERR is None, "this test didn't clean up"
-        assert yuio.io._ORIG_STDOUT is None, "this test didn't clean up"
-    finally:
-        yuio.io._STREAMS_WRAPPED = False
-        yuio.io._ORIG_STDERR = None
-        yuio.io._ORIG_STDOUT = None
+        _reset_terminal_resolution()
+        try:
+            assert yuio.io._STREAMS_WRAPPED is False, "this test didn't clean up"
+            assert yuio.io._ORIG_STDERR is None, "this test didn't clean up"
+            assert yuio.io._ORIG_STDOUT is None, "this test didn't clean up"
+        finally:
+            yuio.io._STREAMS_WRAPPED = False
+            yuio.io._ORIG_STDERR = None
+            yuio.io._ORIG_STDOUT = None
 
 
 @pytest.fixture(scope="module")
@@ -272,6 +443,48 @@ def original_datadir(request: pytest.FixtureRequest):
 
 _REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 _TYPE_CHECK_PY = "3.14"
+
+
+def clean_child_env(extra: dict[str, str] | None = None) -> dict[str, str]:
+    """
+    Environment for a child process running yuio from this checkout, with the
+    developer's own color and CI settings removed.
+
+    """
+
+    env = {**os.environ, "PYTHONPATH": str(_REPO_ROOT)}
+    for name in ("FORCE_COLOR", "YUIO_FORCE_FULL_TERM_SUPPORT", "CI"):
+        env.pop(name, None)
+    for name in yuio.term._CI_ENV_VARS:
+        env.pop(name, None)
+    env.update(extra or {})
+    return env
+
+
+def run_isolated_snippet(
+    snippet: str,
+    tmp_path: pathlib.Path,
+    extra_env: dict[str, str] | None = None,
+) -> str:
+    """
+    Run `snippet` in a fresh interpreter with yuio from this checkout
+    and return its stdout.
+
+    """
+
+    script = tmp_path / "snippet.py"
+    script.write_text(textwrap.dedent(snippet), encoding="utf-8")
+    proc = subprocess.run(
+        [sys.executable, str(script)],
+        env=clean_child_env(extra_env),
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=60,
+    )
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    return proc.stdout
 
 
 # A diagnostic pinned as `(line, rule-code)`: the line the error is reported on
@@ -1108,6 +1321,9 @@ class WidgetChecker(IOMocker, _t.Generic[W]):
 class _MockedIStream(_t.TextIO):
     _closed: bool = False
 
+    def __init__(self, *, device: int | None = None):
+        self._device = device
+
     def close(self):
         self._closed = True
 
@@ -1120,7 +1336,9 @@ class _MockedIStream(_t.TextIO):
         return self._closed
 
     def fileno(self) -> int:
-        return 0
+        if self._device is None:
+            raise io.UnsupportedOperation("fileno")
+        return self._device
 
     def flush(self):
         self._assert_not_closed()
@@ -1198,11 +1416,38 @@ class _MockedIStream(_t.TextIO):
 class _MockedOStream(io.StringIO):
     encoding = "utf-8"
 
+    def __init__(self, initial_value: str = "", *, device: int | None = None):
+        super().__init__(initial_value)
+        self._device = device
+
     def isatty(self) -> bool:
         return True
 
     def fileno(self) -> int:
-        return 1
+        if self._device is None:
+            return super().fileno()
+        return self._device
+
+
+class _TtyStream(io.TextIOWrapper):
+    # A real file that reports itself as a terminal.
+    def isatty(self) -> bool:
+        return True
+
+
+@dataclass
+class MergedOStreams:
+    """
+    ``first`` and ``second`` are two stream objects on one open file, as
+    ``prog > log 2>&1`` gives; ``merged_path`` is that file. ``other`` is on
+    a different file.
+
+    """
+
+    first: _t.TextIO
+    second: _t.TextIO
+    other: _t.TextIO
+    merged_path: pathlib.Path
 
 
 def pytest_assertrepr_compare(op, left, right):

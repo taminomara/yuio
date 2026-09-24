@@ -410,7 +410,8 @@ def main(
 ```
 
 Singletons: `MISC_GROUP` ("Misc options" — e.g. `--help`/`--version`/`--verbose`/
-`--completions`/`--color`/`--no-color`/`--bug-report`), `OPTS_GROUP` ("Options", the
+`--completions`/`--color`/`--no-color`/`--interactive`/`--no-interactive`/
+`--bug-report`), `OPTS_GROUP` ("Options", the
 default for flags), and
 `SUBCOMMANDS_GROUP` ("Subcommands"), all re-exported by `yuio.app`. `ARGS_GROUP`
 ("Arguments", for positionals) exists in `yuio.cli` but is **not** re-exported by
@@ -560,6 +561,12 @@ Four sentinels live at the `yuio` package root (not `yuio.app`, not `yuio.cli`):
 Terminal-color environment overrides (`FORCE_COLOR`, `NO_COLOR`, `FORCE_NO_COLOR`) are
 read by `yuio.term`, not `yuio.app` — set any of them, or pass `--color`/`--no-color`
 (always present on root apps), to force color support detection one way or the other.
+
+`--interactive`/`--no-interactive` are also always present on root apps and work the
+same way: `yuio.term` scans `sys.argv` for them before parsing, so they take effect
+before a parser exists. They override `yuio.io.interactive()`, which decides
+whether `ask`/`edit`/`shell`/`wait_for_user` do anything; see io-interaction.md.
+There is no environment variable counterpart.
 
 `YUIO_DEBUG` / `YUIO_DEBUG_FILE` env vars, checked at import time, turn on yuio's own
 internal debug logging automatically; the same can be done programmatically with

@@ -249,15 +249,12 @@ on the expected value's type:
     2.  :func:`~yuio.io.ask` accepts type parameter which determines its result.
         Default is :class:`str`.
 
-.. note::
-
-    :func:`yuio.io.ask` is designed to interact with users, not to read data. It uses
-    ``/dev/tty`` on Unix, and console API on Windows, so it will read from
-    an actual TTY even if ``stdin`` is redirected.
-
-    When designing your program, make sure that users have alternative means
-    to provide values: use configs or CLI arguments, allow passing passwords
-    via environment variables, etc.
+The prompt you get depends on where the question goes. A widget needs a terminal
+on both the input and the output side, and it needs color support (widgets draw
+with the same control sequences). Otherwise you get a plain line prompt. When
+a parser accepts a fixed set of values, the plain prompt lists all of them, so
+:flag:`--no-color` or ``NO_COLOR`` in the environment turns off the widget but
+keeps the choices visible.
 
 .. vhs-inline::
     :width: 480
@@ -276,6 +273,154 @@ on the expected value's type:
     Sleep 500ms
     Enter
     Sleep 6s
+
+.. _is-anyone-there:
+
+Is anyone there?
+----------------
+
+:func:`yuio.io.ask` is for talking to users, not for reading data, so it only
+asks when the run is interactive. Yuio decides this once per process, and
+:func:`yuio.io.interactive` returns the result. A run is interactive when all
+of these hold:
+
+-   no continuous integration environment was detected,
+-   a console is attached (only Windows can run without one),
+-   :data:`sys.stdin` is a terminal,
+-   :data:`sys.stderr` is a terminal,
+-   and both are the same device.
+
+:data:`sys.stdout` is not checked. Data goes to stdout and messages go to
+stderr, so ``prog > config.yaml`` keeps prompting.
+
+``prog 2>log`` is not interactive: questions are not asked,
+:func:`yuio.io.wait_for_user` doesn't wait, and :func:`yuio.io.edit` and
+:func:`yuio.io.shell` raise. This mirrors :flag:`--color`: colors are off under
+``prog 2>log``, and :flag:`--color` turns them back on. :flag:`--interactive`
+does the same for questions.
+
+In an interactive run, the prompt goes to stderr and the answer is read from
+the same terminal. You can't send a question anywhere else.
+
+In a non-interactive run, the question is not asked and stdin is not read.
+:func:`yuio.io.ask` returns its ``default``, or raises
+:class:`~yuio.io.UserIoError` if there is none. :func:`yuio.io.wait_for_user`
+returns at once. ``default_interactive`` is not used here: it is the value the
+prompt offers and :kbd:`enter` accepts. A question with only
+``default_interactive`` is still asked in an interactive run, and still raises
+in a non-interactive one.
+
+
+Saying why a question wasn't asked
+----------------------------------
+
+When :func:`yuio.io.ask` skips a question, it prints one line with the
+question, the value it used, and the reason. This is an ordinary message, not
+a log record, so you don't need :flag:`-v` to see it. The reason is the first
+of these that applies:
+
+``interactive mode is turned off``
+    :flag:`--no-interactive` was given.
+
+``no console is attached``
+    Windows only.
+
+``a continuous integration environment was detected``
+    See :func:`yuio.term.detect_ci`.
+
+``the input stream is not a terminal``
+    ``prog < answers.txt``, or a wrapper that redirects :data:`sys.stdin`.
+
+``the output stream is not a terminal``
+    ``prog 2>log``, or anything else that captures the program's messages.
+
+``the input and the output streams are different devices``
+    :data:`sys.stdin` and :data:`sys.stderr` are terminals, but not the same one.
+
+A question that was asked but got no input reports ``the input stream ran out``
+and uses the same ``default``. This is what :kbd:`Ctrl+D` at a plain line prompt
+does. A widget binds :kbd:`Ctrl+D` to accepting the answer instead.
+
+If the answer is secret, the line says a default was used but doesn't show it,
+since the default may itself be a credential. If there is no ``default``, nothing
+is printed and :class:`~yuio.io.UserIoError` is raised with the same reason.
+
+
+Overriding the detection
+------------------------
+
+:flag:`--interactive` and :flag:`--no-interactive` override the detection, the
+way :flag:`--color` overrides color detection. Yuio finds them by scanning the
+command line before argument parsing, so they also apply to output printed
+before a parser exists. The scan stops at ``--`` and never consumes the token
+after a flag. :flag:`--interactive` accepts a joined value: ``true``, ``false``,
+``1``, ``0``, ``y``, ``n``, ``yes``, or ``no``. :flag:`--no-interactive` takes
+no value.
+
+:flag:`--no-interactive` asks nothing, whatever the streams are: every question
+returns its ``default`` or raises.
+
+:flag:`--interactive` asks even when the run was detected as non-interactive.
+It moves the question, and only the question (the prompt, the record of the
+answer, and any parse errors), to the terminal from :func:`yuio.term.get_tty`,
+so the prompt doesn't end up in the file :data:`sys.stderr` was redirected to.
+Ordinary messages stay where they were.
+
+.. warning::
+
+    :func:`yuio.term.get_tty` returns :data:`None` if there is no controlling
+    terminal, or if its input and output sides are different devices. Then a
+    forced question stays on stderr, redirect included: the prompt is written
+    to stderr and the answer is read from stdin. Run
+    ``prog 2>log --interactive`` in a container with no controlling terminal,
+    and the prompt goes into ``log`` while the answer is read from a stream
+    nobody is typing at.
+    For a secret question, the account or host named in the prompt goes into
+    ``log`` too, and if echo can't be turned off on that stream, so does the
+    warning about it. Passing :flag:`--interactive` means you take
+    responsibility for this.
+
+:func:`yuio.io.edit` and :func:`yuio.io.shell` decide this the same way and
+use the same streams. The child process needs real file descriptors to
+inherit, so if the streams have none, they raise :class:`~yuio.io.UserIoError`
+even where a question would have gone ahead.
+
+.. note::
+
+    Whether or not the run is interactive, give users other ways to provide
+    values: configs, CLI arguments, passwords via environment variables, etc.
+
+
+Asking from the background
+--------------------------
+
+When a backgrounded program needs an answer, it prints a line naming the ``fg``
+command that resumes it, then stops itself. The line goes to the same terminal
+as the question, and :class:`yuio.io.SuspendOutput` doesn't hold it back.
+:func:`yuio.io.edit` prints the same line before handing the terminal to an
+editor.
+
+The program only stops if the question goes to its controlling terminal, held
+by a shell in this session, since that is the terminal ``fg`` resumes it on. A
+question going to a log file or to a second terminal doesn't stop the program,
+and neither does a terminal that no shell holds. The stream the answer is read
+from has to be a terminal too. The rule above guarantees that, except under
+:flag:`--interactive`: a run that reads its answer from a file doesn't stop.
+
+.. warning::
+
+    Under :flag:`--interactive` in a detected continuous integration
+    environment, a backgrounded question neither prints the line nor stops.
+    CI detection clears the terminal flags on every terminal Yuio resolves
+    from a stream, and both the line and the stop depend on those flags. The
+    read still reaches the terminal, so the program gets a ``SIGTTIN`` and
+    stops with nothing on screen saying how to resume it.
+
+    :func:`yuio.io.edit` and :func:`yuio.io.shell` behave the same way.
+
+Being in the background doesn't skip the question. A backgrounded run with both
+streams on the terminal is interactive: it stops, prints the ``fg`` command,
+and asks once you bring it forward.
 
 
 Indicating progress
@@ -329,6 +474,13 @@ a commit message? Yuio can do the same:
 
     1.  All lines that start with this marker will be removed after editing.
 
+:func:`yuio.io.shell` does the same for a sub-shell. Both launch a child only
+when the run is interactive, by the rule :ref:`above <is-anyone-there>`, and
+raise :class:`~yuio.io.UserIoError` otherwise, ``prog 2>log`` included. Both
+give the child the terminal on all three of its streams, so a full-screen
+editor works and reports its own errors on screen, even when the program
+writes its result to a file.
+
 
 Logging
 -------
@@ -363,7 +515,7 @@ to :data:`False`, and use :class:`yuio.io.Handler` to send logs to :data:`~sys.s
 Suspending output
 -----------------
 
-Sometimes you need to stop all output from your program. Most often this happens
+Sometimes you need to pause your program's output. Most often this happens
 when you want to hand IO control to a subprocess. :class:`yuio.io.SuspendOutput`
 does just that:
 
@@ -378,15 +530,23 @@ does just that:
 
     :mod:`yuio.exec` provides a simple wrapper around :mod:`subprocess` that captures
     both ``stdout`` and ``stderr`` and can forward them, line by line, to a logger or
-    a :class:`yuio.io.MessageChannel`. By default, ``stderr`` is mirrored to the
-    ``yuio.exec`` logger; redirect either stream by passing ``stdout=``/``stderr=``
-    with a handler, a list of handlers, or a :func:`yuio.exec.with_prefix` wrapper.
+    any :class:`message channel <yuio.io.MessageChannelBase>`. By default, ``stderr``
+    is mirrored to the ``yuio.exec`` logger; redirect either stream by passing
+    ``stdout=``/``stderr=`` with a handler, a list of handlers, or
+    a :func:`yuio.exec.with_prefix` wrapper.
 
 
-:class:`yuio.io.SuspendOutput` will disable all output, including prints
-and writes to :data:`sys.stderr` and :data:`sys.stdout`. To bypass it,
-use :func:`yuio.io.orig_stderr`, :func:`yuio.io.orig_stdout`, and methods
-on the :class:`yuio.io.SuspendOutput` class.
+:class:`yuio.io.SuspendOutput` pauses output that goes through Yuio's output
+layer: messages sent through :data:`yuio.io.stderr` or :data:`yuio.io.stdout`
+when they go to the terminal that tasks are drawn on, and anything written to
+:data:`sys.stdout` or :data:`sys.stderr` while those streams are wrapped,
+whether by :func:`print` or by a :class:`yuio.io.MessageChannel` over a wrapped
+stream. Records printed by a :class:`yuio.io.Handler` always go through the
+output layer, so a pause holds log records even when it doesn't hold
+:data:`yuio.io.stderr`. Everything else keeps flowing, such as messages from
+a :class:`yuio.io.MessageChannel` over a log file. To bypass the pause, use
+:func:`yuio.io.orig_stderr`, :func:`yuio.io.orig_stdout`, and methods on the
+:class:`yuio.io.SuspendOutput` class.
 
 Here's a more comprehensive example:
 

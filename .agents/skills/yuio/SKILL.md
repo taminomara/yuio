@@ -141,7 +141,7 @@ appears in **no** row may still live in its routed reference — see the Off-map
 
 | Capability | Key contents (symbols · modules) | Reference | Co-load |
 |---|---|---|---|
-| Print colored/semantic messages, headings, Markdown/RST/highlighted code; wire `-v` → logging | `info`/`warning`/`success`/`error`/`error_with_tb`/`heading`/`hr`/`raw`, `<c …>` tags + backtick spans + `%#r`/`%+r`/t-string flags, `md`/`rst`/`hl`, `MessageChannel`/`to_stdout`, `Handler`/`Formatter` logging, `enable_internal_logging` · `yuio.io`/`yuio.md`/`yuio.rst`/`yuio.hl` | io-output.md | strings.md, theming.md, io-tasks.md |
+| Print colored/semantic messages, headings, Markdown/RST/highlighted code; wire `-v` → logging | `info`/`warning`/`success`/`error`/`error_with_tb`/`heading`/`hr`/`raw`, `<c …>` tags + backtick spans + `%#r`/`%+r`/t-string flags, `md`/`rst`/`hl`, `MessageChannel` + `yuio.io.stdout`/`yuio.io.stderr`, `Handler`/`Formatter` logging, `enable_internal_logging` · `yuio.io`/`yuio.md`/`yuio.rst`/`yuio.hl` | io-output.md | strings.md, theming.md, io-tasks.md |
 | Build colorized/formatted message value types in an I/O-free model layer | `Format`/`JoinStr`/`And`/`Or`/`Plural`/`Ordinal`/`Link`/`Indent`/`Wrap`/`Stack`/`ColorizedString`, `__rich_repr__`/`__colorized_str__`, `ReprContext`/`make_repr_context`/`colorize`, `Printable`, `line_width`, `NO_WRAP_START/END` · `yuio.string` | strings.md | io-output.md |
 | Customize colors, decorations & spinner/progress glyphs; adapt to light/dark terminal | `DefaultTheme` subclass + `colors={}`, color-path syntax, `tag=` severities, `msg_decorations_*` glyphs, `Color`/`ColorValue` (`darken`/`lighten`/`match_luminosity`/`lerp`), `TerminalTheme`/`Lightness`, `ColorSupport`, `get_term_from_stream` · `yuio.theme`/`yuio.color`/`yuio.term` | theming.md | io-output.md, strings.md |
 
@@ -149,7 +149,7 @@ appears in **no** row may still live in its routed reference — see the Off-map
 
 | Capability | Key contents (symbols · modules) | Reference | Co-load |
 |---|---|---|---|
-| Prompt the user for typed input; open `$EDITOR`; drop to a sub-shell | `ask[T]` (parser-driven widget dispatch), `edit`, `shell`, `wait_for_user`, `detect_editor`/`detect_shell`, `/dev/tty` + non-interactive fallbacks · `yuio.io` | io-interaction.md | parse.md, secrets.md, widgets.md |
+| Prompt the user for typed input; open `$EDITOR`; drop to a sub-shell | `ask[T]` (parser-driven widget dispatch), `edit`, `shell`, `wait_for_user`, `detect_editor`/`detect_shell`, `interactive()` + `--interactive`/`--no-interactive`, `default=` vs `default_interactive=` · `yuio.io` | io-interaction.md | parse.md, secrets.md, widgets.md |
 | Show progress bars, spinners & rolling log panes for long or concurrent work | `Task` + `progress*`/`iter`, `subtask` + `copy_current_context`, `LogTask`/`task.channel`, `SuspendOutput`, `wait`/`iter_time`/`async_iter_time`, custom `TaskBase` · `yuio.io` | io-tasks.md | io-output.md, widgets.md, exec.md |
 | Build custom interactive TUI widgets (pickers, inputs, layouts) beyond `ask` | `Widget[T]` (`layout`/`draw`/`event`) + `.run`, `RenderContext`, `@bind`/`Key`/`WidgetHelp`, `VerticalLayout`, catalog (`Input`/`SecretInput`/`Choice`/`Multiselect`/`InputWithCompletion`/`Grid`/`Option`) · `yuio.widget` | widgets.md | app-cli.md, theming.md |
 
@@ -179,7 +179,7 @@ re-exports it (or to no module at all). Import from the left column:
 | Symbol | Canonical | Trap |
 |---|---|---|
 | `Printable` | `yuio.string` | **not** re-exported into `yuio.io` (most other format types are) |
-| `make_repr_context` | `yuio.io` | **not** in `yuio.string` |
+| `make_repr_context` | a channel (`yuio.io.stderr.make_repr_context()`) | **not** in `yuio.string`; there is no module-level `yuio.io.make_repr_context` |
 | `get_term_from_stream` | `yuio.term` | **not** in `yuio.io`; first param `ostream` |
 | `WithMeta` (with `completer=`) | `yuio.parse` | **not** `yuio.complete` |
 | `ARGS_GROUP` | `yuio.cli` | **not** re-exported by `yuio.app` (the other group singletons are) |
@@ -217,10 +217,13 @@ the full rule and example:
    `handler("%s", line)`** — wrap a plain callable with `yuio.exec.as_line_handler`.
    (exec + git + tasks + logging — exec.md)
 7. **stderr carries messages, stdout carries program output.** `info`/`warning`/...
-   default to stderr; use `to_stdout=True` to pipe. (io + tasks + exec — io-output.md)
-8. **`ask`/`edit`/`shell`/`wait_for_user` read `/dev/tty`, never redirected stdin**
-   — give a non-interactive path or they raise/no-op under CI.
-   (io-interaction — io-interaction.md)
+   go through `yuio.io.stderr`; use `yuio.io.stdout.info(...)` for stdout.
+   There is no `to_stdout=` argument. (io + tasks + exec — io-output.md)
+8. **`ask`/`edit`/`shell`/`wait_for_user` all check one process-wide
+   `yuio.io.interactive()`**, true only when stdin and stderr are the same
+   terminal and no CI was detected, so `prog < answers.txt` and `prog 2>log`
+   both disable them (`prog > out.txt` doesn't). Give a non-interactive path or
+   they raise/no-op. (io-interaction — io-interaction.md)
 
 ## Off-map rule
 

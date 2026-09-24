@@ -21,9 +21,10 @@ Re-exported into `yuio.io`: `Format`, `Repr`, `TypeRepr`, `JoinStr`,
 `Printable`, `Colorable`, `ToColorable`, `colorize`, `strip_color_tags`,
 `ReprContext`, `line_width`, `LinkMarker`, `NoWrapMarker`/`NO_WRAP_START`/
 `NO_WRAP_END`, `Esc`, `RichReprResult`, the `*Protocol` classes.
-`yuio.io.make_repr_context` is the inverse case: it's defined in `yuio.io`
-(builds a `ReprContext` off the app's current term/theme), not in
-`yuio.string`.
+`make_repr_context` is the inverse case: it is a method on a channel
+(`yuio.io.stderr.make_repr_context()` builds a `ReprContext` from that
+channel's terminal and theme), not a function in `yuio.string`. There is no
+module-level `yuio.io.make_repr_context`.
 
 ## `Colorable` / rich-repr protocols
 
@@ -67,7 +68,8 @@ multiline=None, highlighted=None, max_depth=None, width=None)` — it carries
 the terminal/theme, tracks recursion (`max_depth`, default `5`), and exposes
 `.str(value, ...)`/`.repr(value, ...)` to render arbitrary values and
 `.get_color(path)`/`.to_color(...)` for theme lookups. Get one from the
-running app via `yuio.io.make_repr_context()`, or build a standalone one with
+channel you're rendering for via `channel.make_repr_context()` (e.g.
+`yuio.io.stderr.make_repr_context()`), or build a standalone one with
 a dummy (non-real) terminal via `ReprContext.make_dummy(is_unicode=True)`
 (handy in scripts/tests that only need `yuio.string`). `colorize(template, /,
 *args, ctx, default_color=Color.NONE) -> ColorizedString` parses `<c ...>`
@@ -77,9 +79,9 @@ tags and backtick code spans in `template` (optionally `%`-formatting it with
 ## Lazy formatting helpers
 
 All below subclass an internal `_StrBase` (`__str__` renders lazily via
-`yuio.io.make_repr_context()`, built from the running app's current term/theme
-(`get_term()`/`get_theme()`), **not** a dummy context — that's
-`ReprContext.make_dummy()`'s job; the print-path render is
+`ReprContext.make_dummy()`, so it never touches the output layer and never uses
+a destination's color support; to render for a destination, call
+`channel.make_repr_context().str(value)`. The print-path render is
 `__colorized_str__` — `__rich_repr__` only backs `repr()` via `@repr_from_rich`)
 **except** `And`, `Or`, and `Ordinal`, which are plain callables/factories
 that return an instance of such a class (`JoinStr`/`Plural`), not classes

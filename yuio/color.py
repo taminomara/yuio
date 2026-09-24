@@ -60,9 +60,9 @@ class ColorValue:
 
     Can be one of three things:
 
-    -   an int value represents an 8-bit color code (a value between ``0`` and ``7``).
+    -   an int value represents a 3-bit color code (a value between ``0`` and ``7``).
 
-        The actual color value for 8-bit color codes is controlled by the terminal's user.
+        The actual color value for 3-bit color codes is controlled by the terminal's user.
         Therefore, it doesn't permit operations on colors.
 
         Depending on where this value is used (foreground or background), it will
@@ -71,7 +71,7 @@ class ColorValue:
     -   an RGB-tuple represents a true color.
 
         When converted for a terminal that doesn't support true colors,
-        it is automatically mapped to a corresponding 256- or 8-bit color.
+        it is automatically mapped to a corresponding 256-encoded or 3-bit color.
 
         Depending on where this value is used (foreground or background), it will
         result in either ``38``/``3x`` or ``48``/``4x`` SGR parameter sequence.
@@ -328,7 +328,7 @@ class Color:
         <Color fore=<RED> bold=True>
 
     Yuio supports true RGB colors. They are automatically converted
-    to 256- or 8-bit colors if needed.
+    to 256-encoded or 3-bit colors if needed.
 
     """
 
@@ -776,7 +776,7 @@ class ColorSupport(enum.IntEnum):
 
     ANSI = 1
     """
-    Only simple 8-bit color codes are supported.
+    Only simple 3-bit color codes are supported.
 
     """
 

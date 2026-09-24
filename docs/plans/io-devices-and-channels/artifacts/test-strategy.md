@@ -41,7 +41,14 @@ Everything else — D8 (heading state per destination), D10/D13 (redirected-inpu
 
 - For `yuio.io.stdout` / `yuio.io.stderr` (D5): no new fixture is needed. `test/conftest.py:104-111`'s `stdout`/`stderr` fixtures are already separate `_MockedOStream` instances, and `_IoManager.__init__` (`yuio/io.py:4540-4545`) already builds `_out_term`/`_err_term` from them via `orig_stdout()`/`orig_stderr()`. This plumbing is currently exercised by exactly one test (the `to_stdout=True, to_stderr=True` exclusivity check, `test/test_io.py:578-585`, which tests the error message rather than content). New tests for the standard-stream channels can assert directly against `stdout.getvalue()`/`stderr.getvalue()`, exactly as `TestMessage` asserts against `ostream.getvalue()`.
 - For "the default channel's destination differs from the terminal" (D9, D19, D22, D6's terminal-grouping clause): add a new test class that follows `TestSetup`'s existing pattern (`test/test_io.py:22-31`) of a class-local autouse fixture that replaces the shared one rather than composing with it. Concretely: construct a second `Term` (a plain, non-tty-flagged buffer pair, reusing `_MockedOStream`/`_MockedIStream`) for the manager's own destination, while independently setting `yuio.term._TTY_OUTPUT`/`_TTY_INPUT` to a *third*, tty-flagged buffer pair representing "the terminal" reachable via `yuio.term.get_tty()`/named on `ask(term=...)`. This gives three independently controllable legs — the terminal, the default channel's destination, and (via the existing `stdout`/`stderr` fixtures) the standard-stream channels — using only dataclass fields (`ostream_is_tty`, `istream_is_tty`) that already exist on `Term`. No conftest.py rewrite; one new, scoped fixture block.
-- For D6's file-identity stage: add a `real_file` (or similarly named) fixture built on `tmp_path`, opening one real file and constructing a second stream object aliased to the same OS file via `os.fdopen(os.dup(fd))` — this is the direct analogue of a shell's `program 2>&1 > out.log`, which is the realistic case D6's second stage exists for (decision-log D6 rationale). This is new infrastructure, but small, additive, and does not touch existing fixtures.
+
+  **Correction, established by execution during implementation.** This recommendation is not workable as written, and the implementation inverted it. Two reasons, the first fatal:
+
+  1. `monkeypatch.setattr("yuio.term._TTY_OUTPUT", ...)` layered over `setup_io` breaks the *next* test. `monkeypatch` records the value `setup_io` installed, `setup_io`'s teardown `del`s the attribute, and `monkeypatch.undo()` — which runs after, confirmed with `pytest --setup-show` — puts it back, so the next test trips `assert not hasattr(yuio.term, "_TTY_OUTPUT"), "previous test didn't clean up"`. Repointing the terminal would need hand-rolled save-and-restore.
+  2. `io_mocker`, `rc`, `ctx` and `RcCompare` all derive from the `term` fixture. Making `term` mean the default channel's destination binds all of them to the wrong leg, so every widget-driving test in the class would need its own mocker override.
+
+  What was built instead: `term`/`ostream`/`istream` keep meaning the terminal everywhere in the suite, and a *new* pair backs the default channel. Only one new pair is needed, since `setup_io` already sets `_TTY_OUTPUT = term.ostream`. This also composes with `setup_io` rather than replacing it — which is what the cited precedent, `TestSetup`, actually does.
+- For D6's file-identity stage: add a `real_file` (or similarly named) fixture built on `tmp_path`, opening one real file and constructing a second stream object aliased to the same OS file via `os.fdopen(os.dup(fd))` — this is the direct analogue of a shell's `program > out.log 2>&1`, which is the realistic case D6's second stage exists for. The order matters: `program 2>&1 > out.log` leaves errors on the terminal and is precisely the shape this fixture does *not* model (decision-log D6 rationale). This is new infrastructure, but small, additive, and does not touch existing fixtures.
 - **Prerequisite fix, not optional:** `_MockedOStream.fileno()` (`test/conftest.py:1204-1205`) returns a hard-coded `1` for every instance. Once the implementation calls `.fileno()`/`os.fstat()` to compare file identity, two unrelated `_MockedOStream` instances will report the *same* fd number, and `os.fstat(1)` inside the test process resolves to the real process stdout — a real false-positive hazard for the exact "in-memory buffers are always distinct" rule the spec commits to (T1 third stage, F11). This must be fixed (e.g., raise from `fileno()`, or return a per-instance sentinel that a real `os.fstat` call fails on) before D6-stage-2/stage-3 tests can be trusted, independent of whether real-file tests are added.
 
 ## Q2: Which behaviors need buffers, which need real files, and does anything need a pseudo-terminal
@@ -151,6 +158,9 @@ Before this feature, the areas it touches are reasonably well covered for *singl
 - **Brittleness assessment:** Durable — this is the one sentence in T1 most likely to be silently gotten wrong (caching vs. late resolution), and it directly protects test/embedding patterns that rebind `sys.stdout`/`sys.stderr` (T1's own stated motivation).
 
 **T6: An unnamed question uses the default channel's destination, not the terminal**
+
+**Superseded** by [interactive-run-detection](../../interactive-run-detection.md). The behaviour under test is unreachable: a question is asked only where a run is one somebody is watching, which requires `sys.stderr` to be a terminal, so the default channel's destination cannot differ from the terminal at the moment a question is asked. `allow_redirected_input` does not ship, so the action this item describes cannot be written.
+
 - **Priority:** High
 - **Test level:** Unit
 - **Entry point:** governed by D9 (primary path); requires the new class-local fixture from Q1
@@ -163,6 +173,9 @@ Before this feature, the areas it touches are reasonably well covered for *singl
 - **Brittleness assessment:** Durable; this is the spec's headline behavior change (Outcome section) and was previously impossible to state as a test at all.
 
 **T7: Naming an explicit terminal on a question reaches it regardless of channel redirection**
+
+**Superseded** by [interactive-run-detection](../../interactive-run-detection.md). There is no terminal argument on a question, so there is nothing to name. The one documented use it was reached for, `term=yuio.term.get_tty()`, is now the `--interactive` flag, and the tests for that live with the flag.
+
 - **Priority:** High
 - **Test level:** Unit
 - **Entry point:** governed by D9 (alternate flow "Forcing a question to reach a person"), D11
@@ -175,6 +188,9 @@ Before this feature, the areas it touches are reasonably well covered for *singl
 - **Brittleness assessment:** Durable; direct assertion of the documented escape hatch the author relied on when rejecting F4's alternative resolution.
 
 **T8: The invisible-prompt trade-off — redirected destination, terminal-connected input**
+
+**Superseded** by [interactive-run-detection](../../interactive-run-detection.md). The trade-off is gone rather than tested: a run whose output stream is not a terminal is not one somebody is watching, so the question is not asked, the input stream is left unread, and one line names the question, the value applied, and the reason. `--interactive` can still reach an invisible prompt, and the docs say so.
+
 - **Priority:** High
 - **Test level:** Unit
 - **Entry point:** spec Edge Cases row "Destination is redirected but the input stream is still a terminal"; F4
@@ -187,6 +203,9 @@ Before this feature, the areas it touches are reasonably well covered for *singl
 - **Brittleness assessment:** Durable; this exact scenario was independently raised by two reviewers (F4) as the sharpest, easiest-to-invert case in the whole feature, making it high value despite reading like an edge case.
 
 **T9: `allow_redirected_input` gates whether a non-terminal input stream may answer a question**
+
+**Superseded** by [interactive-run-detection](../../interactive-run-detection.md). `allow_redirected_input` does not ship, so there is no gate to test. A run whose input comes from a file or a pipe is not one somebody is watching: the question is not asked and the stream is not read, with no per-call opt-in that makes it one.
+
 - **Priority:** High
 - **Test level:** Unit
 - **Entry point:** `yuio/io.py:1519-1538` (current entry point, no such argument exists yet); D10
@@ -272,6 +291,9 @@ Before this feature, the areas it touches are reasonably well covered for *singl
 - **Brittleness assessment:** Durable; can be written as the negative counterpart of T1/T2, reusing the same fixtures — low added cost.
 
 **T15: End-of-input does not fall back to the terminal, on the first read or during a validation retry**
+
+**Superseded** by [interactive-run-detection](../../interactive-run-detection.md) in its stated form: `allow_redirected_input` does not ship, so a redirected input stream is never read and cannot run out. The surviving behaviour is a question that was asked and then ran out of input, which reports `the input stream ran out` and applies the same `default`; that is tested with the skip notice.
+
 - **Priority:** Medium
 - **Test level:** Unit
 - **Entry point:** governed by D13; F26, F27 (previously-unstated exit conditions)
@@ -284,6 +306,9 @@ Before this feature, the areas it touches are reasonably well covered for *singl
 - **Brittleness assessment:** Durable; closes two explicitly-named ambiguities (F26, F27) with one parametrized test.
 
 **T16: Secret prompts still target the terminal by default even when the default channel is redirected**
+
+**Superseded** by [interactive-run-detection](../../interactive-run-detection.md). The secret targeting rule is gone: a secret question is asked wherever every other question is asked, and a redirected default channel means nobody is watching, so no question is asked at all. What a secret question still does differently is withhold the applied value from the skip notice.
+
 - **Priority:** Medium
 - **Test level:** Unit
 - **Entry point:** governed by D12, composed with D9's new routing
@@ -378,6 +403,9 @@ Before this feature, the areas it touches are reasonably well covered for *singl
 - **Reason:** explicitly deferred in the spec; no code path to test. Reopen per the spec's own trigger.
 
 **S3: A tri-state prompt-policy argument**
+
+**Superseded** by [interactive-run-detection](../../interactive-run-detection.md). Neither the boolean nor the terminal argument ships. The policy is process-wide and lives on `--interactive` / `--no-interactive`, and a tri-state `true|false|force` was considered there and dropped: under "the override only overrides inference", `true` and `force` name the same behaviour.
+
 - **Entry point:** none — `allow_redirected_input` is the only new boolean (D10)
 - **Reason:** explicitly deferred (replaced by the boolean plus the `term=` argument). Reopen per the spec's own trigger.
 

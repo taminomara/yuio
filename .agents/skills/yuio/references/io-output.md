@@ -30,22 +30,24 @@ does passing `*args` alongside any other non-str/`Template` `Colorable` (e.g.
 → `ReprContext._print` catches exceptions raised while rendering a value's own
 repr and substitutes inline text `f"{_tx.type_repr(type(e))}: {e}"` styled
 inverse-red rather than aborting the whole message.
-All of these are thin proxies over one private singleton `MessageChannel`
-instance, `yuio.io._DEFAULT_MESSAGE_CHANNEL` (`io.py:2815`).
+All of these are thin proxies over `yuio.io.stderr`, the built-in channel over
+the program's error stream (the default channel). It is built on first access,
+so importing `yuio.io` constructs nothing. The proxies use that same object, so
+`yuio.io.stderr.enabled = False` silences `yuio.io.info` and the rest.
 `info`/`warning`/`success`/`error`/`failure`/`error_with_tb`/
 `failure_with_tb`/`heading` each set their own defaults (`tag="info"`/
 `"warning"`/etc., `wrap=True`, `add_newline=True`) before delegating to
-`raw()`; `heading` additionally sets `tag=f"heading/{level}"` and
-`heading=True`. `error_with_tb`/`failure_with_tb` default `exc_info=True`,
+`raw()`; `heading` sets `tag=f"heading/{level}"` and is otherwise printed like
+any other message. `error_with_tb`/`failure_with_tb` default `exc_info=True`,
 which captures `sys.exc_info()` — call them from an `except`/`__exit__` block.
 `br` skips all that and prints a bare `"\n"` straight through `raw()` (no
 defaults set); `hr` builds a `yuio.string.Hr(...)` and routes through `info()`
 (like `md`/`rst`/`hl` below), so it inherits `info`'s defaults instead of
 setting its own.
 
-For custom routing (a file, a pane, a test buffer) construct your own
-`MessageChannel(...)` instance rather than reassigning the singleton — see
-"MessageChannel" below.
+`yuio.io.stdout` is the built-in channel over the standard output stream. For
+any other routing (a file, a pane, a test buffer) construct your own
+`MessageChannel(...)` — see "MessageChannel" below.
 
 ### `raw()` — the primitive every print function delegates to
 
@@ -54,37 +56,32 @@ def raw(
     msg: yuio.string.Colorable, /, *,
     ignore_suspended: bool = yuio.MISSING, tag: str | None = None,
     exc_info: ExcInfo | bool | None = None,
-    add_newline: bool = False, heading: bool = False, wrap: bool = False,
+    add_newline: bool = False, wrap: bool = False,
     ctx: yuio.string.ReprContext | None = None,
-    term: yuio.term.Term | None = yuio.MISSING,
-    to_stdout: bool = yuio.MISSING, to_stderr: bool = yuio.MISSING,
-    theme: yuio.theme.Theme | None = yuio.MISSING,
-    multiline: bool | None = yuio.MISSING, highlighted: bool | None = yuio.MISSING,
-    max_depth: int | None = yuio.MISSING, width: int | None = yuio.MISSING,
 )
 ```
 
-This is `MessageChannel.raw()` (`io.py:2591`), the method a custom channel
-instance uses. The module-level `yuio.io.raw()` (`io.py:1211`) that
-`info`/`warning`/etc. delegate to exposes the same parameters with concrete
-`False`/`None` defaults and forwards whatever you pass straight to
-`_DEFAULT_MESSAGE_CHANNEL.raw()` — its own defaults never resolve against a
-channel. Defaults are irrelevant when calling either one; the distinction
-matters only when reading source or subclassing `MessageChannel`.
+This is `MessageChannelBase.raw()`, the method every channel uses. The
+module-level `yuio.io.raw()` that `info`/`warning`/etc. delegate to takes the
+same parameters with a concrete `False` for `ignore_suspended`, and forwards
+them to `yuio.io.stderr.raw()`.
 
-`_resolve_channel_kwarg` (below) resolves each `yuio.MISSING` param to the
-channel's stored default, falling back to `False`/`None` only when the
-channel didn't set one either.
+**A message call has no destination arguments.** There are no
+`term=`/`to_stdout=`/`to_stderr=` arguments and no per-call `theme=`/
+`multiline=`/`highlighted=`/`max_depth=`/`width=`; set those on the channel.
+`ctx=` only affects formatting; the channel decides where the message goes.
 
 - `tag`: looks up decoration by path `{tag}` and color by path `msg/text:{tag}`
   (see `theming.md`). Pass a custom `tag="<name>"` to select a
   `msg/text:<name>` color defined in a `Theme` subclass instead of inline
   `<c>` tags per call.
-- `ignore_suspended=True` forces the message to print even inside a
-  `yuio.io.SuspendOutput()` block, bypassing suspension (see also `io-tasks.md`).
-- `ctx`, `term`, `to_stdout`, `to_stderr` are mutually exclusive — passing more
-  than one raises `TypeError`. `to_stdout=True`/`to_stderr=True` are shortcuts
-  for picking the stdout/stderr `Term`.
+- `ignore_suspended=True` forces the message past a `yuio.io.SuspendOutput()`
+  block. This only matters for channels a pause holds: `yuio.io.stderr`/
+  `yuio.io.stdout` when they write to the terminal that tasks are drawn on. A
+  channel over its own stream is never held, so the flag does nothing there. A
+  channel over a wrapped standard stream *is* held, and the flag does not lift
+  that; build it over `yuio.io.orig_stderr()`/`orig_stdout()` to write past the
+  pause. See `io-tasks.md`.
 - `wrap=True` word-wraps the message to the resolved width; `wrap=False` (the
   `raw()` default, overridden to `True` by `info`/`warning`/etc.) leaves it
   unwrapped. **Idiom:** pass `wrap=False` to `info()` for fixed-width
@@ -230,21 +227,32 @@ an empty syntax name falls back silently.
 ## `MessageChannel` & custom output channels
 
 ```python
-class MessageChannel:
+class MessageChannel(MessageChannelBase):
     def __init__(
-        self, *,
-        ignore_suspended: bool = False, term: yuio.term.Term | None = None,
-        to_stdout: bool = False, to_stderr: bool = False,
+        self, term: yuio.term.Term | typing.TextIO, *,
+        ignore_suspended: bool = False,
         theme: yuio.theme.Theme | None = None,
         multiline: bool | None = None, highlighted: bool | None = None,
         max_depth: int | None = None, width: int | None = None,
     ): ...
 ```
 
-**All keyword-only, no positional form.** Constructor kwargs become
-per-message *defaults* for every `info`/`warning`/`raw`/... call through that
-channel instance (explicit per-call kwargs still win). `channel.enabled = False`
-mutes it (nothing prints, `_is_enabled()` override hook).
+**The destination is required and comes first**: an output stream or a
+`yuio.term.Term`, positionally or as `term=`. A stream is passed through
+`yuio.term.get_term_from_stream(...)` with its defaults, so `--color` and the
+color env vars do not apply to it and a channel over a file stays plain. Pass a
+`Term` built with `allow_env_overrides=True` to honor them. Every other argument
+is keyword-only. The formatting ones (`theme`, `multiline`, `highlighted`,
+`max_depth`, `width`) apply to every message the channel renders; a per-call
+`ctx=` supplies a whole context instead. `ignore_suspended` is the default for
+the per-call flag of the same name. `channel.enabled = False` mutes it (nothing
+prints, `_is_enabled()` override hook). `channel.term` is where it writes;
+assign to it to retarget.
+
+**Annotate with `MessageChannelBase`**, the common interface.
+`yuio.io.stdout`/`stderr`, `LogTask.channel` and `SuspendOutput` are declared as
+it, and `yuio.exec` handlers accept it. `MessageChannel` is the concrete class
+you construct.
 
 Construct a dedicated channel to print structured program output to a file or
 `stdout`:
@@ -254,11 +262,11 @@ import contextlib
 
 with contextlib.ExitStack() as closer:
     if output_path is None:
-        ch = yuio.io.MessageChannel(to_stdout=True)
+        ch = yuio.io.stdout
     else:
         stream = closer.enter_context(open(output_path, "w", encoding="utf-8"))
         ch = yuio.io.MessageChannel(
-            term=yuio.term.get_term_from_stream(stream),  # color support auto-disabled for a file
+            stream,    # color support auto-disabled for a file
             width=120,
         )
 
@@ -266,42 +274,58 @@ with contextlib.ExitStack() as closer:
     ch.info(result)                       # -> stdout or file
 ```
 
+**A channel writes to its destination itself.** It renders the message, takes
+its own lock, and writes it whole. Nothing sequences that write against the task
+display, and a `SuspendOutput` does not hold it. Two channels over one file hold
+different locks and can interleave. The exceptions: the built-in
+`yuio.io.stderr`/`yuio.io.stdout` when they write to the terminal that tasks
+are drawn on, and any channel over `sys.stdout`/`sys.stderr` while that stream
+is wrapped. Those go through the output layer, which hides tasks before writing
+and holds the write during a pause.
+
 `get_term_from_stream` lives in **`yuio.term`**, not `yuio.io`:
 
 ```python
 yuio.term.get_term_from_stream(ostream, istream=None, /, *, allow_env_overrides=False) -> Term
 ```
 
-`raw()` on a channel resolves kwargs (channel defaults filled via
-`_resolve_channel_kwarg`) → `_make_ctx` → `_get_indent` → apply `wrap`/`Indent`
-→ `_print`. To redirect a channel's output (e.g. into a rolling pane, as
-`LogTask` does — see `io-tasks.md`), subclass `MessageChannel` and override the
-protected hooks — **override, never call directly**:
+`raw()` on a channel resolves `ignore_suspended` against the channel's own
+default → `_make_ctx` → `_get_indent` → apply `wrap`/`Indent` → `_print`. To
+redirect a channel's output (e.g. into a rolling pane, as `LogTask` does — see
+`io-tasks.md`), override the protected hooks — **override, never call
+directly**:
 
 ```python
 def _print(self, msg: ColorizedString, ctx: ReprContext, *,
-           ignore_suspended: bool, heading: bool) -> None: ...
-def _make_ctx(self, ctx, /, *, term, to_stdout, to_stderr, theme,
-              multiline, highlighted, max_depth, width) -> ReprContext: ...
+           ignore_suspended: bool) -> None: ...
+def _make_ctx(self, ctx: ReprContext | None, /) -> ReprContext: ...
 def _get_indent(self, tag: str | None, ctx) -> tuple[AnyString, AnyString]: ...
 ```
 
+`_print` is where a channel writes to its destination.
+`MessageChannelBase._print` raises `NotImplementedError`: derive from
+`MessageChannelBase` and implement it (as `SuspendOutput` and `LogTask.channel`
+do), or derive from `MessageChannel` to inherit the direct write to
+`term.ostream`.
+
 `channel.make_repr_context() -> ReprContext` is public (call it directly, not
-an override hook) — builds a `ReprContext` from the channel's stored
-`_msg_kwargs`, i.e. the same term/theme/width/etc. `raw()` would resolve to
-on that channel. Use it to render text yourself (outside `raw()`) matching
-the channel's configured defaults.
+an override hook). It builds a `ReprContext` for the channel's destination with
+its stored formatting settings (`_repr_ctx_kwargs` on a `MessageChannel`), i.e.
+the same term/theme/width `raw()` renders with on that channel. Use it to
+render text yourself (outside `raw()`) matching the channel's defaults.
 
 **Gotcha: stderr is for messages, stdout is for program output.** Default
-`info`/`warning`/etc. go to `stderr`; use `to_stdout=True` or a dedicated
-`MessageChannel(to_stdout=True)` for anything meant to be piped.
+`info`/`warning`/etc. go to `stderr`; use `yuio.io.stdout` for anything meant to
+be piped.
 
-**Prefer `info(..., to_stdout=True)` / a `MessageChannel` over bare `print()`.**
-yuio wraps `sys.stdout`/`sys.stderr`, so a raw `print()` doesn't integrate with
-the render pipeline — it bypasses tags/wrapping and, while a live `Task` pane is
-drawn or output is suspended, gets queued or interleaves awkwardly with the
-widget. Route program output through a channel (`to_stdout=True`) so it lands on
-stdout and cooperates with tasks/`SuspendOutput`.
+**Prefer `yuio.io.stdout` over bare `print()`.** A `print()` gets no rendering:
+no tags, no wrapping, no width from the destination. A `print()` to a wrapped
+stream does cooperate with the task display, since the wrapper routes it
+through the output layer. Yuio wraps only the standard streams that reach the
+terminal tasks are drawn on, so a `print()` to a redirected stream, or to a
+terminal on another device, goes straight out. `yuio.io.streams_wrapped()`
+reports that the wrapping pass ran, not that a given stream is wrapped; compare
+a stream with `yuio.io.orig_stdout()`/`orig_stderr()` to check that.
 
 ### Forcing color support
 
@@ -311,11 +335,26 @@ checked in `yuio.term`. CLI: apps built with `yuio.app` get `--color[=VALUE]`/
 ansi-true`), taking priority over env vars, which take priority over
 TTY-detected support. `Theme.fallback_width` (default `80`) is the wrap width
 used when output isn't a TTY and no other width is given.
-`yuio.term.detect_ci() -> bool` scans known CI env vars — a gate for
-behavior that should differ under CI, not a TTY check. yuio itself uses it to
-suppress terminal color-querying (OSC queries for the theme's standard
-colors) and to force `Link`'s plain-text `msg [url]` fallback even when the
-stream supports colors.
+`yuio.term.detect_ci() -> bool` scans known CI env vars. It is not a TTY test,
+but yuio uses it to override TTY detection, so a detected CI run behaves as if
+no terminal were attached. Call it yourself as a gate for behavior that should
+differ under CI. yuio itself uses it in five places:
+
+- `yuio.term.get_term_from_stream` clears **both** `ostream_is_tty` and
+  `istream_is_tty` on every `Term` it builds (`term.py:639-640`), so under CI
+  no terminal reports as one: `Term.is_tty` and `can_run_widgets` go false,
+  progress stops animating (`_should_draw_interactive_tasks` needs
+  `ostream_is_tty`), and a question never stops itself to wait for `fg`;
+- color detection short-circuits to `detect_ci_color_support()`
+  (`term.py:1023`), which reads only the vendor markers: true color for GitHub
+  Actions, 3-bit for the other known vendors, none for a bare `CI`;
+- terminal color-querying is suppressed (no OSC queries for the theme's
+  standard colors);
+- `Link` falls back to plain-text `msg [url]` even when the stream supports
+  colors;
+- it is one of the conditions in `yuio.io.interactive()`, so a CI run asks no
+  questions and launches no editor, regardless of its streams
+  (io-interaction.md).
 
 ## Logging integration (`-v`/`--verbose` → `logging`)
 
@@ -334,6 +373,12 @@ the count through the table above (any count `>= 2` maps to `DEBUG`) and calls
 routes records through yuio's print pipeline; `yuio.io.Formatter` is its
 `logging.Formatter` (colorizes each field via `log/{field}:{level}`, adds a
 `%(colMessage)s` placeholder).
+
+Records go through the output layer, so they land on stderr and a
+`SuspendOutput` holds them. If stderr is not the terminal that tasks are drawn
+on, `yuio.io.stderr` writes to it directly and a pause does not hold it. Records
+and messages sharing one file can then interleave, and a pause can let a
+message out ahead of a record logged before it.
 
 Set `App(setup_logging=False)` (or `main.setup_logging = False`) to skip this
 wiring entirely — it also removes the `--verbose` flag — and install your own

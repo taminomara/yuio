@@ -16,15 +16,15 @@ Yuio configures itself upon import using environment variables:
 - :cli:env:`FORCE_NO_COLOR`: disable colored output,
 - :cli:env:`FORCE_COLOR`: enable colored output.
 
-The only thing it doesn't do automatically is wrapping :data:`sys.stdout`
-and :data:`sys.stderr` into safe proxies. The :mod:`yuio.app` CLI builder
-will do it for you, though, so you don't need to worry about it.
+Importing this module leaves :data:`sys.stdout` and :data:`sys.stderr` alone.
+They are wrapped into safe proxies on the first use of the output layer:
+a message, a task, a question, or a :func:`setup` call. If you wrap those
+streams yourself, do it before that first use. Calling :func:`setup` with
+``wrap_stdio=False`` builds the output layer and leaves the streams alone.
 
 .. autofunction:: setup
 
 To introspect the current state of Yuio's initialization, use the following functions:
-
-.. autofunction:: get_term
 
 .. autofunction:: get_theme
 
@@ -213,8 +213,26 @@ See full list of tags in :ref:`yuio.theme <common-tags>`.
 Message channels
 ----------------
 
+.. autoclass:: MessageChannelBase
+
 .. autoclass:: MessageChannel
     :members:
+    :inherited-members:
+
+Channels for the standard streams are available as module attributes.
+They are built the first time you read them:
+
+.. py:data:: stderr
+    :type: MessageChannelBase
+
+    The default channel. The module-level message functions print through it.
+
+.. py:data:: stdout
+    :type: MessageChannelBase
+
+    Channel over the standard output stream. The stream is captured when the
+    output layer is first built, so reassigning :data:`sys.stdout` afterwards
+    doesn't move this channel.
 
 
 Formatting utilities
@@ -259,6 +277,10 @@ If you need to get something from the user, :func:`ask` is the way to do it.
 
 .. autofunction:: wait_for_user
 
+To find out whether there is anyone there to ask, use :func:`interactive`:
+
+.. autofunction:: interactive
+
 You can also prompt the user to edit something with the :func:`edit` function:
 
 .. autofunction:: edit
@@ -279,8 +301,9 @@ All of these functions throw an error if something goes wrong:
 Suspending the output
 ---------------------
 
-You can temporarily disable printing of tasks and messages
-using the :class:`SuspendOutput` context manager.
+You can temporarily pause tasks and the output that goes through Yuio's output
+layer using the :class:`SuspendOutput` context manager. Its docs say which
+output that is.
 
 .. autoclass:: SuspendOutput
     :members:
@@ -299,8 +322,6 @@ you can add a :class:`Handler`:
 
 Helpers
 -------
-
-.. autofunction:: make_repr_context
 
 .. type:: ExcInfo
     :canonical: tuple[type[BaseException] | None, BaseException | None, types.TracebackType | None]
@@ -416,6 +437,7 @@ import asyncio
 import atexit
 import contextvars
 import datetime
+import enum
 import functools
 import logging
 import math
@@ -489,6 +511,7 @@ __all__ = [
     "LogTask",
     "Md",
     "MessageChannel",
+    "MessageChannelBase",
     "Or",
     "Ordinal",
     "Plural",
@@ -514,13 +537,12 @@ __all__ = [
     "error_with_tb",
     "failure",
     "failure_with_tb",
-    "get_term",
     "get_theme",
     "heading",
     "hl",
     "hr",
     "info",
-    "make_repr_context",
+    "interactive",
     "md",
     "orig_stderr",
     "orig_stdout",
@@ -529,6 +551,8 @@ __all__ = [
     "rst",
     "setup",
     "shell",
+    "stderr",
+    "stdout",
     "streams_wrapped",
     "success",
     "wait",
@@ -553,20 +577,78 @@ Exception information as returned by :func:`sys.exc_info`.
 
 
 _IO_LOCK = threading.RLock()
-_IO_MANAGER: _IoManager | None = None
+_OUTPUT: _Output | None = None
+_STDERR_CHANNEL: MessageChannelBase | None = None
+_STDOUT_CHANNEL: MessageChannelBase | None = None
 _STREAMS_WRAPPED: bool = False
 _ORIG_STDERR: _t.TextIO | None = None
 _ORIG_STDOUT: _t.TextIO | None = None
+_PROMPT_STATE: _PromptState | None = None
 
 
-def _manager() -> _IoManager:
-    global _IO_MANAGER
+def _place_notice(channel: MessageChannelBase, msg: _t.LiteralString, *args) -> None:
+    try:
+        channel.warning(msg, *args)
+    except Exception:
+        # A failed notice must not raise.
+        pass
 
-    if _IO_MANAGER is None:
+
+def _output() -> _Output:
+    return _build_output()
+
+
+def _build_output(
+    theme: (
+        yuio.theme.Theme | _t.Callable[[yuio.term.Term], yuio.theme.Theme] | None
+    ) = None,
+    *,
+    wrap_stdio: bool = True,
+) -> _Output:
+    global _OUTPUT, _STDERR_CHANNEL, _STDOUT_CHANNEL
+
+    if _OUTPUT is None:
         with _IO_LOCK:
-            if _IO_MANAGER is None:
-                _IO_MANAGER = _IoManager()
-    return _IO_MANAGER
+            if _OUTPUT is None:
+                err_term = yuio.term.get_term_from_stream(
+                    orig_stderr(), sys.stdin, allow_env_overrides=True
+                )
+                out_term = yuio.term.get_term_from_stream(
+                    orig_stdout(), sys.stdin, allow_env_overrides=True
+                )
+                theme_in_force: yuio.theme.Theme
+                if isinstance(theme, yuio.theme.Theme):
+                    theme_in_force = theme
+                elif theme is not None:
+                    # A caller-supplied constructor is allowed to raise.
+                    theme_in_force = yuio.theme.load(err_term, theme)
+                else:
+                    try:
+                        theme_in_force = yuio.theme.load(err_term)
+                    except Exception:
+                        theme_in_force = yuio.theme.DefaultTheme(err_term)
+
+                output = _Output(err_term, theme_in_force)
+                _STDERR_CHANNEL = _build_channel(err_term, err_term)
+                _STDOUT_CHANNEL = _build_channel(out_term, err_term)
+                # Assigned last: other threads check `_OUTPUT` without the lock.
+                _OUTPUT = output
+                if wrap_stdio:
+                    _wrap_streams(err_term.ostream)
+                return _OUTPUT
+
+    if theme is not None:
+        _OUTPUT.set_theme(theme)
+    return _OUTPUT
+
+
+def _build_channel(
+    term: yuio.term.Term, task_term: yuio.term.Term
+) -> MessageChannelBase:
+    # Only writes to the task terminal go through `_Output`.
+    if term.ostream_is_tty and yuio.term._same_device(term.ostream, task_term.ostream):
+        return _TtyChannel(term)
+    return MessageChannel(term)
 
 
 class UserIoError(yuio.PrettyException, IOError):
@@ -578,7 +660,6 @@ class UserIoError(yuio.PrettyException, IOError):
 
 def setup(
     *,
-    term: yuio.term.Term | None = None,
     theme: (
         yuio.theme.Theme | _t.Callable[[yuio.term.Term], yuio.theme.Theme] | None
     ) = None,
@@ -587,11 +668,15 @@ def setup(
     """
     Initial setup of the logging facilities.
 
-    :param term:
-        terminal that will be used for output.
+    Setup configures the theme used for output. :data:`sys.stdout` and
+    :data:`sys.stderr` are captured when the output layer is first built,
+    which is this call unless something used :mod:`yuio.io` earlier. The
+    built-in channels write through them for the rest of the process.
 
-        If not passed, the global terminal is not re-configured;
-        the default is to use a term attached to :data:`sys.stderr`.
+    Setup doesn't decide where messages go; to send messages somewhere else,
+    make a :class:`MessageChannel` over that stream. It doesn't configure colors
+    either: they are resolved once from the environment and the command line.
+
     :param theme:
         either a theme that will be used for output, or a theme constructor that takes
         a :class:`~yuio.term.Term` and returns a theme.
@@ -599,50 +684,44 @@ def setup(
         If not passed, the global theme is not re-configured; the default is to use
         :class:`yuio.theme.DefaultTheme` then.
     :param wrap_stdio:
-        if set to :data:`True`, wraps :data:`sys.stdout` and :data:`sys.stderr`
-        in a special wrapper that ensures better interaction
-        with Yuio's progress bars and widgets.
+        if set to :data:`True`, wraps the standard streams that go to the
+        terminal that tasks are drawn on, so that they don't interfere with
+        Yuio's progress bars and widgets; see :func:`wrap_streams`.
+
+        If :data:`False`, the streams are left as they are: unwrapped if this
+        call builds the output layer, otherwise in whatever state an earlier
+        use of :mod:`yuio.io` left them in. Use :func:`restore_streams` to put
+        the originals back. A :func:`print` to an unwrapped stream, or
+        a :class:`MessageChannel` built over one, writes straight through:
+        it isn't sequenced against the task display, and :class:`SuspendOutput`
+        doesn't hold it.
 
         .. note::
 
            If you're working with some other library that wraps :data:`sys.stdout`
-           and :data:`sys.stderr`, such as colorama_, initialize it before Yuio.
+           and :data:`sys.stderr`, such as colorama_, initialize it before the
+           first call into :mod:`yuio.io`, which may be earlier than this one.
 
     .. _colorama: https://github.com/tartley/colorama
 
     .. warning::
 
-        This operation is not atomic. Call this function before creating new threads
-        that use :mod:`yuio.io` or output streams to avoid race conditions.
+        This operation is not atomic: a thread reading the theme while it runs
+        can see either the old or the new one. To make this call the one that
+        builds the output layer, call it before anything else in :mod:`yuio.io`.
 
     """
 
-    global _IO_MANAGER
+    output = _build_output(theme, wrap_stdio=wrap_stdio)
 
-    if not (manager := _IO_MANAGER):
-        with _IO_LOCK:
-            if not (manager := _IO_MANAGER):
-                _IO_MANAGER = _IoManager(term, theme)
-    if manager is not None:
-        manager.setup(term, theme)
+    # Building the output installs no `SIGCONT` handler and starts no refresh
+    # thread; `setup` does, and it usually runs on the main thread, the only one
+    # `signal.signal` accepts.
+    output.ensure_bg_updates()
 
+    # Re-wraps after a `restore_streams`.
     if wrap_stdio:
         wrap_streams()
-
-
-def get_term() -> yuio.term.Term:
-    """
-    Get the global instance of :class:`~yuio.term.Term` that is used
-    with :mod:`yuio.io`.
-
-    If global setup wasn't performed, this function implicitly performs it.
-
-    :returns:
-        Instance of :class:`~yuio.term.Term` that's used to print messages and tasks.
-
-    """
-
-    return _manager().term
 
 
 def get_theme() -> yuio.theme.Theme:
@@ -657,82 +736,31 @@ def get_theme() -> yuio.theme.Theme:
 
     """
 
-    return _manager().theme
+    return _output().theme
 
 
-def make_repr_context(
+def _make_repr_context(
     *,
     term: yuio.term.Term | None = None,
-    to_stdout: bool = False,
-    to_stderr: bool = False,
     theme: yuio.theme.Theme | None = None,
     multiline: bool | None = None,
     highlighted: bool | None = None,
     max_depth: int | None = None,
     width: int | None = None,
 ) -> yuio.string.ReprContext:
-    """
-    Create new :class:`~yuio.string.ReprContext` for the given term and theme.
+    # Unset `term` and `theme` come from the global output; unset `width` follows
+    # the rule on `MessageChannelBase.make_repr_context`.
 
-    .. warning::
+    output = _output()
 
-        :class:`~yuio.string.ReprContext`\\ s are not thread safe. As such,
-        you shouldn't create them for long term use.
-
-    :param term:
-        terminal where to print this message. If not given, terminal from
-        :func:`get_term` is used.
-    :param to_stdout:
-        shortcut for setting `term` to ``stdout``.
-    :param to_stderr:
-        shortcut for setting `term` to ``stderr``.
-    :param theme:
-        theme used to format the message. If not given, theme from
-        :func:`get_theme` is used.
-    :param multiline:
-        sets initial value for
-        :attr:`ReprContext.multiline <yuio.string.ReprContext.multiline>`.
-        Default is :data:`False`.
-    :param highlighted:
-        sets initial value for
-        :attr:`ReprContext.highlighted <yuio.string.ReprContext.highlighted>`.
-        Default is :data:`False`.
-    :param max_depth:
-        sets initial value for
-        :attr:`ReprContext.max_depth <yuio.string.ReprContext.max_depth>`.
-        Default is :data:`False`.
-    :param width:
-        sets initial value for
-        :attr:`ReprContext.width <yuio.string.ReprContext.width>`.
-        If not given, uses current terminal width or
-        :attr:`Theme.fallback_width <yuio.theme.Theme.fallback_width>`
-        depending on whether `term` is attached to a TTY device and whether colors
-        are supported by the target terminal.
-
-    """
-
-    if (term is not None) + to_stdout + to_stderr > 1:
-        names = []
-        if term is not None:
-            names.append("term")
-        if to_stdout:
-            names.append("to_stdout")
-        if to_stderr:
-            names.append("to_stderr")
-        raise TypeError(f"{And(names)} can't be given together")
-
-    manager = _manager()
-
-    theme = manager.theme
+    if theme is None:
+        theme = output.theme
     if term is None:
-        if to_stdout:
-            term = manager.out_term
-        elif to_stderr:
-            term = manager.err_term
-        else:
-            term = manager.term
+        term = output.term
     if width is None and (term.ostream_is_tty or term.supports_colors):
-        width = manager.rc.canvas_width
+        width = yuio.term.get_tty_size(
+            term.ostream, fallback=(theme.fallback_width, 24)
+        ).columns
 
     return yuio.string.ReprContext(
         term=term,
@@ -746,14 +774,20 @@ def make_repr_context(
 
 def wrap_streams():
     """
-    Wrap :data:`sys.stdout` and :data:`sys.stderr` so that they honor
-    Yuio tasks and widgets. If strings are already wrapped, this function
-    has no effect.
+    Wrap the standard streams that go to the terminal that tasks are drawn on,
+    so that they honor Yuio tasks and widgets. A standard stream that goes
+    elsewhere is left alone. If streams are already wrapped, this function has
+    no effect.
+
+    A :func:`print` to an unwrapped stream, or a :class:`MessageChannel` built
+    over one, writes straight through: it isn't sequenced against the task
+    display, and :class:`SuspendOutput` doesn't hold it.
 
     .. note::
 
         If you're working with some other library that wraps :data:`sys.stdout`
-        and :data:`sys.stderr`, such as colorama_, initialize it before Yuio.
+        and :data:`sys.stderr`, such as colorama_, initialize it before the first
+        call into :mod:`yuio.io`, which may be earlier than this one.
 
     .. seealso::
 
@@ -763,6 +797,10 @@ def wrap_streams():
 
     """
 
+    _wrap_streams(_output().term.ostream)
+
+
+def _wrap_streams(tasks: _t.TextIO):
     global _STREAMS_WRAPPED, _ORIG_STDOUT, _ORIG_STDERR
 
     if _STREAMS_WRAPPED:
@@ -772,9 +810,22 @@ def wrap_streams():
         if _STREAMS_WRAPPED:  # pragma: no cover
             return
 
-        if yuio.term._output_is_tty(sys.stdout):
+        def reaches_the_tasks(stream: _t.TextIO) -> bool:
+            # `_same_device` compares descriptors, so a wrapped stream answers
+            # for the stream underneath it.
+            return yuio.term._ostream_is_tty(stream) and yuio.term._same_device(
+                stream, tasks
+            )
+
+        # Don't nest wrappers: a caller may have reinstalled one after
+        # `restore_streams`.
+        if reaches_the_tasks(sys.stdout) and not isinstance(
+            sys.stdout, _YuioOutputWrapper
+        ):
             _ORIG_STDOUT, sys.stdout = sys.stdout, _YuioOutputWrapper(sys.stdout)
-        if yuio.term._output_is_tty(sys.stderr):
+        if reaches_the_tasks(sys.stderr) and not isinstance(
+            sys.stderr, _YuioOutputWrapper
+        ):
             _ORIG_STDERR, sys.stderr = sys.stderr, _YuioOutputWrapper(sys.stderr)
         _STREAMS_WRAPPED = True
 
@@ -812,11 +863,16 @@ def restore_streams():
 
 def streams_wrapped() -> bool:
     """
-    Check if :data:`sys.stdout` and :data:`sys.stderr` are wrapped.
-    See :func:`setup`.
+    Check if :func:`wrap_streams` has run. See :func:`setup`.
+
+    :func:`wrap_streams` leaves alone a stream that doesn't go to the terminal
+    that tasks are drawn on, so this can be :data:`True` even if only one stream,
+    or neither, is wrapped. To check a particular stream, compare it with
+    :func:`orig_stdout` or :func:`orig_stderr`.
 
     :returns:
-        :data:`True` is streams are currently wrapped, :data:`False` otherwise.
+        :data:`True` between :func:`wrap_streams` and :func:`restore_streams`,
+        :data:`False` otherwise.
 
     """
 
@@ -829,7 +885,8 @@ def orig_stderr() -> _t.TextIO:
 
     """
 
-    return _ORIG_STDERR or sys.stderr
+    orig_stderr = _ORIG_STDERR
+    return sys.stderr if orig_stderr is None else orig_stderr
 
 
 def orig_stdout() -> _t.TextIO:
@@ -838,7 +895,8 @@ def orig_stdout() -> _t.TextIO:
 
     """
 
-    return _ORIG_STDOUT or sys.stdout
+    orig_stdout = _ORIG_STDOUT
+    return sys.stdout if orig_stdout is None else orig_stdout
 
 
 @_t.overload
@@ -861,7 +919,7 @@ def info(msg: yuio.string.ToColorable, /, *args, **kwargs):
 
     """
 
-    _DEFAULT_MESSAGE_CHANNEL.info(msg, *args, **kwargs)
+    _stderr_channel().info(msg, *args, **kwargs)
 
 
 @_t.overload
@@ -884,7 +942,7 @@ def warning(msg: yuio.string.ToColorable, /, *args, **kwargs):
 
     """
 
-    _DEFAULT_MESSAGE_CHANNEL.warning(msg, *args, **kwargs)
+    _stderr_channel().warning(msg, *args, **kwargs)
 
 
 @_t.overload
@@ -907,7 +965,7 @@ def success(msg: yuio.string.ToColorable, /, *args, **kwargs):
 
     """
 
-    _DEFAULT_MESSAGE_CHANNEL.success(msg, *args, **kwargs)
+    _stderr_channel().success(msg, *args, **kwargs)
 
 
 @_t.overload
@@ -930,7 +988,7 @@ def error(msg: yuio.string.ToColorable, /, *args, **kwargs):
 
     """
 
-    _DEFAULT_MESSAGE_CHANNEL.error(msg, *args, **kwargs)
+    _stderr_channel().error(msg, *args, **kwargs)
 
 
 @_t.overload
@@ -975,7 +1033,7 @@ def error_with_tb(
 
     """
 
-    _DEFAULT_MESSAGE_CHANNEL.error_with_tb(msg, *args, exc_info=exc_info, **kwargs)
+    _stderr_channel().error_with_tb(msg, *args, exc_info=exc_info, **kwargs)
 
 
 @_t.overload
@@ -998,7 +1056,7 @@ def failure(msg: yuio.string.ToColorable, /, *args, **kwargs):
 
     """
 
-    _DEFAULT_MESSAGE_CHANNEL.failure(msg, *args, **kwargs)
+    _stderr_channel().failure(msg, *args, **kwargs)
 
 
 @_t.overload
@@ -1043,7 +1101,7 @@ def failure_with_tb(
 
     """
 
-    _DEFAULT_MESSAGE_CHANNEL.failure_with_tb(msg, *args, exc_info=exc_info, **kwargs)
+    _stderr_channel().failure_with_tb(msg, *args, exc_info=exc_info, **kwargs)
 
 
 @_t.overload
@@ -1068,7 +1126,7 @@ def heading(msg: yuio.string.ToColorable, /, *args, level: int = 1, **kwargs):
 
     """
 
-    _DEFAULT_MESSAGE_CHANNEL.heading(msg, *args, level=level, **kwargs)
+    _stderr_channel().heading(msg, *args, level=level, **kwargs)
 
 
 def md(msg: str, /, *, dedent: bool = True, allow_headings: bool = True, **kwargs):
@@ -1089,9 +1147,7 @@ def md(msg: str, /, *, dedent: bool = True, allow_headings: bool = True, **kwarg
 
     """
 
-    _DEFAULT_MESSAGE_CHANNEL.md(
-        msg, dedent=dedent, allow_headings=allow_headings, **kwargs
-    )
+    _stderr_channel().md(msg, dedent=dedent, allow_headings=allow_headings, **kwargs)
 
 
 def rst(msg: str, /, *, dedent: bool = True, allow_headings: bool = True, **kwargs):
@@ -1112,9 +1168,7 @@ def rst(msg: str, /, *, dedent: bool = True, allow_headings: bool = True, **kwar
 
     """
 
-    _DEFAULT_MESSAGE_CHANNEL.rst(
-        msg, dedent=dedent, allow_headings=allow_headings, **kwargs
-    )
+    _stderr_channel().rst(msg, dedent=dedent, allow_headings=allow_headings, **kwargs)
 
 
 def br(**kwargs):
@@ -1126,7 +1180,7 @@ def br(**kwargs):
 
     """
 
-    _DEFAULT_MESSAGE_CHANNEL.br(**kwargs)
+    _stderr_channel().br(**kwargs)
 
 
 @_t.overload
@@ -1158,7 +1212,7 @@ def hr(msg: yuio.string.ToColorable = "", /, *args, weight: int | str = 1, **kwa
 
     """
 
-    _DEFAULT_MESSAGE_CHANNEL.hr(msg, *args, weight=weight, **kwargs)
+    _stderr_channel().hr(msg, *args, weight=weight, **kwargs)
 
 
 @_t.overload
@@ -1206,7 +1260,7 @@ def hl(
 
     """
 
-    _DEFAULT_MESSAGE_CHANNEL.hl(msg, *args, syntax=syntax, dedent=dedent, **kwargs)
+    _stderr_channel().hl(msg, *args, syntax=syntax, dedent=dedent, **kwargs)
 
 
 def raw(
@@ -1217,17 +1271,8 @@ def raw(
     tag: str | None = None,
     exc_info: ExcInfo | bool | None = None,
     add_newline: bool = False,
-    heading: bool = False,
     wrap: bool = False,
     ctx: yuio.string.ReprContext | None = None,
-    term: yuio.term.Term | None = None,
-    to_stdout: bool = False,
-    to_stderr: bool = False,
-    theme: yuio.theme.Theme | None = None,
-    multiline: bool | None = None,
-    highlighted: bool | None = None,
-    max_depth: int | None = None,
-    width: int | None = None,
 ):
     """
     Print any :class:`~yuio.string.ToColorable`.
@@ -1238,7 +1283,9 @@ def raw(
     :param msg:
         message to print.
     :param ignore_suspended:
-        whether to ignore :class:`SuspendOutput` context.
+        whether to ignore :class:`SuspendOutput` context. This only matters
+        when stderr is the terminal that tasks are drawn on; if stderr is
+        redirected, a pause doesn't hold messages in the first place.
     :param tag:
         tag that will be used to add color and decoration to the message.
 
@@ -1252,64 +1299,22 @@ def raw(
         by :func:`sys.exc_info`.
     :param add_newline:
         adds newline after the message.
-    :param heading:
-        whether to separate message by extra newlines.
-
-        If :data:`True`, adds extra newline after the message; if this is not the
-        first message printed so far, adds another newline before the message.
     :param wrap:
         whether to wrap message before printing it.
     :param ctx:
         :class:`~yuio.string.ReprContext` that should be used for formatting
-        and printing the message.
-    :param term:
-        if `ctx` is not given, sets terminal where to print this message. Default is
-        to use :func:`get_term`.
-    :param to_stdout:
-        shortcut for setting `term` to ``stdout``.
-    :param to_stderr:
-        shortcut for setting `term` to ``stderr``.
-    :param theme:
-        if `ctx` is not given, sets theme used to format the message. Default is
-        to use :func:`get_theme`.
-    :param multiline:
-        if `ctx` is not given, sets initial value for
-        :attr:`ReprContext.multiline <yuio.string.ReprContext.multiline>`.
-        Default is :data:`False`.
-    :param highlighted:
-        if `ctx` is not given, sets initial value for
-        :attr:`ReprContext.highlighted <yuio.string.ReprContext.highlighted>`.
-        Default is :data:`False`.
-    :param max_depth:
-        if `ctx` is not given, sets initial value for
-        :attr:`ReprContext.max_depth <yuio.string.ReprContext.max_depth>`.
-        Default is :data:`False`.
-    :param width:
-        if `ctx` is not given, sets initial value for
-        :attr:`ReprContext.width <yuio.string.ReprContext.width>`.
-        If not given, uses current terminal width
-        or :attr:`Theme.fallback_width <yuio.theme.Theme.fallback_width>`
-        if terminal width can't be established.
+        the message. It doesn't affect where the message goes.
 
     """
 
-    _DEFAULT_MESSAGE_CHANNEL.raw(
+    _stderr_channel().raw(
         msg,
         ignore_suspended=ignore_suspended,
         tag=tag,
         exc_info=exc_info,
         add_newline=add_newline,
-        heading=heading,
         wrap=wrap,
         ctx=ctx,
-        term=term,
-        to_stdout=to_stdout,
-        to_stderr=to_stderr,
-        theme=theme,
-        multiline=multiline,
-        highlighted=highlighted,
-        max_depth=max_depth,
-        width=width,
     )
 
 
@@ -1370,7 +1375,7 @@ class _Asker(_t.Generic[S]):
         /,
         *args,
         default: M | yuio.Missing = yuio.MISSING,
-        default_non_interactive: _t.Any = yuio.MISSING,
+        default_interactive: _t.Any = yuio.MISSING,
         parser: yuio.parse.Parser[S] | None = None,
         input_description: str | None = None,
         default_description: str | None = None,
@@ -1382,7 +1387,7 @@ class _Asker(_t.Generic[S]):
         /,
         *,
         default: M | yuio.Missing = yuio.MISSING,
-        default_non_interactive: _t.Any = yuio.MISSING,
+        default_interactive: _t.Any = yuio.MISSING,
         parser: yuio.parse.Parser[S] | None = None,
         input_description: str | None = None,
         default_description: str | None = None,
@@ -1399,13 +1404,26 @@ class _Asker(_t.Generic[S]):
 
 @_t.final
 class _Ask:
-    """ask[T](msg: typing.LiteralString, /, *args, parser: ~yuio.parse.Parser[T] | None = None, default: U, default_non_interactive: U, input_description: str | None = None, default_description: str | None = None) -> T | U
-    ask[T](msg: str, /, *, parser: ~yuio.parse.Parser[T] | None = None, default: U, default_non_interactive: U, input_description: str | None = None, default_description: str | None = None) -> T | U
+    """ask[T](msg: typing.LiteralString, /, *args, parser: ~yuio.parse.Parser[T] | None = None, default: U, default_interactive: typing.Any, input_description: str | None = None, default_description: str | None = None) -> T | U
+    ask[T](msg: str, /, *, parser: ~yuio.parse.Parser[T] | None = None, default: U, default_interactive: typing.Any, input_description: str | None = None, default_description: str | None = None) -> T | U
 
     Ask user to provide an input, parse it and return a value.
 
-    If current terminal is not interactive, return default if one is present,
-    or raise a :class:`UserIoError`.
+    A question is only asked when the run is interactive (see
+    :func:`interactive`). The prompt goes to :data:`sys.stderr`, which is then
+    a terminal, and the answer is read from :data:`sys.stdin`. When the run
+    is not interactive, :data:`sys.stdin` is left unread: `default` is returned
+    if given, otherwise :class:`UserIoError` is raised.
+
+    :flag:`--interactive` asks anyway. It moves the question, and only the
+    question, to the terminal device from :func:`yuio.term.get_tty`, so a
+    prompt doesn't end up in a file that :data:`sys.stderr` was redirected to.
+    Other messages stay where they were sent. If there is no single terminal
+    to use (no controlling terminal, or its input and output are different
+    devices), the question uses the standard streams as they are: the prompt
+    goes wherever :data:`sys.stderr` points, and the answer comes from
+    :data:`sys.stdin`. On Windows, if that stream isn't a console, the prompt
+    is written to the console directly and the answer is read from it.
 
     .. vhs:: /_tapes/questions.tape
         :alt: Demonstration of the `ask` function.
@@ -1420,6 +1438,11 @@ class _Ask:
     which will determine the widget that is displayed to the user,
     the way autocompletion works, etc.
 
+    A widget needs a terminal on both input and output, and color support
+    (the widget draws with control sequences, which are enabled together with
+    colors). Otherwise the question is a plain line prompt. At a plain prompt,
+    a parser with a fixed set of values lists all of them in the prompt text.
+
     .. note::
 
         Type checkers infer ``ask[T]``'s result for plain types, enums, and
@@ -1429,9 +1452,10 @@ class _Ask:
 
     .. note::
 
-        :func:`ask` is designed to interact with users, not to read data. It uses
-        ``/dev/tty`` on Unix, and console API on Windows, so it will read from
-        an actual TTY even if ``stdin`` is redirected.
+        :func:`ask` is designed to interact with users, not to read data. If
+        :data:`sys.stdin` is a file or a pipe, the run is not interactive, so
+        the question isn't asked and the stream is never read. There is no way
+        to feed answers in.
 
         When designing your program, make sure that users have alternative means
         to provide values: use configs or CLI arguments, allow passing passwords
@@ -1444,22 +1468,33 @@ class _Ask:
     :param parser:
         parser to use to parse user input. See :mod:`yuio.parse` for more info.
     :param default:
-        default value to return if user input is empty.
-    :param default_non_interactive:
-        default value returned if input stream is not readable. If not given,
-        `default` is used instead. This is handy when you want to ask user if they
-        want to continue with `default` set to :data:`False`,
-        but `default_non_interactive` set to :data:`True`.
+        default value returned when the run is not interactive, so the question
+        can't be asked. It is also returned when input runs out, for example
+        when the user presses :kbd:`Ctrl+D` at a plain line prompt (a widget
+        binds :kbd:`Ctrl+D` to accepting the answer, so it never gets there).
+
+        When this default is used, a line with the question, the value, and
+        the reason the question wasn't asked is printed where the prompt would
+        have gone. For a secret answer, the line says a default was applied
+        without naming it.
+    :param default_interactive:
+        default value to return if user input is empty. The prompt shows it,
+        and :kbd:`enter` accepts it. It is never used when the run is not
+        interactive. This is handy when you want to ask user if they want to
+        continue with `default_interactive` set to :data:`False`, but `default`
+        set to :data:`True`.
     :param input_description:
         description of the expected input, like ``"yes/no"`` for boolean
-        inputs.
+        inputs. If not given, the parser describes itself. At a plain line
+        prompt, a parser with a fixed set of values lists all of them instead.
     :param default_description:
-        description of the `default` value.
+        description of the `default_interactive` value.
     :returns:
         parsed user input.
     :raises:
-        raises :class:`UserIoError` if we're not in interactive environment, and there
-        is no default to return.
+        raises :class:`UserIoError` if the question can't be asked, or input
+        runs out, and there is no `default`. Also raises it if reading the
+        answer fails, with or without a `default`.
     :example:
         .. invisible-code-block: python
 
@@ -1473,7 +1508,11 @@ class _Ask:
                 DEBUG = "Debug"
 
 
-            answer = yuio.io.ask[Level]("Choose a logging level", default=Level.INFO)
+            answer = yuio.io.ask[Level](
+                "Choose a logging level",
+                default_interactive=Level.INFO,
+                default=Level.INFO,
+            )
 
     """
 
@@ -1487,7 +1526,7 @@ class _Ask:
         /,
         *args,
         default: M | yuio.Missing = yuio.MISSING,
-        default_non_interactive: _t.Any = yuio.MISSING,
+        default_interactive: _t.Any = yuio.MISSING,
         parser: yuio.parse.Parser[S] | None = None,
         input_description: str | None = None,
         default_description: str | None = None,
@@ -1499,7 +1538,7 @@ class _Ask:
         /,
         *,
         default: M | yuio.Missing = yuio.MISSING,
-        default_non_interactive: _t.Any = yuio.MISSING,
+        default_interactive: _t.Any = yuio.MISSING,
         parser: yuio.parse.Parser[S] | None = None,
         input_description: str | None = None,
         default_description: str | None = None,
@@ -1516,29 +1555,157 @@ class _Ask:
 ask = _Ask()
 
 
+def _wait_for_foreground(channel: MessageChannelBase):
+    # If the program is in the background, stop until `fg` brings it back.
+    # Only makes sense when the question is on a terminal.
+    term = channel.term
+    if not term.istream_is_tty or not term.ostream_is_tty:
+        return
+
+    # Stopping with nothing that can resume the program is a hang.
+    if not yuio.term._may_stop_on(term.ostream):
+        return
+
+    # The notice goes through the question's channel, which ignores suspension;
+    # a queued notice would never be seen before the stop.
+    _place_notice(
+        channel,
+        "User input is requested in background process, use `fg %s` to resume",
+        os.getpid(),
+    )
+    yuio.term._pause()
+
+
+class _PromptState(enum.Enum):
+    OK = enum.auto()
+    FORCED = enum.auto()
+    DISABLED = enum.auto()
+    NO_CONSOLE = enum.auto()
+    IN_CI = enum.auto()
+    INPUT_NOT_A_TERMINAL = enum.auto()
+    OUTPUT_NOT_A_TERMINAL = enum.auto()
+    SPLIT_DEVICE = enum.auto()
+
+
+def _prompt_state() -> _PromptState:
+    global _PROMPT_STATE
+
+    # No lock: racing threads compute the same answer.
+    if _PROMPT_STATE is None:
+        _PROMPT_STATE = _detect_prompt_state()
+
+    return _PROMPT_STATE
+
+
+def _detect_prompt_state() -> _PromptState:
+    explicit = yuio.term._explicit_interactive()
+    if explicit is not None:
+        return _PromptState.FORCED if explicit else _PromptState.DISABLED
+
+    if not _console_is_attached():
+        return _PromptState.NO_CONSOLE
+    if yuio.term.detect_ci():
+        return _PromptState.IN_CI
+
+    # Must not build the output layer or wrap streams.
+    istream, ostream = sys.stdin, orig_stderr()
+    if not yuio.term._istream_is_tty(istream):
+        return _PromptState.INPUT_NOT_A_TERMINAL
+    if not yuio.term._ostream_is_tty(ostream):
+        return _PromptState.OUTPUT_NOT_A_TERMINAL
+    if not yuio.term._same_device(ostream, istream):
+        return _PromptState.SPLIT_DEVICE
+    return _PromptState.OK
+
+
+def _skip_reason(state: _PromptState) -> str:
+    if state is _PromptState.DISABLED:
+        return "interactive mode is turned off"
+    if state is _PromptState.NO_CONSOLE:
+        return "no console is attached"
+    if state is _PromptState.IN_CI:
+        return "a continuous integration environment was detected"
+    if state is _PromptState.INPUT_NOT_A_TERMINAL:
+        return "the input stream is not a terminal"
+    if state is _PromptState.OUTPUT_NOT_A_TERMINAL:
+        return "the output stream is not a terminal"
+    if state is _PromptState.SPLIT_DEVICE:
+        return "the input and the output streams are different devices"
+    if state is _PromptState.OK or state is _PromptState.FORCED:  # pragma: no cover
+        raise AssertionError("a question that can be asked has no skip reason")
+    _t.assert_never(state)  # pragma: no cover
+
+
+def _question_channel() -> MessageChannelBase:
+    # Channel for the prompt, the read, and the notices around a question.
+    # `--interactive` moves it to the tty when there is one; otherwise it stays
+    # on stderr. Ignores suspension: a queued prompt can't be answered.
+    if _prompt_state() is _PromptState.FORCED:
+        tty = yuio.term.get_tty()
+        if tty is not None:
+            return _TtyChannel(tty, ignore_suspended=True)
+    return _TtyChannel(_output().term, ignore_suspended=True)
+
+
+def _describe_value(parser: yuio.parse.Parser[_t.Any], value: _t.Any) -> str:
+    # A default may not be of the parser's type.
+    try:
+        return parser.describe_value(value)
+    except TypeError:
+        return str(value)
+
+
+def _try_describe_choices(parser: yuio.parse.Parser[_t.Any]) -> str | None:
+    # Listing choices runs caller code (`Map` callbacks); a failure there
+    # drops the listing instead of crashing.
+    try:
+        return parser._describe_choices()
+    except Exception:
+        return None
+
+
+def _report_skipped_question(
+    channel: MessageChannelBase,
+    msg: str,
+    args: tuple[_t.Any, ...],
+    /,
+    *,
+    parser: yuio.parse.Parser[_t.Any],
+    value: _t.Any,
+    reason: str,
+):
+    # A secret value never goes into the output.
+    question = yuio.string.colorize(
+        msg, *args, default_color="msg/text:question", ctx=channel.make_repr_context()
+    )
+    if parser.is_secret():
+        _place_notice(
+            channel,
+            "Not asking `%s` because %s, applying the default",
+            question,
+            reason,
+        )
+    else:
+        _place_notice(
+            channel,
+            "Not asking `%s` because %s, using `%s`",
+            question,
+            reason,
+            _describe_value(parser, value),
+        )
+
+
 def _ask(
     msg: _t.LiteralString,
     /,
     *args,
     parser: yuio.parse.Parser[_t.Any],
     default: _t.Any = yuio.MISSING,
-    default_non_interactive: _t.Any = yuio.MISSING,
+    default_interactive: _t.Any = yuio.MISSING,
     input_description: str | None = None,
     default_description: str | None = None,
 ) -> _t.Any:
-    ctx = make_repr_context(term=yuio.term.get_tty())
-
-    if not _can_query_user(ctx.term):
-        # TTY is not available.
-        if default_non_interactive is yuio.MISSING:
-            default_non_interactive = default
-        if default_non_interactive is yuio.MISSING:
-            raise UserIoError("Can't interact with user in non-interactive environment")
-        return default_non_interactive
-
-    if default is None and not yuio.parse._is_optional_parser(parser):
-        parser = yuio.parse.Optional(parser)
-
+    # Normalized before the skip report, which names the question too.
     msg = msg.rstrip()
     if msg.endswith(":"):
         needs_colon = True
@@ -1546,27 +1713,45 @@ def _ask(
     else:
         needs_colon = msg and msg[-1] not in string.punctuation
 
+    state = _prompt_state()
+    if not interactive():
+        reason = _skip_reason(state)
+        if default is yuio.MISSING:
+            raise UserIoError(f"Can't ask a question because {reason}")
+        _report_skipped_question(
+            _stderr_channel(),
+            msg,
+            args,
+            parser=parser,
+            value=default,
+            reason=reason,
+        )
+        return default
+
+    channel = _question_channel()
+    ctx = channel.make_repr_context()
+
+    if default_interactive is None and not yuio.parse._is_optional_parser(parser):
+        parser = yuio.parse.Optional(parser)
+
     base_color = ctx.get_color("msg/text:question")
     prompt = yuio.string.colorize(msg, *args, default_color=base_color, ctx=ctx)
 
+    use_widget = channel.term.can_run_widgets
+
     if not input_description:
-        input_description = parser.describe()
+        if use_widget:
+            input_description = parser.describe()
+        else:
+            # A plain prompt has no widget to show the choices in.
+            input_description = _try_describe_choices(parser) or parser.describe()
 
-    if default is not yuio.MISSING and default_description is None:
-        try:
-            default_description = parser.describe_value(default)
-        except TypeError:
-            default_description = str(default)
+    if default_interactive is not yuio.MISSING and default_description is None:
+        default_description = _describe_value(parser, default_interactive)
 
-    if not yuio.term._is_foreground(ctx.term.ostream):
-        warning(
-            "User input is requested in background process, use `fg %s` to resume",
-            os.getpid(),
-            ctx=ctx,
-        )
-        yuio.term._pause()
+    _wait_for_foreground(channel)
 
-    if ctx.term.can_run_widgets:
+    if use_widget:
         # Use widget.
 
         if needs_colon:
@@ -1575,35 +1760,33 @@ def _ask(
 
         if parser.is_secret():
             inner_widget = yuio.parse._secret_widget(
-                parser, default, input_description, default_description
+                parser, default_interactive, input_description, default_description
             )
         else:
             inner_widget = parser.widget(
-                default, input_description, default_description
+                default_interactive, input_description, default_description
             )
 
         widget = _AskWidget(prompt, inner_widget)
-        with SuspendOutput() as s:
+        with SuspendOutput():
             try:
-                result = widget.run(ctx.term, ctx.theme)
-            except (OSError, EOFError) as e:  # pragma: no cover
+                result = widget.run(channel.term, ctx.theme)
+            except EOFError as e:  # pragma: no cover
                 raise UserIoError("Unexpected end of input") from e
+            except OSError as e:  # pragma: no cover
+                raise UserIoError("Can't read user input") from e
 
             if result is yuio.MISSING:
-                result = default
+                result = default_interactive
 
-            try:
-                result_desc = parser.describe_value(result)
-            except TypeError:
-                result_desc = str(result)
+            result_desc = _describe_value(parser, result)
 
             prompt.append_color(base_color)
             prompt.append_str(" ")
             prompt.append_color(base_color | ctx.get_color("code"))
             prompt.append_str(result_desc)
 
-            # note: print to default terminal, not to tty
-            s.info(prompt, tag="question")
+            channel.info(prompt, tag="question")
 
             return result
     else:
@@ -1625,21 +1808,41 @@ def _ask(
             do_input = _getpass
         else:
             do_input = _read
-        with SuspendOutput() as s:
+        with SuspendOutput():
             while True:
                 try:
-                    answer = do_input(ctx.term, prompt)
-                except (OSError, EOFError) as e:  # pragma: no cover
-                    raise UserIoError("Unexpected end of input") from e
-                if not answer and default is not yuio.MISSING:
+                    answer = do_input(channel, prompt)
+                except EOFError as e:
+                    if default is yuio.MISSING:
+                        raise UserIoError("Unexpected end of input") from e
+                    _report_skipped_question(
+                        channel,
+                        msg,
+                        args,
+                        parser=parser,
+                        value=default,
+                        reason="the input stream ran out",
+                    )
                     return default
+                except OSError as e:
+                    raise UserIoError("Can't read user input") from e
+                if not answer and default_interactive is not yuio.MISSING:
+                    return default_interactive
                 elif not answer:
-                    s.error("Input is required.", ctx=ctx)
+                    channel.error("Input is required.")
                 else:
                     try:
                         return parser.parse(answer)
                     except yuio.parse.ParsingError as e:
-                        s.error(e, ctx=ctx)
+                        channel.error(e)
+
+
+def _readline(channel: MessageChannelBase) -> str:
+    # Empty string means EOF; a blank line still has its line ending.
+    line = channel.term.istream.readline()
+    if not line:
+        raise EOFError("end of input")
+    return line.rstrip("\r\n")
 
 
 if os.name == "posix":
@@ -1647,27 +1850,27 @@ if os.name == "posix":
     # Yuio-specific modifications.
 
     def _getpass_fallback(
-        term: yuio.term.Term, prompt: yuio.string.ColorizedString
+        channel: MessageChannelBase, prompt: yuio.string.ColorizedString
     ) -> str:
-        warning(
-            "Warning: Password input may be echoed.", term=term, ignore_suspended=True
-        )
-        return _read(term, prompt)
+        channel.warning("Warning: Password input may be echoed.")
+        return _read(channel, prompt)
 
-    def _read(term: yuio.term.Term, prompt: yuio.string.ColorizedString) -> str:
-        info(
-            prompt, add_newline=False, tag="question", term=term, ignore_suspended=True
-        )
-        return term.istream.readline().rstrip("\r\n")
+    def _read(channel: MessageChannelBase, prompt: yuio.string.ColorizedString) -> str:
+        channel.info(prompt, add_newline=False, tag="question")
+        return _readline(channel)
 
-    def _getpass(term: yuio.term.Term, prompt: yuio.string.ColorizedString) -> str:
+    def _getpass(
+        channel: MessageChannelBase, prompt: yuio.string.ColorizedString
+    ) -> str:
         import termios
+
+        term = channel.term
 
         try:
             fd = term.istream.fileno()
         except (AttributeError, ValueError):
             # We can't control the tty or stdin. Give up and use normal IO.
-            return _getpass_fallback(term, prompt)
+            return _getpass_fallback(channel, prompt)
 
         result: str | None = None
 
@@ -1678,14 +1881,8 @@ if os.name == "posix":
             tcsetattr_flags = termios.TCSAFLUSH | getattr(termios, "TCSASOFT", 0)
             try:
                 termios.tcsetattr(fd, tcsetattr_flags, new_mode)
-                info(
-                    prompt,
-                    add_newline=False,
-                    tag="question",
-                    term=term,
-                    ignore_suspended=True,
-                )
-                result = term.istream.readline().rstrip("\r\n")
+                channel.info(prompt, add_newline=False, tag="question")
+                result = _readline(channel)
                 term.ostream.write("\n")
                 term.ostream.flush()
             finally:
@@ -1697,7 +1894,7 @@ if os.name == "posix":
                 raise
             else:
                 # We can't control the tty or stdin. Give up and use normal IO.
-                return _getpass_fallback(term, prompt)
+                return _getpass_fallback(channel, prompt)
 
         assert result is not None
         return result
@@ -1705,24 +1902,18 @@ if os.name == "posix":
 elif os.name == "nt":
 
     def _do_read(
-        term: yuio.term.Term, prompt: yuio.string.ColorizedString, echo: bool
+        channel: MessageChannelBase, prompt: yuio.string.ColorizedString, echo: bool
     ) -> str:
         import msvcrt
 
-        if term.ostream_is_tty:
-            info(
-                prompt,
-                add_newline=False,
-                tag="question",
-                term=term,
-                ignore_suspended=True,
-            )
+        if channel.term.ostream_is_tty:
+            channel.info(prompt, add_newline=False, tag="question")
         else:
             for c in str(prompt):
                 msvcrt.putwch(c)
 
-        if term.ostream_is_tty and echo:
-            return term.istream.readline().rstrip("\r\n")
+        if channel.term.ostream_is_tty and echo:
+            return _readline(channel)
         else:
             result = ""
             while True:
@@ -1752,35 +1943,51 @@ elif os.name == "nt":
 
         return result
 
-    def _read(term: yuio.term.Term, prompt: yuio.string.ColorizedString):
-        return _do_read(term, prompt, echo=True)
+    def _read(channel: MessageChannelBase, prompt: yuio.string.ColorizedString):
+        return _do_read(channel, prompt, echo=True)
 
-    def _getpass(term: yuio.term.Term, prompt: yuio.string.ColorizedString):
-        return _do_read(term, prompt, echo=False)
+    def _getpass(channel: MessageChannelBase, prompt: yuio.string.ColorizedString):
+        return _do_read(channel, prompt, echo=False)
 
 else:
 
-    def _getpass(term: yuio.term.Term, prompt: yuio.string.ColorizedString) -> str:
-        warning(
-            "Warning: Password input may be echoed.", term=term, ignore_suspended=True
-        )
-        return _read(term, prompt)
+    def _getpass(
+        channel: MessageChannelBase, prompt: yuio.string.ColorizedString
+    ) -> str:
+        channel.warning("Warning: Password input may be echoed.")
+        return _read(channel, prompt)
 
-    def _read(term: yuio.term.Term, prompt: yuio.string.ColorizedString) -> str:
-        info(
-            prompt, add_newline=False, tag="question", term=term, ignore_suspended=True
-        )
-        return term.istream.readline().rstrip("\r\n")
+    def _read(channel: MessageChannelBase, prompt: yuio.string.ColorizedString) -> str:
+        channel.info(prompt, add_newline=False, tag="question")
+        return _readline(channel)
 
 
-def _can_query_user(term: yuio.term.Term):
-    return (
-        # We're attached to a TTY.
-        term.is_tty
-        # On Windows, there is no way to bring a process to foreground (AFAIK?).
-        # Thus, we need to check if there's a console window.
-        and (os.name != "nt" or yuio.term._is_foreground(None))
-    )
+def interactive() -> bool:
+    """
+    Check whether this run is interactive, that is, whether there is a user
+    who can answer a question.
+
+    A run is interactive when no continuous integration environment is detected,
+    a console is attached (only Windows can run without one), and
+    :data:`sys.stdin` and :data:`sys.stderr` are the same terminal.
+    :data:`sys.stdout` is not checked, so a program that writes its result to
+    a pipe or a file can still ask questions.
+
+    :flag:`--interactive` and :flag:`--no-interactive` override this check, the
+    way :flag:`--color` overrides color detection.
+
+    The result is computed once and doesn't change for the rest of the process,
+    so a program can branch on it at startup.
+
+    """
+
+    return _prompt_state() in (_PromptState.OK, _PromptState.FORCED)
+
+
+def _console_is_attached():
+    # On Windows, there is no way to bring a process to foreground (AFAIK?).
+    # Thus, we need to check if there's a console window.
+    return os.name != "nt" or yuio.term._is_foreground(None)
 
 
 class _WaitForUserWidget(yuio.widget.Widget[None]):
@@ -1809,7 +2016,12 @@ def wait_for_user(
     """
     A simple function to wait for user to press enter.
 
-    If current terminal is not interactive, this functions has no effect.
+    If the run is not interactive (see :func:`interactive`), this function has
+    no effect and doesn't read the input stream. See :func:`ask` for where the
+    prompt goes.
+
+    Unlike :func:`ask`, this function doesn't raise: if input runs out, or
+    reading it fails, it returns as if the user pressed :kbd:`enter`.
 
     :param msg:
         prompt to display to user.
@@ -1818,23 +2030,13 @@ def wait_for_user(
 
     """
 
-    ctx = make_repr_context(term=yuio.term.get_tty())
-
-    if not _can_query_user(ctx.term):
-        # TTY is not available.
+    if not interactive():
         return
 
-    if not yuio.term._is_foreground(ctx.term.ostream):
-        if os.name == "nt":
-            # AFAIK there's no way to bring job to foreground in Windows.
-            return
+    channel = _question_channel()
+    ctx = channel.make_repr_context()
 
-        warning(
-            "User input is requested in background process, use `fg %s` to resume",
-            os.getpid(),
-            ctx=ctx,
-        )
-        yuio.term._pause()
+    _wait_for_foreground(channel)
 
     prompt = yuio.string.colorize(
         msg.rstrip(), *args, default_color="msg/text:question", ctx=ctx
@@ -1843,11 +2045,11 @@ def wait_for_user(
 
     with SuspendOutput():
         try:
-            if ctx.term.can_run_widgets:
-                _WaitForUserWidget(prompt).run(ctx.term, ctx.theme)
+            if channel.term.can_run_widgets:
+                _WaitForUserWidget(prompt).run(channel.term, ctx.theme)
             else:
-                _read(ctx.term, prompt)
-        except (OSError, EOFError):  # pragma: no cover
+                _read(channel, prompt)
+        except (OSError, EOFError):
             return
 
 
@@ -1929,6 +2131,13 @@ def edit(
     and opens it in an editor. After editing is done, it strips away
     all lines that start with `comment_marker`, if one is given.
 
+    The editor is only launched when the run is interactive (see
+    :func:`interactive`). Its stdin, stdout, and stderr are all connected to
+    the terminal that :func:`ask` would use for a prompt, so a full-screen
+    editor works even when the program writes its own result to a file.
+    Those streams must have real file descriptors for the child process to
+    inherit; in-memory streams don't.
+
     :param text:
         text to edit.
     :param comment_marker:
@@ -1951,8 +2160,8 @@ def edit(
         If editor is not available, returns a non-zero exit code, or launched in
         a non-interactive environment, a :class:`UserIoError` is raised.
 
-        Also raises :class:`UserIoError` if ``stdin`` or ``stderr`` is piped
-        or redirected to a file (virtually no editors can work when this happens).
+        Also raises :class:`UserIoError` if the terminal's streams have no file
+        descriptors.
     :example:
         .. skip: next
 
@@ -1969,10 +2178,11 @@ def edit(
 
     """
 
-    term = yuio.term.get_tty()
-
-    if not _can_query_user(term):
+    if not interactive():
         raise UserIoError("Can't run editor in non-interactive environment")
+
+    channel = _question_channel()
+    term = channel.term
 
     if editor is None:
         editor = detect_editor(fallbacks)
@@ -1986,16 +2196,19 @@ def edit(
                 "environment variables contain correct path to an editor executable"
             )
 
+    try:
+        tty_in, tty_out = term.istream.fileno(), term.ostream.fileno()
+        if not isinstance(tty_in, int) or not isinstance(tty_out, int):
+            raise ValueError
+    except (AttributeError, OSError, ValueError):
+        raise UserIoError(
+            "Can't run editor: terminal streams don't have file descriptors"
+        )
+
     if dedent:
         text = _dedent(text)
 
-    if not yuio.term._is_foreground(term.ostream):
-        warning(
-            "Background process is waiting for user, use `fg %s` to resume",
-            os.getpid(),
-            term=term,
-        )
-        yuio.term._pause()
+    _wait_for_foreground(channel)
 
     fd, filepath = tempfile.mkstemp(text=True, suffix=file_ext)
     try:
@@ -2019,8 +2232,9 @@ def edit(
                 res = subprocess.run(
                     args,
                     shell=shell,
-                    stdin=term.istream.fileno(),
-                    stdout=term.ostream.fileno(),
+                    stdin=tty_in,
+                    stdout=tty_out,
+                    stderr=tty_out,
                 )
         except FileNotFoundError:
             raise UserIoError(
@@ -2083,6 +2297,13 @@ def shell(
     creating a release commit, it might be desired to give user a chance to inspect
     repository status before proceeding.
 
+    The shell is only launched when the run is interactive (see
+    :func:`interactive`). Its stdin, stdout, and stderr are all connected to
+    the terminal that :func:`ask` would use for a prompt, so an interactive
+    shell works even when the program writes its own result to a file.
+    Those streams must have real file descriptors for the child process to
+    inherit; in-memory streams don't.
+
     :param shell:
         overrides shell executable.
     :param fallbacks:
@@ -2093,12 +2314,18 @@ def shell(
 
         This only works with Bash, Zsh, Fish, and PowerShell.
 
+    :raises:
+        If a shell is not available, or is launched in a non-interactive
+        environment, or the terminal's streams have no file descriptors,
+        a :class:`UserIoError` is raised.
+
     """
 
-    term = yuio.term.get_tty()
+    if not interactive():
+        raise UserIoError("Can't run shell in non-interactive environment")
 
-    if not _can_query_user(term):
-        raise UserIoError("Can't run editor in non-interactive environment")
+    channel = _question_channel()
+    term = channel.term
 
     if shell is None:
         shell = detect_shell(fallbacks=fallbacks)
@@ -2111,6 +2338,17 @@ def shell(
                 "Can't find a usable shell. Ensure that `$SHELL`"
                 "environment variable contain correct path to a shell executable"
             )
+
+    try:
+        tty_in, tty_out = term.istream.fileno(), term.ostream.fileno()
+        if not isinstance(tty_in, int) or not isinstance(tty_out, int):
+            raise ValueError
+    except (AttributeError, OSError, ValueError):
+        raise UserIoError(
+            "Can't run shell: terminal streams don't have file descriptors"
+        )
+
+    _wait_for_foreground(channel)
 
     args = [shell]
     env = os.environ.copy()
@@ -2201,8 +2439,9 @@ def shell(
             subprocess.run(
                 args,
                 env=env,
-                stdin=term.istream.fileno(),
-                stdout=term.ostream.fileno(),
+                stdin=tty_in,
+                stdout=tty_out,
+                stderr=tty_out,
             )
     except FileNotFoundError:
         raise UserIoError(
@@ -2220,22 +2459,39 @@ def shell(
                 pass
 
 
-class MessageChannel:
-    """
-    Message channels are similar to logging adapters: they allow adding additional
-    arguments for calls to :func:`raw` and other message functions.
+def _as_term(term: yuio.term.Term | _t.TextIO) -> yuio.term.Term:
+    if isinstance(term, yuio.term.Term):
+        return term
+    return yuio.term.get_term_from_stream(term)
 
-    This is useful when you need to control destination for messages, but don't want
-    to override global settings via :func:`setup`. One example for them is described
-    in :ref:`cookbook-print-to-file`.
+
+class MessageChannelBase:
+    """
+    Common interface of all message channels. It formats a message and passes
+    the result to :meth:`_print`, which a derived class implements to write it
+    to the destination.
+
+    Use this class to annotate code that accepts any channel,
+    and :class:`MessageChannel` to make one.
+
+    :param term:
+        terminal that this channel's messages are written through.
+    :param ignore_suspended:
+        print messages even while output is suspended
+        by :class:`SuspendOutput`. The base class only stores this flag and
+        passes it to :meth:`_print`.
+
+    .. autoattribute:: term
+
+    .. automethod:: make_repr_context
 
     .. dropdown:: Protected members
 
-        .. autoattribute:: _msg_kwargs
-
-        .. automethod:: _update_kwargs
+        .. autoattribute:: _ignore_suspended
 
         .. automethod:: _is_enabled
+
+        .. automethod:: _print
 
     """
 
@@ -2245,46 +2501,35 @@ class MessageChannel:
 
     """
 
-    _msg_kwargs: dict[str, _t.Any]
+    term: yuio.term.Term
     """
-    Keyword arguments that will be added to every message.
+    Terminal that this channel's messages are written through.
+
+    Assign to it to re-target a channel that has its own destination, such as
+    a :class:`MessageChannel`; the next message goes to the new terminal.
+    A channel that prints through another one, such as :class:`SuspendOutput`,
+    keeps printing through it; this terminal then only affects how messages are
+    formatted.
 
     """
 
-    if _t.TYPE_CHECKING:
+    _ignore_suspended: bool
+    """
+    Default for the `ignore_suspended` argument of the message methods:
+    whether messages are printed while output is suspended
+    by :class:`SuspendOutput`. :meth:`_print` acts on it.
 
-        def __init__(
-            self,
-            *,
-            ignore_suspended: bool = False,
-            term: yuio.term.Term | None = None,
-            to_stdout: bool = False,
-            to_stderr: bool = False,
-            theme: yuio.theme.Theme | None = None,
-            multiline: bool | None = None,
-            highlighted: bool | None = None,
-            max_depth: int | None = None,
-            width: int | None = None,
-        ): ...
-    else:
+    """
 
-        def __init__(self, **kwargs):
-            self._msg_kwargs: dict[str, _t.Any] = kwargs
-            self.enabled: bool = True
-
-    def _update_kwargs(self, kwargs: dict[str, _t.Any]):
-        """
-        A hook that updates method's `kwargs` before calling its implementation.
-
-        """
-
-        for name, option in self._msg_kwargs.items():
-            kwargs.setdefault(name, option)
+    def __init__(self, term: yuio.term.Term, *, ignore_suspended: bool = False):
+        self.enabled = True
+        self.term = term
+        self._ignore_suspended = ignore_suspended
 
     def _is_enabled(self):
         """
-        A hook that check if the message should be printed. By default, returns value
-        of :attr:`~MessageChannel.enabled`.
+        A hook that checks if the message should be printed. By default, returns
+        value of ``enabled``.
 
         """
 
@@ -2506,7 +2751,6 @@ class MessageChannel:
 
         msg_colorable = yuio.string._to_colorable(msg, args)
         level = kwargs.pop("level", 1)
-        kwargs.setdefault("heading", True)
         kwargs.setdefault("tag", f"heading/{level}")
         kwargs.setdefault("wrap", True)
         kwargs.setdefault("add_newline", True)
@@ -2606,17 +2850,8 @@ class MessageChannel:
         tag: str | None = None,
         exc_info: ExcInfo | bool | None = None,
         add_newline: bool = False,
-        heading: bool = False,
         wrap: bool = False,
         ctx: yuio.string.ReprContext | None = None,
-        term: yuio.term.Term | None | yuio.Missing = yuio.MISSING,
-        to_stdout: bool | yuio.Missing = yuio.MISSING,
-        to_stderr: bool | yuio.Missing = yuio.MISSING,
-        theme: yuio.theme.Theme | None | yuio.Missing = yuio.MISSING,
-        multiline: bool | None | yuio.Missing = yuio.MISSING,
-        highlighted: bool | None | yuio.Missing = yuio.MISSING,
-        max_depth: int | None | yuio.Missing = yuio.MISSING,
-        width: int | None | yuio.Missing = yuio.MISSING,
     ):
         """
         Print a :func:`raw` message.
@@ -2626,51 +2861,10 @@ class MessageChannel:
         if not self._is_enabled():
             return
 
-        def _resolve_channel_kwarg(
-            value: T | yuio.Missing,
-            name: str,
-            default: T,
-        ) -> T:
-            if value is yuio.MISSING:
-                return self._msg_kwargs.get(name, default)
-            return value
+        if ignore_suspended is yuio.MISSING:
+            ignore_suspended = self._ignore_suspended
 
-        # Resolve MISSING params from channel defaults, falling back to documented defaults.
-        ignore_suspended = _resolve_channel_kwarg(
-            ignore_suspended, "ignore_suspended", False
-        )
-        term = _resolve_channel_kwarg(term, "term", None)
-        to_stdout = _resolve_channel_kwarg(to_stdout, "to_stdout", False)
-        to_stderr = _resolve_channel_kwarg(to_stderr, "to_stderr", False)
-        theme = _resolve_channel_kwarg(theme, "theme", None)
-        multiline = _resolve_channel_kwarg(multiline, "multiline", None)
-        highlighted = _resolve_channel_kwarg(highlighted, "highlighted", None)
-        max_depth = _resolve_channel_kwarg(max_depth, "max_depth", None)
-        width = _resolve_channel_kwarg(width, "width", None)
-
-        if (ctx is not None) + (term is not None) + to_stdout + to_stderr > 1:
-            names = []
-            if ctx is not None:
-                names.append("ctx")
-            if term is not None:
-                names.append("term")
-            if to_stdout:
-                names.append("to_stdout")
-            if to_stderr:
-                names.append("to_stderr")
-            raise TypeError(f"{And(names)} can't be given together")
-
-        ctx = self._make_ctx(
-            ctx,
-            term=term,
-            to_stdout=to_stdout,
-            to_stderr=to_stderr,
-            theme=theme,
-            multiline=multiline,
-            highlighted=highlighted,
-            max_depth=max_depth,
-            width=width,
-        )
+        ctx = self._make_ctx(ctx)
 
         indent, continuation_indent = self._get_indent(tag, ctx)
 
@@ -2713,7 +2907,7 @@ class MessageChannel:
                 tb, theme=ctx.theme, syntax=syntax_name
             ).indent()
 
-        self._print(msg, ctx, ignore_suspended=ignore_suspended, heading=heading)
+        self._print(msg, ctx, ignore_suspended=ignore_suspended)
 
     def _print(
         self,
@@ -2721,12 +2915,10 @@ class MessageChannel:
         ctx: yuio.string.ReprContext,
         *,
         ignore_suspended: bool,
-        heading: bool,
     ) -> None:
         """
         Emit the fully rendered :class:`~yuio.string.ColorizedString` produced
-        by :meth:`raw`. Override to redirect the final output (e.g. into a
-        log-line pane).
+        by :meth:`raw`. Implement to write it to this channel's destination.
 
         .. warning::
 
@@ -2734,31 +2926,15 @@ class MessageChannel:
 
         """
 
-        _manager().print(
-            msg.as_code(ctx.term.color_support),
-            ctx.term,
-            ignore_suspended=ignore_suspended,
-            heading=heading,
-        )
+        raise NotImplementedError()
 
     def _make_ctx(
-        self,
-        ctx: yuio.string.ReprContext | None,
-        /,
-        *,
-        term: yuio.term.Term | None,
-        to_stdout: bool,
-        to_stderr: bool,
-        theme: yuio.theme.Theme | None,
-        multiline: bool | None,
-        highlighted: bool | None,
-        max_depth: int | None,
-        width: int | None,
+        self, ctx: yuio.string.ReprContext | None, /
     ) -> yuio.string.ReprContext:
         """
-        Build the :class:`~yuio.string.ReprContext` for one message. Override
-        to inject channel-specific repr settings (e.g. narrower width for
-        a pane).
+        Build the :class:`~yuio.string.ReprContext` for one message, unless the
+        caller supplied one. Override to inject channel-specific repr settings
+        (e.g. narrower width for a pane).
 
         .. warning::
 
@@ -2768,16 +2944,7 @@ class MessageChannel:
 
         if ctx is not None:
             return ctx
-        return make_repr_context(
-            term=term,
-            to_stdout=to_stdout,
-            to_stderr=to_stderr,
-            theme=theme,
-            multiline=multiline,
-            highlighted=highlighted,
-            max_depth=max_depth,
-            width=width,
-        )
+        return self.make_repr_context()
 
     def _get_indent(
         self,
@@ -2804,39 +2971,210 @@ class MessageChannel:
 
     def make_repr_context(self) -> yuio.string.ReprContext:
         """
-        Make a :class:`~yuio.string.ReprContext` using settings
-        from :attr:`~MessageChannel._msg_kwargs`.
+        Make a :class:`~yuio.string.ReprContext` for this channel's destination.
+
+        The context's :attr:`~yuio.string.ReprContext.width` is the measured
+        width of the destination if its output stream is a TTY or it supports
+        colors. Otherwise, or if the width can't be measured,
+        :attr:`Theme.fallback_width <yuio.theme.Theme.fallback_width>` applies.
 
         """
 
-        return make_repr_context(
-            term=self._msg_kwargs.get("term"),
-            to_stdout=self._msg_kwargs.get("to_stdout", False),
-            to_stderr=self._msg_kwargs.get("to_stderr", False),
-            theme=self._msg_kwargs.get("theme"),
-            multiline=self._msg_kwargs.get("multiline"),
-            highlighted=self._msg_kwargs.get("highlighted"),
-            max_depth=self._msg_kwargs.get("max_depth"),
-            width=self._msg_kwargs.get("width"),
+        return _make_repr_context(term=self.term)
+
+
+class MessageChannel(MessageChannelBase):
+    """
+    Message channels are similar to logging adapters: they have a destination
+    and formatting settings that apply to every message sent through them.
+
+    Make a channel to send messages somewhere other than stderr. One example is
+    described in :ref:`cookbook-print-to-file`.
+
+    A channel writes to its destination one whole message at a time, so
+    messages sent through it from several threads don't interleave. Each channel
+    has its own lock, so two channels over one file can still interleave with
+    each other.
+
+    The write isn't sequenced against Yuio's task display, and
+    :class:`SuspendOutput` doesn't hold it. There are two exceptions, both of
+    which go through the output layer, which hides the tasks before writing
+    and holds the write during a pause: the built-in :data:`stderr` and
+    :data:`stdout` when they go to the terminal that tasks are drawn on, and
+    a channel over :data:`sys.stdout` or :data:`sys.stderr` while that stream
+    is wrapped (see :func:`setup`).
+
+    :param term:
+        where messages go: either an output stream, or a fully described
+        :class:`~yuio.term.Term`. A stream is queried for its capabilities via
+        :func:`~yuio.term.get_term_from_stream`. :flag:`--color` and the color
+        environment variables don't apply to it, so a channel over a file stays
+        plain. Build the :class:`~yuio.term.Term` yourself with
+        ``allow_env_overrides=True`` to honor them.
+    :param ignore_suspended:
+        print messages even while output is suspended
+        by :class:`SuspendOutput`. This only matters for :data:`stderr` and
+        :data:`stdout` when they go to the terminal that tasks are drawn on.
+        A channel with its own destination is never paused. A channel over
+        a wrapped standard stream is paused, and this flag doesn't help; build
+        the channel over :func:`orig_stderr` or :func:`orig_stdout` instead.
+    :param theme:
+        theme used to format messages. If not given, theme from
+        :func:`get_theme` is used.
+    :param multiline:
+        sets initial value for
+        :attr:`ReprContext.multiline <yuio.string.ReprContext.multiline>`.
+    :param highlighted:
+        sets initial value for
+        :attr:`ReprContext.highlighted <yuio.string.ReprContext.highlighted>`.
+    :param max_depth:
+        sets initial value for
+        :attr:`ReprContext.max_depth <yuio.string.ReprContext.max_depth>`.
+    :param width:
+        sets initial value for
+        :attr:`ReprContext.width <yuio.string.ReprContext.width>`.
+
+    .. dropdown:: Protected members
+
+        .. autoattribute:: _repr_ctx_kwargs
+
+        .. autoattribute:: _write_lock
+
+    """
+
+    _repr_ctx_kwargs: dict[str, _t.Any]
+    """
+    Formatting settings applied to every message, as keyword arguments for
+    building a :class:`~yuio.string.ReprContext`.
+
+    """
+
+    _write_lock: threading.RLock
+    """
+    Held while a message is written, so that concurrent messages don't
+    interleave.
+
+    """
+
+    def __init__(
+        self,
+        term: yuio.term.Term | _t.TextIO,
+        *,
+        ignore_suspended: bool = False,
+        theme: yuio.theme.Theme | None = None,
+        multiline: bool | None = None,
+        highlighted: bool | None = None,
+        max_depth: int | None = None,
+        width: int | None = None,
+    ):
+        super().__init__(_as_term(term), ignore_suspended=ignore_suspended)
+
+        self._repr_ctx_kwargs = {
+            "theme": theme,
+            "multiline": multiline,
+            "highlighted": highlighted,
+            "max_depth": max_depth,
+            "width": width,
+        }
+        # Reentrant: a destination's write may call back into this channel.
+        self._write_lock = threading.RLock()
+
+    def make_repr_context(self) -> yuio.string.ReprContext:
+        """
+        Make a :class:`~yuio.string.ReprContext` for this channel's destination,
+        using settings from :attr:`~MessageChannel._repr_ctx_kwargs`. If the
+        channel wasn't given a width, it is computed as in
+        :meth:`MessageChannelBase.make_repr_context`.
+
+        """
+
+        return _make_repr_context(term=self.term, **self._repr_ctx_kwargs)
+
+    def _print(
+        self,
+        msg: yuio.string.ColorizedString,
+        ctx: yuio.string.ReprContext,
+        *,
+        ignore_suspended: bool,
+    ) -> None:
+        term = self.term
+        stream = term.ostream
+        with self._write_lock:
+            stream.writelines(msg.as_code(term.color_support))
+            stream.flush()
+
+
+class _TtyChannel(MessageChannel):
+    # Prints through `_Output`, which sequences writes to the task terminal
+    # against the task display and holds them while output is suspended.
+
+    def _print(
+        self,
+        msg: yuio.string.ColorizedString,
+        ctx: yuio.string.ReprContext,
+        *,
+        ignore_suspended: bool,
+    ) -> None:
+        term = self.term
+        _output().print(
+            msg.as_code(term.color_support),
+            term.ostream,
+            ignore_suspended=ignore_suspended,
         )
 
 
-_DEFAULT_MESSAGE_CHANNEL = MessageChannel()
+def _stderr_channel() -> MessageChannelBase:
+    _build_output()
+    assert _STDERR_CHANNEL is not None
+    return _STDERR_CHANNEL
 
 
-class SuspendOutput(MessageChannel):
+def _stdout_channel() -> MessageChannelBase:
+    _build_output()
+    assert _STDOUT_CHANNEL is not None
+    return _STDOUT_CHANNEL
+
+
+if TYPE_CHECKING:
+    # A module-level `__getattr__` would make type checkers accept any
+    # attribute name.
+    stderr: MessageChannelBase
+    stdout: MessageChannelBase
+else:
+
+    def __getattr__(name: str) -> MessageChannelBase:
+        if name == "stderr":
+            return _stderr_channel()
+        if name == "stdout":
+            return _stdout_channel()
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+    def __dir__() -> list[str]:
+        return [*globals(), "stderr", "stdout"]
+
+
+class SuspendOutput(MessageChannelBase):
     """
     A context manager for pausing output.
 
     This is handy for when you need to take control over the output stream.
     For example, the :func:`ask` function uses this class internally.
 
-    This context manager also suspends all prints that go to :data:`sys.stdout`
-    and :data:`sys.stderr` if they were wrapped (see :func:`setup`).
-    To print through them, use :func:`orig_stderr` and :func:`orig_stdout`.
+    Only output that goes through Yuio's output layer is paused: messages sent
+    through :data:`stderr` or :data:`stdout` when they go to the terminal that
+    tasks are drawn on, and anything written to :data:`sys.stdout`
+    or :data:`sys.stderr` while those streams are wrapped (see :func:`setup`),
+    whether by :func:`print` or by a :class:`MessageChannel` over a wrapped
+    stream. To write past the pause, use :func:`orig_stderr`
+    and :func:`orig_stdout`. Records printed by a :class:`Handler` always go
+    through the output layer, so a pause holds them even when it doesn't hold
+    :data:`stderr`. Everything else is not paused, for example messages from
+    a :class:`MessageChannel` over a log file.
 
-    Each instance of this class is a :class:`MessageChannel`; calls to its printing
-    methods bypass output suppression:
+    Each instance of this class is a :class:`MessageChannelBase` that prints
+    through the default channel, so its messages go wherever that channel's do,
+    regardless of its own :attr:`~MessageChannelBase.term`. Calls to its
+    printing methods bypass the pause:
 
     .. code-block:: python
 
@@ -2846,20 +3184,24 @@ class SuspendOutput(MessageChannel):
 
     .. code-annotations::
 
-        1. This message is suspended; it will be printed when output is resumed.
+        1. This message is suspended if :data:`sys.stdout` is wrapped; it
+           will be printed when output is resumed. If that stream is not
+           wrapped, it is printed immediately.
         2. This message bypasses suspension; it will be printed immediately.
+
+    Held output is replayed when the pause ends. If a destination has gone away
+    by then, such as a pipe whose reader has exited, its lines are dropped
+    without raising; other destinations still get theirs.
 
     """
 
-    def __init__(self, initial_channel: MessageChannel | None = None, /):
-        super().__init__()
-
-        if initial_channel is not None:
-            self._msg_kwargs.update(initial_channel._msg_kwargs)
-        self._msg_kwargs["ignore_suspended"] = True
+    def __init__(self):
+        channel = _stderr_channel()
+        super().__init__(channel.term, ignore_suspended=True)
+        self._channel: MessageChannelBase = channel
 
         self._resumed = False
-        _manager().suspend()
+        _output().suspend()
 
     def resume(self):
         """
@@ -2868,8 +3210,17 @@ class SuspendOutput(MessageChannel):
         """
 
         if not self._resumed:
-            _manager().resume()
+            _output().resume()
             self._resumed = True
+
+    def _print(
+        self,
+        msg: yuio.string.ColorizedString,
+        ctx: yuio.string.ReprContext,
+        *,
+        ignore_suspended: bool,
+    ) -> None:
+        self._channel._print(msg, ctx, ignore_suspended=ignore_suspended)
 
     def __enter__(self):
         return self
@@ -3102,7 +3453,7 @@ class TaskBase:
 
         with self._lock:
             if parent is None:
-                parent = _manager().tasks_root
+                parent = _output().tasks_root
             if self.__parent is not None:
                 self.__parent.__children.remove(self)
             self.__parent = parent
@@ -3176,7 +3527,7 @@ class TaskBase:
 
         """
 
-        _manager()._update_tasks(immediate_render or not streams_wrapped())
+        _output()._update_tasks(immediate_render or not streams_wrapped())
 
     def _widgets_are_displayed(self) -> bool:
         """
@@ -3192,7 +3543,7 @@ class TaskBase:
 
         """
 
-        return _manager()._should_draw_interactive_tasks()
+        return _output()._should_draw_interactive_tasks()
 
     def _get_parent(self) -> TaskBase | None:
         """
@@ -3216,7 +3567,7 @@ class TaskBase:
 
         """
 
-        return self._get_parent() is _manager().tasks_root
+        return self._get_parent() is _output().tasks_root
 
     def _get_children(self) -> _t.Sequence[TaskBase]:
         """
@@ -3843,41 +4194,21 @@ class Task(TaskBase):
         return 1 if self._widget.status is yuio.widget.Task.Status.RUNNING else 0
 
 
-class _LogTaskChannel(MessageChannel):
+class _LogTaskChannel(MessageChannelBase):
     def __init__(self, owner: LogTask):
-        super().__init__()
+        channel = _stderr_channel()
+        super().__init__(channel.term)
+        self._channel: MessageChannelBase = channel
         self._owner = owner
 
     def _make_ctx(
-        self,
-        ctx: yuio.string.ReprContext | None,
-        /,
-        *,
-        term: yuio.term.Term | None,
-        to_stdout: bool,
-        to_stderr: bool,
-        theme: yuio.theme.Theme | None,
-        multiline: bool | None,
-        highlighted: bool | None,
-        max_depth: int | None,
-        width: int | None,
+        self, ctx: yuio.string.ReprContext | None, /
     ) -> yuio.string.ReprContext:
         if ctx is not None:
             return ctx
-        new_ctx = super()._make_ctx(
-            None,
-            term=term,
-            to_stdout=to_stdout,
-            to_stderr=to_stderr,
-            theme=theme,
-            multiline=multiline,
-            highlighted=highlighted,
-            max_depth=max_depth,
-            width=width,
-        )
-        if width is None:
-            tree_indent = (self._owner._tree_level() - 1) * 2
-            new_ctx.width = max(1, new_ctx.width - tree_indent)
+        new_ctx = super()._make_ctx(None)
+        tree_indent = (self._owner._tree_level() - 1) * 2
+        new_ctx.width = max(1, new_ctx.width - tree_indent)
         return new_ctx
 
     def _get_indent(
@@ -3904,26 +4235,24 @@ class _LogTaskChannel(MessageChannel):
         ctx: yuio.string.ReprContext,
         *,
         ignore_suspended: bool,
-        heading: bool,
     ) -> None:
         msg = msg.with_base_color(ctx.get_color("task/log"))
 
         owner = self._owner
         with owner._lock:
-            if not owner._widgets_are_displayed():
-                super()._print(
-                    msg,
-                    ctx,
-                    ignore_suspended=ignore_suspended,
-                    heading=heading,
-                )
-                return
-            lines = msg.splitlines()
-            while lines and not lines[-1]:
-                lines.pop()
-            for line in lines:
-                owner._widget.append_log_line(line)
-            owner._request_update()
+            in_pane = owner._widgets_are_displayed()
+            if in_pane:
+                lines = msg.splitlines()
+                while lines and not lines[-1]:
+                    lines.pop()
+                for line in lines:
+                    owner._widget.append_log_line(line)
+                owner._request_update()
+
+        # Outside `owner._lock` (the global output lock), so the channel's
+        # write lock isn't taken under it.
+        if not in_pane:
+            self._channel._print(msg, ctx, ignore_suspended=ignore_suspended)
 
 
 class LogTask(Task):
@@ -3933,7 +4262,7 @@ class LogTask(Task):
     A :class:`Task` with a rolling pane of recent log lines.
 
     Use the :attr:`channel` property (an instance of
-    :class:`MessageChannel`) to feed messages into the pane:
+    :class:`MessageChannelBase`) to feed messages into the pane:
 
     .. code-block:: python
 
@@ -3942,9 +4271,9 @@ class LogTask(Task):
             t.channel.warning("retry %d", 1)
             t.channel.error("upload failed")
 
-    Messages routed through the channel are processed via the standard
-    :meth:`~MessageChannel.raw` pipeline (so colors, decorations, wrapping
-    and ``%``-formatting all work as usual). When the widget is being
+    Messages routed through the channel are processed via the standard ``raw``
+    pipeline (so colors, decorations, wrapping and ``%``-formatting all work as
+    usual). When the widget is being
     drawn (interactive output), rendered lines are captured into a ring
     buffer of size ``max_lines`` and shown as a pane decorated with the
     ``task/log`` theme entry. Otherwise, output falls back to the regular
@@ -4016,12 +4345,12 @@ class LogTask(Task):
             initial_status=initial_status,
             parent=parent,
         )
-        self._channel: MessageChannel = _LogTaskChannel(self)
+        self._channel: MessageChannelBase = _LogTaskChannel(self)
 
     @property
-    def channel(self) -> MessageChannel:
+    def channel(self) -> MessageChannelBase:
         """
-        :class:`MessageChannel` that routes messages into this task's pane.
+        :class:`MessageChannelBase` that routes messages into this task's pane.
 
         """
 
@@ -4463,7 +4792,7 @@ class Formatter(logging.Formatter):
     def formatMessage(self, record):
         level = record.levelname.lower()
 
-        ctx = make_repr_context()
+        ctx = _make_repr_context()
 
         if not hasattr(record, "colMessage"):
             msg = str(record.msg)
@@ -4494,9 +4823,9 @@ class Formatter(logging.Formatter):
         return self.formatStack(tb)
 
     def formatStack(self, stack_info):
-        manager = _manager()
-        theme = manager.theme
-        term = manager.term
+        output = _output()
+        theme = output.theme
+        term = output.term
         highlighter, syntax_name = yuio.hl.get_highlighter("python-traceback")
         return "".join(
             highlighter.highlight(stack_info, theme=theme, syntax=syntax_name)
@@ -4509,6 +4838,12 @@ class Handler(logging.Handler):
     """
     A handler that redirects all log messages to Yuio.
 
+    Records go through Yuio's output layer to stderr, and :class:`SuspendOutput`
+    holds them. If stderr is not the terminal that tasks are drawn on,
+    :data:`stderr` messages don't go through the output layer and are not held,
+    so records and messages can interleave, and a pause can let a message out
+    ahead of a record logged before it.
+
     """
 
     def __init__(self, level: int | str = 0):
@@ -4516,11 +4851,18 @@ class Handler(logging.Handler):
         self.setFormatter(Formatter())
 
     def emit(self, record: LogRecord):
-        manager = _manager()
-        manager.print_direct(self.format(record).rstrip() + "\n", manager.term.ostream)
+        output = _output()
+        output.print([self.format(record).rstrip() + "\n"], output.term.ostream)
 
 
-class _IoManager(abc.ABC):
+def _unwrapped(stream: _t.TextIO) -> _t.TextIO:
+    return stream._wrapped if isinstance(stream, _YuioOutputWrapper) else stream
+
+
+class _Output:
+    # Process-wide output layer: the task terminal, the theme, and the task
+    # display.
+
     # If we see that it took more than this time to render progress bars,
     # we assume that the process was suspended, meaning that we might've been moved
     # from foreground to background or back. In either way, we should assume that the
@@ -4531,38 +4873,24 @@ class _IoManager(abc.ABC):
 
     def __init__(
         self,
-        term: yuio.term.Term | None = None,
-        theme: (
-            yuio.theme.Theme | _t.Callable[[yuio.term.Term], yuio.theme.Theme] | None
-        ) = None,
+        term: yuio.term.Term,
+        theme: yuio.theme.Theme,
         enable_bg_updates: bool = True,
     ):
-        self._out_term = yuio.term.get_term_from_stream(
-            orig_stdout(), sys.stdin, allow_env_overrides=True
-        )
-        self._err_term = yuio.term.get_term_from_stream(
-            orig_stderr(), sys.stdin, allow_env_overrides=True
-        )
+        self._term = term
+        self.theme = theme
 
-        self._term = term or self._err_term
-
-        self._theme_ctor = theme
-        if isinstance(theme, yuio.theme.Theme):
-            self._theme = theme
-        else:
-            self._theme = yuio.theme.load(self._term, theme)
-        self._rc = yuio.widget.RenderContext(self._term, self._theme)
-        self._rc.prepare()
+        self.rc = yuio.widget.RenderContext(self._term, self.theme)
+        self.rc.prepare()
 
         self._suspended: int = 0
         self._suspended_lines: list[tuple[list[str], _t.TextIO]] = []
 
-        self._tasks_root = _TasksRoot()
-        self._tasks_widet = _TaskTree(self._tasks_root)
+        self.tasks_root = _TasksRoot()
+        self._tasks_widet = _TaskTree(self.tasks_root)
         self._printed_tasks: bool = False
         self._needs_update = False
         self._last_update_time_us = 0
-        self._printed_some_lines = False
 
         self._stop = False
         self._stop_condition = threading.Condition(_IO_LOCK)
@@ -4570,93 +4898,71 @@ class _IoManager(abc.ABC):
 
         self._enable_bg_updates = enable_bg_updates
         self._prev_sigcont_handler: (
-            None | yuio.Missing | int | _t.Callable[[int, types.FrameType | None], None]
+            yuio.Missing | int | _t.Callable[[int, types.FrameType | None], None]
         ) = yuio.MISSING
+        self._sigcont_hook_declined: bool = False
         self._seen_sigcont: bool = False
-        if enable_bg_updates:
-            self._setup_sigcont()
-            self._thread = threading.Thread(
-                target=self._bg_update, name="yuio_io_task_refresh", daemon=True
-            )
-            self._thread.start()
-
-            atexit.register(self.stop)
 
     @property
     def term(self):
         return self._term
 
-    @property
-    def out_term(self):
-        return self._out_term
+    def ensure_bg_updates(self):
+        with _IO_LOCK:
+            self._ensure_bg_updates()
 
-    @property
-    def err_term(self):
-        return self._err_term
-
-    @property
-    def theme(self):
-        return self._theme
-
-    @property
-    def rc(self):
-        return self._rc
-
-    @property
-    def tasks_root(self):
-        return self._tasks_root
-
-    def setup(
+    def set_theme(
         self,
-        term: yuio.term.Term | None = None,
-        theme: (
-            yuio.theme.Theme | _t.Callable[[yuio.term.Term], yuio.theme.Theme] | None
-        ) = None,
+        theme: yuio.theme.Theme | _t.Callable[[yuio.term.Term], yuio.theme.Theme],
     ):
         with _IO_LOCK:
             self._clear_tasks()
 
-            if term is not None:
-                self._term = term
-                if theme is None:
-                    # Refresh theme to reflect changed terminal capabilities.
-                    theme = self._theme_ctor
-            if theme is not None:
-                self._theme_ctor = theme
-                if isinstance(theme, yuio.theme.Theme):
-                    self._theme = theme
-                else:
-                    self._theme = yuio.theme.load(self._term, theme)
+            if isinstance(theme, yuio.theme.Theme):
+                self.theme = theme
+            else:
+                self.theme = yuio.theme.load(self._term, theme)
 
-            self._rc = yuio.widget.RenderContext(self._term, self._theme)
-            self._rc.prepare()
-            self.__dict__.pop("_update_rate_us", None)  # type: ignore
+            self.rc = yuio.widget.RenderContext(self._term, self.theme)
+            self.__dict__.pop("_update_rate_us", None)
             self._update_tasks()
 
     def _setup_sigcont(self):
         import signal
 
         if not hasattr(signal, "SIGCONT"):
+            self._sigcont_hook_declined = True
+            return
+        if threading.current_thread() is not threading.main_thread():
+            # `signal.signal` only works on the main thread; retried next time.
             return
 
-        self._prev_sigcont_handler = signal.getsignal(signal.SIGCONT)
+        prev_handler = signal.getsignal(signal.SIGCONT)
+        if prev_handler is None:
+            # A non-Python handler can't be chained or restored.
+            self._sigcont_hook_declined = True
+            return
+
+        self._prev_sigcont_handler = prev_handler
         signal.signal(signal.SIGCONT, self._on_sigcont)
 
     def _reset_sigcont(self):
-        import signal
-
-        if not hasattr(signal, "SIGCONT"):
+        if self._prev_sigcont_handler is yuio.MISSING:
+            return
+        if threading.current_thread() is not threading.main_thread():
+            # `signal.signal` only works on the main thread; the handler stays.
             return
 
-        if self._prev_sigcont_handler is not yuio.MISSING:
+        import signal
+
+        if hasattr(signal, "SIGCONT"):
             signal.signal(signal.SIGCONT, self._prev_sigcont_handler)
 
     def _on_sigcont(self, sig: int, frame: types.FrameType | None):
         self._seen_sigcont = True
-        if self._prev_sigcont_handler and not isinstance(
-            self._prev_sigcont_handler, int
-        ):
-            self._prev_sigcont_handler(sig, frame)
+        handler = self._prev_sigcont_handler
+        if handler is not yuio.MISSING and not isinstance(handler, int):
+            handler(sig, frame)
 
     def _bg_update(self):
         while True:
@@ -4685,52 +4991,41 @@ class _IoManager(abc.ABC):
             return
 
         with _IO_LOCK:
+            if self._stop:
+                return
+
             atexit.unregister(self.stop)
 
             self._stop = True
             self._stop_condition.notify()
+
+            # Lines held by a suspension nobody resumed. Tasks are already
+            # cleared, so nothing gets overwritten.
+            queued, self._suspended_lines = self._suspended_lines, []
+            for lines, stream in queued:
+                try:
+                    stream.writelines(lines)
+                    stream.flush()
+                except Exception:
+                    # A dead destination loses its lines; the rest still go out.
+                    pass
+
             self._show_tasks(immediate_render=True)
 
         if self._thread:
             self._thread.join()
 
-        if self._prev_sigcont_handler is not yuio.MISSING:
-            self._reset_sigcont()
+        self._reset_sigcont()
 
     def print(
         self,
-        msg: list[str],
-        term: yuio.term.Term,
-        *,
-        ignore_suspended: bool = False,
-        heading: bool = False,
-    ):
-        with _IO_LOCK:
-            if heading and self.theme.separate_headings:
-                if self._printed_some_lines:
-                    msg.insert(0, "\n")
-                msg.append("\n")
-            self._emit_lines(msg, term.ostream, ignore_suspended)
-            if heading:
-                self._printed_some_lines = False
-
-    def print_direct(
-        self,
-        msg: str,
-        stream: _t.TextIO | None = None,
-    ):
-        if not msg:
-            return
-        with _IO_LOCK:
-            self._emit_lines([msg], stream, ignore_suspended=False)
-
-    def print_direct_lines(
-        self,
         lines: list[str],
         stream: _t.TextIO | None = None,
+        *,
+        ignore_suspended: bool = False,
     ):
         with _IO_LOCK:
-            self._emit_lines(lines, stream, ignore_suspended=False)
+            self._emit_lines(lines, stream, ignore_suspended=ignore_suspended)
 
     def suspend(self):
         with _IO_LOCK:
@@ -4745,7 +5040,7 @@ class _IoManager(abc.ABC):
 
     @functools.cached_property
     def _update_rate_us(self) -> int:
-        update_rate_ms = max(self._theme.spinner_update_rate_ms, 1)
+        update_rate_ms = max(self.theme.spinner_update_rate_ms, 1)
         while update_rate_ms < 50:
             update_rate_ms *= 2
         while update_rate_ms > 250:
@@ -4754,27 +5049,49 @@ class _IoManager(abc.ABC):
 
     @property
     def _spinner_update_rate_us(self) -> int:
-        return self._theme.spinner_update_rate_ms * 1000
+        return self.theme.spinner_update_rate_ms * 1000
+
+    def _ensure_bg_updates(self):
+        if not self._enable_bg_updates or self._stop:
+            return
+
+        if (
+            not self._sigcont_hook_declined
+            and self._prev_sigcont_handler is yuio.MISSING
+        ):
+            self._setup_sigcont()
+
+        if self._thread is None:
+            thread = threading.Thread(
+                target=self._bg_update, name="yuio_io_task_refresh", daemon=True
+            )
+            thread.start()
+            # Assigned after start: `stop` joins it.
+            self._thread = thread
+            atexit.register(self.stop)
 
     def _emit_lines(
         self,
         lines: list[str],
         stream: _t.TextIO | None = None,
+        *,
         ignore_suspended: bool = False,
     ):
         if not lines or not any(lines):
             return
-        stream = stream or self._term.ostream
-        if self._suspended and not ignore_suspended:
+        self._ensure_bg_updates()
+        stream = _unwrapped(self._term.ostream if stream is None else stream)
+        # Only writes to the task terminal have to step around the task display.
+        on_tasks = yuio.term._same_device(stream, _unwrapped(self._term.ostream))
+        if self._suspended and not ignore_suspended and on_tasks:
             self._suspended_lines.append((list(lines), stream))
         else:
-            self._clear_tasks()
+            if on_tasks:
+                self._clear_tasks()
             stream.writelines(lines)
-            if lines and lines[-1].endswith("\n"):
+            if on_tasks and lines[-1].endswith("\n"):
                 self._update_tasks(immediate_render=True)
             stream.flush()
-
-        self._printed_some_lines = True
 
     def _suspend(self):
         self._suspended += 1
@@ -4786,11 +5103,16 @@ class _IoManager(abc.ABC):
         self._suspended -= 1
 
         if self._suspended == 0:
-            for lines, stream in self._suspended_lines:
-                stream.writelines(lines)
-            if self._suspended_lines:
-                self._printed_some_lines = True
-            self._suspended_lines.clear()
+            # Swapped out first, so a stream that fails partway isn't replayed
+            # again on the next resume.
+            queued, self._suspended_lines = self._suspended_lines, []
+            for lines, stream in queued:
+                try:
+                    stream.writelines(lines)
+                    stream.flush()
+                except Exception:
+                    # A dead destination loses its lines; the rest still go out.
+                    pass
 
             self._update_tasks()
 
@@ -4820,10 +5142,11 @@ class _IoManager(abc.ABC):
 
     def _clear_tasks(self):
         if self._should_draw_interactive_tasks() and self._printed_tasks:
-            self._rc.finalize()
+            self.rc.finalize()
             self._printed_tasks = False
 
     def _update_tasks(self, immediate_render: bool = False):
+        self._ensure_bg_updates()
         self._needs_update = True
         if immediate_render or not self._enable_bg_updates:
             self._show_tasks(immediate_render)
@@ -4831,12 +5154,19 @@ class _IoManager(abc.ABC):
     def _show_tasks(
         self, immediate_render: bool = False, deadline_ns: int | None = None
     ):
+        start_ns = time.monotonic_ns()
+
+        if deadline_ns is not None and start_ns >= deadline_ns:
+            # The process was suspended while waiting for this update, so the
+            # cursor may have moved: reset the render context and re-render.
+            self._seen_sigcont = True
+            return
+
         if (
             self._should_draw_interactive_tasks()
             and not self._suspended
-            and (self._tasks_root._get_children() or self._printed_tasks)
+            and (self.tasks_root._get_children() or self._printed_tasks)
         ):
-            start_ns = time.monotonic_ns()
             if deadline_ns is None:
                 deadline_ns = start_ns + self.TASK_RENDER_TIMEOUT_NS
             now_us = start_ns // 1000
@@ -4856,110 +5186,110 @@ class _IoManager(abc.ABC):
                     return
 
             self._last_update_time_us = now_us
-            self._printed_tasks = bool(self._tasks_root._get_children())
+            self._printed_tasks = bool(self.tasks_root._get_children())
             self._needs_update = False
 
-            self._rc.prepare()
-            self._tasks_widet.layout(self._rc)
-            self._tasks_widet.draw(self._rc)
+            self.rc.prepare()
+            self._tasks_widet.layout(self.rc)
+            self._tasks_widet.draw(self.rc)
 
             now_ns = time.monotonic_ns()
             if not self._seen_sigcont and now_ns < deadline_ns:
-                self._rc.render()
+                self.rc.render()
             else:
-                # We have to skip this render: the process was suspended while we were
-                # formatting tasks. Because of this, te position of the cursor
-                # could've changed, so we need to reset rendering context and re-render.
+                # As above, but the suspension happened while we were formatting
+                # tasks.
                 self._seen_sigcont = True
 
 
 class _YuioOutputWrapper(_t.TextIO):  # pragma: no cover
     def __init__(self, wrapped: _t.TextIO):
-        self.__wrapped = wrapped
+        self._wrapped = wrapped
 
     @property
     def mode(self) -> str:
-        return self.__wrapped.mode
+        return self._wrapped.mode
 
     @property
     def name(self) -> str:
-        return self.__wrapped.name
+        return self._wrapped.name
 
     def close(self):
-        self.__wrapped.close()
+        self._wrapped.close()
 
     @property
     def closed(self) -> bool:
-        return self.__wrapped.closed
+        return self._wrapped.closed
 
     def fileno(self) -> int:
-        return self.__wrapped.fileno()
+        return self._wrapped.fileno()
 
     def flush(self):
-        self.__wrapped.flush()
+        self._wrapped.flush()
 
     def isatty(self) -> bool:
-        return self.__wrapped.isatty()
+        return self._wrapped.isatty()
 
     def writable(self) -> bool:
-        return self.__wrapped.writable()
+        return self._wrapped.writable()
 
     def write(self, s: str, /) -> int:
-        _manager().print_direct(s, self.__wrapped)
+        if s:
+            _output().print([s], self._wrapped)
         return len(s)
 
     def writelines(self, lines: _t.Iterable[str], /):
-        _manager().print_direct_lines(list(lines), self.__wrapped)
+        _output().print(list(lines), self._wrapped)
 
     def readable(self) -> bool:
-        return self.__wrapped.readable()
+        return self._wrapped.readable()
 
     def read(self, n: int = -1) -> str:
-        return self.__wrapped.read(n)
+        return self._wrapped.read(n)
 
     def readline(self, limit: int = -1) -> str:
-        return self.__wrapped.readline(limit)
+        return self._wrapped.readline(limit)
 
     def readlines(self, hint: int = -1) -> list[str]:
-        return self.__wrapped.readlines(hint)
+        return self._wrapped.readlines(hint)
 
     def seek(self, offset: int, whence: int = 0) -> int:
-        return self.__wrapped.seek(offset, whence)
+        return self._wrapped.seek(offset, whence)
 
     def seekable(self) -> bool:
-        return self.__wrapped.seekable()
+        return self._wrapped.seekable()
 
     def tell(self) -> int:
-        return self.__wrapped.tell()
+        return self._wrapped.tell()
 
     def truncate(self, size: int | None = None) -> int:
-        return self.__wrapped.truncate(size)
+        return self._wrapped.truncate(size)
 
     def __enter__(self) -> _t.TextIO:
-        return self.__wrapped.__enter__()
+        return self._wrapped.__enter__()
 
     def __exit__(self, exc_type, exc_val, exc_tb):
-        self.__wrapped.__exit__(exc_type, exc_val, exc_tb)
+        self._wrapped.__exit__(exc_type, exc_val, exc_tb)
 
     @property
     def buffer(self) -> _t.BinaryIO:
-        return self.__wrapped.buffer
+        return self._wrapped.buffer
 
     @property
     def encoding(self) -> str:
-        return self.__wrapped.encoding
+        return self._wrapped.encoding
 
     @property
     def errors(self) -> str | None:
-        return self.__wrapped.errors
+        return self._wrapped.errors
 
     @property
     def line_buffering(self) -> int:
-        return self.__wrapped.line_buffering
+        return self._wrapped.line_buffering
 
     @property
     def newlines(self) -> _t.Any:
-        return self.__wrapped.newlines
+        return self._wrapped.newlines
 
     def __repr__(self) -> str:
-        return f"{self.__class__.__name__}({self.__wrapped!r})"
+        return f"{self.__class__.__name__}({self._wrapped!r})"

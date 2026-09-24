@@ -30,13 +30,14 @@ def main(
     # Note: we use stderr as a tty stream even though we write into stdout.
     # This is to allow redirecting stdout to some file while recording keystrokes.
     # In fact, we do exactly this in our tests.
-    term = yuio.io.get_term()
+    term = yuio.io.stderr.term
     if not term.can_run_widgets:
         raise yuio.app.AppError("Stderr is not interactive")
 
     yuio.io.info(
         "Printing everything that the terminal sends us. Press `Ctrl+C` to stop."
     )
+    stdout = yuio.io.stdout
     with yuio.term._enter_raw_mode(
         term.ostream,
         term.istream,
@@ -48,7 +49,7 @@ def main(
 
             def read_keycode(*a, **kw):
                 keycode = _read_keycode(*a, **kw)
-                yuio.io.info("<c d>Read: %r</c>", keycode, to_stdout=True)
+                stdout.info("<c d>Read: %r</c>", keycode)
                 return keycode
 
             yuio.term._read_keycode = read_keycode  # ty: ignore[invalid-assignment]
@@ -67,7 +68,7 @@ def main(
                 p = f" {event.paste_str!r}"
             else:
                 p = ""
-            yuio.io.info("Key: <c b>%s</c>`%s`", r, p, to_stdout=True)
+            stdout.info("Key: <c b>%s</c>`%s`", r, p)
             if event == yuio.widget.KeyboardEvent("c", ctrl=True):
                 raise KeyboardInterrupt()
 

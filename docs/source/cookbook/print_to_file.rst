@@ -65,12 +65,13 @@ Here's how Yuio handles these scenarios, and how we can control its default beha
 Case 1: output goes to a terminal
 ---------------------------------
 
-In this case, we can use :mod:`yuio.io` to send output to ``stdout``:
+In this case, we can use :data:`yuio.io.stdout`, the built-in channel over
+the program's standard output:
 
 .. code-block:: python
 
     result = ...
-    yuio.io.info(result, to_stdout=True)
+    yuio.io.stdout.info(result)
 
 Here, ``result`` will be automatically formatted according
 to terminal's capabilities.
@@ -101,3 +102,9 @@ Here's how we can do this:
 
 .. literalinclude:: /../../examples/cookbook/print_to_file.py
     :language: python
+
+A channel over a file writes only to that file: it renders the message, takes
+its own lock, and writes it out whole. The write is not sequenced against Yuio's
+progress bars, and :class:`yuio.io.SuspendOutput` doesn't hold it, so a question
+on the terminal never stalls the file. Each channel has its own lock, so use one
+channel per file if its messages must not interleave.

@@ -2226,7 +2226,8 @@ class ReprContext:
         you shouldn't create them for long term use.
 
     :param term:
-        terminal that will be used to print formatted messages.
+        terminal whose capabilities messages are formatted for. It does not
+        decide where messages go; the channel does.
     :param theme:
         theme that will be used to format messages.
     :param multiline:
@@ -3053,9 +3054,7 @@ def _to_colorable(msg: _t.Any, args: tuple[_t.Any, ...] | None = None) -> Colora
 
 class _StrBase(abc.ABC):
     def __str__(self) -> str:
-        import yuio.io
-
-        return str(yuio.io.make_repr_context().str(self))
+        return str(ReprContext.make_dummy().str(self))
 
     @abc.abstractmethod
     def __colorized_str__(self, ctx: ReprContext) -> ColorizedString:

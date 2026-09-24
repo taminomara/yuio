@@ -3092,6 +3092,10 @@ class TestUnion:
             ),
         ]
 
+        # `Str` has no closed set of options, so neither does the union.
+        parser = yuio.parse.Union(yuio.parse.Enum(E), yuio.parse.Str())
+        assert parser.options() is None
+
     def test_parse(self):
         parser = yuio.parse.Union(
             yuio.parse.Int(), yuio.parse.OneOf(yuio.parse.Str(), ["foo", "bar"])

@@ -8,7 +8,9 @@
   - --color -- enable or disable ANSI colors
   - --completions -- install or update autocompletion scripts and exit
   - --help -- print this message and exit
+  - --interactive -- enable or disable questions asked on the terminal
   - --no-color -- enable or disable ANSI colors
+  - --no-interactive -- enable or disable questions asked on the terminal
   - --verbose -- increase output verbosity
   - --version -- print program version and exit
   - -V -- print program version and exit
@@ -20,7 +22,9 @@
   - --color -- enable or disable ANSI colors
   - --completions -- install or update autocompletion scripts and exit
   - --help -- print this message and exit
+  - --interactive -- enable or disable questions asked on the terminal
   - --no-color -- enable or disable ANSI colors
+  - --no-interactive -- enable or disable questions asked on the terminal
   - --verbose -- increase output verbosity
   - --version -- print program version and exit
 - cmd: a|

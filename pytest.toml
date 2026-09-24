@@ -7,6 +7,7 @@ markers = [
     "linux: test runs only on linux runners",
     "darwin: test runs only on darwin runners",
     "full: long test or test with special requirements, only runs in CI",
+    "no_io_setup: skip the shared io setup; the test resolves terminals itself",
 ]
 filterwarnings = [
     # This comes from within jsonschema...

@@ -23,10 +23,14 @@ files = [
 allowlist = ["commit_id", "version_tuple", "version", "TYPE_CHECKING", "GROUP"]
 
 
+def _import(file: pathlib.Path) -> types.ModuleType:
+    path = "yuio." + ".".join(file.relative_to(root).parts).removesuffix(".py")
+    return importlib.import_module(path)
+
+
 @pytest.mark.parametrize("file", files, ids=[file.name for file in files])
 def test_export_consistency(file: pathlib.Path):
-    path = "yuio." + ".".join(file.relative_to(root).parts).removesuffix(".py")
-    module = importlib.import_module(path)
+    module = _import(file)
     all = set(module.__all__)
     missing = set()
     annotations = _t.get_annotations(module)
@@ -46,4 +50,16 @@ def test_export_consistency(file: pathlib.Path):
     if missing:
         raise AssertionError(
             "some items are missing from __all__: " + ", ".join(map(repr, missing))
+        )
+
+
+@pytest.mark.parametrize("file", files, ids=[file.name for file in files])
+def test_no_stale_exports(file: pathlib.Path):
+    module = _import(file)
+    # `hasattr`, not `vars`: `stderr` and `stdout` come from `__getattr__`.
+    stale = [name for name in module.__all__ if not hasattr(module, name)]
+
+    if stale:
+        raise AssertionError(
+            "some items in __all__ don't exist: " + ", ".join(map(repr, stale))
         )

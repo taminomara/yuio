@@ -69,7 +69,11 @@ Features
 
     .. code-block:: python
 
-        answer = yuio.io.ask("What's your favorite treat?", default="waffles")
+        answer = yuio.io.ask(
+            "What's your favorite treat?",
+            default_interactive="waffles",
+            default="waffles",
+        )
 
 -   Loading configs from all sorts of places:
 

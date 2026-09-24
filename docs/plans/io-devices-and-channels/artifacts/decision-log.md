@@ -85,6 +85,8 @@ Evidence citations naming source files refer to the yuio package as it stands be
 
 - **Question:** when do two channels count as writing to the same place for formatting purposes?
 - **Decision:** the built-in channels, and only those, are compared against each other once when the output machinery is first built, whether by an explicit setup call or lazily on first use; those whose streams refer to the same open place share one destination. A channel the caller constructs always has its own, even when it points where a built-in points.
+
+  **Amendment, established during implementation.** "A channel the caller constructs" is too broad, and the implementation narrows it to *a channel built with its own terminal*. `MessageChannel(to_stdout=True)` names a built-in rather than supplying a stream — the spec's surface-change table maps that form onto `yuio.io.stdout` — so it shares the built-in's state, and the bundled cookbook example ships exactly that form. The rule as implemented: a channel that supplies a terminal gets its own destination, whatever it points at; a channel that names a built-in gets the built-in's.
 - **Rationale:** the case this feature exists to fix is ordinary output and errors landing on one screen, and both of those are built-ins. Restricting sharing to a fixed, small set the library owns removes an entire classification ladder, a keyed cache, and the platform question that came with comparing arbitrary destinations by file identity. A caller who builds two channels for one place is doing something the library already declines to make coherent, and the cost of not sharing there is a blank line, not corruption.
 - **Evidence:** user input, arrived at after the author objected that a keyed cache whose behaviour depends on classification is a source of surprise. Verified by execution across three redirection shapes: both standard streams on a terminal share; both redirected to one file share; one redirected alone does not; a stream with no file descriptor is distinct. Also verified that the earlier proposal to key on the terminal type cannot work, because two terminals built over one stream compare unequal, a fresh closed input stream being substituted each time (`yuio/term.py:562-563`).
 - **Rejected alternatives:**
@@ -127,6 +129,8 @@ Evidence citations naming source files refer to the yuio package as it stands be
 
 ### D9: Prompts follow their channel, not the terminal
 
+**Superseded** by [interactive-run-detection](../../interactive-run-detection.md). A question is asked only where a run is one somebody is watching, which requires `sys.stderr` to be a terminal, so the default channel's destination *is* the terminal whenever a question is asked at all. Prompts still follow that destination, but there is no longer a choice to justify and no `term` escape hatch to justify it with. The accepted consequence recorded below — a prompt written into a log file while the program waits for an answer typed blind — is unreachable by inference; `--interactive` can still reach it, and says so.
+
 - **Question:** where does a question get asked, and what happens when its input stream is not a terminal?
 - **Decision:** a question uses the default channel's destination unless a terminal is named on the call, so the prompt appears where ordinary messages appear and the answer comes from that destination's input stream. When the input stream is not a terminal, the question is not asked: the unattended default applies or the call fails, and the input stream is left unread.
 - **Rationale:** questions were built for interactive flows such as setup wizards, and for those a redirected input stream signals that nobody is there to answer. Feeding prompts from a pipe breaks easily, so it should be opted into rather than being the path of least resistance. Routing prompts to the ordinary destination also removes the split where a question is visible on screen while its record goes elsewhere.
@@ -142,6 +146,8 @@ Evidence citations naming source files refer to the yuio package as it stands be
 - **Referenced in spec:** Outcome, Primary Flow, Edge Cases and Failure Modes, User Interactions
 
 ### D10: One boolean governs redirected input
+
+**Superseded** by [interactive-run-detection](../../interactive-run-detection.md). `allow_redirected_input` does not ship. A run whose input comes from a file or a pipe is not one somebody is watching, and there is no per-call opt-in that makes it one: the question is not asked and the stream is not read. A test harness passes `--no-interactive` and supplies `default`.
 
 - **Question:** how does a caller express that a question may read an input stream that is not a terminal, and what is that argument called?
 - **Decision:** a single boolean on the question, defaulting to false, named `allow_redirected_input`.
@@ -160,6 +166,8 @@ Evidence citations naming source files refer to the yuio package as it stands be
 
 ### D11: The terminal argument on a question is named `term`
 
+**Superseded** by [interactive-run-detection](../../interactive-run-detection.md). There is no terminal argument on a question. A question cannot be pointed at a destination at all, so the naming question this decision answers no longer arises. The one documented use it was reached for, `term=yuio.term.get_tty()`, is now the `--interactive` flag.
+
 - **Question:** a question currently has no way to say where it is asked; it always reaches the terminal. What should the new argument be called?
 - **Decision:** `term`, taking the existing public terminal type, obtained from the existing terminal accessor. This introduces an argument rather than renaming one: today a question cannot be pointed anywhere at all.
 - **Rationale:** a question needs an output stream and an input stream together, which is what the existing terminal type carries, whereas a channel carries only a destination. The name also stops being overloaded in this release, because message calls lose their own terminal argument under D4. Because the terminal accessor already exists and already returns that type, no new public name is introduced and the earlier collision, where one name read as a channel on one line and a terminal on the next, disappears.
@@ -174,10 +182,18 @@ Evidence citations naming source files refer to the yuio package as it stands be
 
 ### D12: Secret prompts target the terminal by default
 
+**Targeting half superseded** by [interactive-run-detection](../../interactive-run-detection.md). A secret question is asked wherever every other question is asked; nothing routes it to the terminal separately, and the first amendment's override disappears with the argument it names. The second amendment, on the half-open case, describes a state that is now unreachable: no caller can hand a question a terminal, and the predicate reads `sys.stdin` and `sys.stderr` directly, where a stderr that cannot be written is simply "the output stream is not a terminal" and skips the question like any other unattended run. The third amendment still holds — `_do_read` decides the prompt and the read independently, on Windows, and a secret answer is still typed at the console whatever the destination — but it is now reachable only through `--interactive`'s standard-stream fallback. The warned-echo fallback when echo suppression cannot be arranged, and `D21`'s rule that a secret value never appears in the record, are unaffected.
+
 - **Question:** should asking for a secret still reach the terminal, and what happens when the terminal is only partly usable?
 - **Decision:** yes. A question whose parser marks the value as secret uses the terminal by default. When the terminal cannot be reached for both reading and writing, including the half-open case where it is writable but not readable or the reverse, the prompt warns that the answer may be visible and then reads from the ordinary destination.
+
+  **Amendment, established during implementation.** `term` is not the only override. `allow_redirected_input=True` overrides the default targeting too: a secret question given it is asked on the ordinary destination and spends one line of the stream like every other question. Both are per-call arguments written on the secret question itself, so both are the caller saying where the answer comes from. Refusing to read the stream does not keep the password out of it either — it leaves the password line in the file for the *next* question, which may report it verbatim in a parsing error, which is the run `W-22` reproduced. The argument is unreleased, so nothing outside this branch changes behaviour. The consequence for `D15` is that such a question inherits the detected-CI bypass every opted-in question has; that is the argument overriding where the answer comes from, not a secret-specific exemption, and `D15` still governs a secret question that names neither override.
+
+  **Amendment, established during implementation.** The half-open case resolves to the input side rather than to the warned fallback. A question needs somebody at the keyboard, so a terminal that cannot be read does not satisfy the requirement at all: the question is not asked, the unattended default applies, and the skip is reported on the terminal's output side. A terminal that cannot be written to does satisfy it: echo is arranged on the input side, so the answer is still hidden from whoever types it, and the prompt lands wherever `yuio.term.get_tty` fell back to — the visibility `D9` already accepts for an ordinary prompt on a redirected destination. Routing that direction to the warned fallback would be worse, since the warning would land on the invisible side while the terminal driver echoed the password to the screen. The warned fallback is therefore reached when *echo suppression cannot be arranged on the input side* — no file descriptor, or `termios` refusing — rather than when either half of the terminal is missing.
+
+  **Amendment, established during implementation.** Windows realizes the first amendment's targeting half only where the destination is a terminal, and its line-spending half nowhere. `_do_read` decides the two independently: the prompt is guarded by `term.ostream_is_tty` alone, so it goes to the console through `msvcrt.putwch` whenever the destination is not a terminal, while the path that reads the stream is guarded by `term.ostream_is_tty and echo`, so a password — `echo` false — is always typed into the `msvcrt.getwch` loop at the console. So a secret question given `allow_redirected_input=True` spends no line of the stream whatever the destination, and is asked on the console rather than on the destination whenever the destination is redirected; a file written for a whole run falls out of step at it either way. Neither guard is secret-specific, and the shipped documentation states the general rule rather than this instance of it: the prompt goes to the console whenever the destination is not a terminal, and the answer is typed at the console in that same case *and* whenever the value is secret — a secret answer never reaches the stream, whatever the destination. This predates the feature and is recorded rather than fixed; fixing it means giving the Windows read a stream path, which needs a Windows machine to test on.
 - **Rationale:** this is the case the terminal mechanism was borrowed for. Reaching the terminal keeps the prompt visible when output is captured and keeps a secret from being read out of a pipe by accident. The warned fallback mirrors the standard library's password helper, which degrades rather than failing outright. Naming the half-open case closes a gap where the original binary framing, reachable or not reachable at all, left a real and reachable state undefined.
-- **Evidence:** user input recalling the original motivation ("Sudo and python's getpass use /dev/tty so that password prompt can always be visible") and confirming the fallback ("keep warn-then-proceed, this mirrors python's getpass"); the secret distinction already exists and selects a different read path (`yuio/io.py:1624-1627`); the warned fallback already exists (`yuio/io.py:1649-1655`); the half-open state is reachable because the input and output sides are selected independently (`yuio/term.py:562-563`, `684-689`).
+- **Evidence:** user input recalling the original motivation ("Sudo and python's getpass use /dev/tty so that password prompt can always be visible") and confirming the fallback ("keep warn-then-proceed, this mirrors python's getpass"); the secret distinction already exists and selects a different read path (`yuio/io.py:1624-1627`); the warned fallback already exists (`yuio/io.py:1649-1655`); the half-open state is reachable because the input and output sides are selected independently (`yuio/term.py:569-570`, `684-689`).
 - **Rejected alternatives:**
   - Treat secrets like any other question — rejected because a password could be read from a pipe silently and the prompt would be hidden when output is captured.
   - Fail rather than warn when the terminal is unreachable, with an opt-in to degrade — rejected on the author's decision to follow the standard library precedent, against a reviewer recommendation that a warning is an inadequate signifier for an irreversible disclosure because it can land on the same invisible destination.
@@ -324,7 +340,7 @@ Evidence citations naming source files refer to the yuio package as it stands be
 ### D23: Setup does not set colour
 
 - **Question:** can global setup configure colour?
-- **Decision:** no. Colour is resolved once from the environment and the command line before setup can run, and setup takes no colour argument.
+- **Decision:** no. Colour is resolved once from the environment and the command line before argument parsing, and setup takes no colour argument.
 - **Rationale:** the draft showed setup accepting colour while D7 stated that the pre-parse read is the single source of truth and the value never changes during a run. Both cannot hold. If setup won, colour would change partway through a run, the outcome D7 exists to prevent; if the pre-parse value won, a caller setting colour in setup would silently get nothing, which is worse than the argument not existing.
 - **Evidence:** review finding F6; the current setup entry point takes no colour argument (`yuio/io.py:579-586`), so this removes a proposed addition rather than an existing capability.
 - **Rejected alternatives:**
@@ -334,6 +350,8 @@ Evidence citations naming source files refer to the yuio package as it stands be
 - **Driven by findings:** F6
 - **Dependent decisions:** —
 - **Referenced in spec:** User Interactions
+
+  **Correction, established during implementation.** This decision previously said colour is resolved "before setup can run", mis-transcribing D7's "before argument parsing". Setup is in fact what triggers resolution: on a cold process neither `yuio.term._COLOR_SUPPORT` nor `_EXPLICIT_COLOR_SUPPORT` exists until `yuio.io.setup()` runs, and in the app flow (`yuio/app.py:1278`) setup precedes parsing. Nothing the decision rests on changes — the value comes from the environment and the command line, setup takes no colour argument, and the value does not change once resolved — but the ordering claim was against the wrong thing.
 
 ### D24: A default declares the value is safe unattended
 
@@ -417,7 +435,11 @@ Evidence citations naming source files refer to the yuio package as it stands be
 - **Linked technical notes:** T2
 - **Driven by findings:** —
 - **Dependent decisions:** —
-- **Referenced in spec:** Alternate Flows and States, Edge Cases and Failure Modes, Coordinations
+- **Referenced in spec:** Alternate Flows and States, Edge Cases and Failure Modes, Coordinations, User Interactions
+
+  **Amendment, established during implementation.** This decision settles more than it appeared to. Because progress renders on the default channel's destination and nowhere else, that destination is the only one where a pause has anything to protect — so suspension covers it alone, and a suspender takes no destination argument at all. An implementation read `T2`'s wider wording as binding and built a per-place registry to satisfy it; that wording predates this decision. `T2` now records the narrower rule and the reason.
+
+  The suspender's own messages go through the default channel for the same reason: with nothing to select, inheriting formatting from another channel selects nothing either.
 
 ### D30: Global setup no longer takes a terminal
 

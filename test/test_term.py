@@ -1,33 +1,47 @@
+import ast
 import contextlib
 import io
+import logging
 import os
+import pathlib
+import re
 import sys
 
 import pytest
 
+import yuio
 import yuio.color
 import yuio.term
 
+from .conftest import _TtyStream
+
 
 class WindowsConsoleIO(io.BytesIO):
-    def __init__(self, name: str) -> None:
+    def __init__(self, name: str, device: int) -> None:
         super().__init__()
         self.name = name
+        self.__device = device
 
     def isatty(self) -> bool:
         return True
 
     def fileno(self):
-        return 123
+        return self.__device
 
 
 class MockTTYStream(io.StringIO):
-    def __init__(self, tty: bool):
+    def __init__(self, tty: bool, device: int | None = None):
         super().__init__()
         self.__tty = tty
+        self.__device = device
 
     def isatty(self) -> bool:
         return self.__tty
+
+    def fileno(self) -> int:
+        if self.__device is None:
+            return super().fileno()
+        return self.__device
 
 
 class MockOStream(io.StringIO):
@@ -164,12 +178,12 @@ def mock_term_io(
         yuio.term._is_foreground,
         lambda *_, **__: is_foreground,
     )
-    old_input_is_tty, yuio.term._input_is_tty = (
-        yuio.term._input_is_tty,
+    old_istream_is_tty, yuio.term._istream_is_tty = (
+        yuio.term._istream_is_tty,
         lambda *_, **__: i_tty,
     )
-    old_output_is_tty, yuio.term._output_is_tty = (
-        yuio.term._output_is_tty,
+    old_ostream_is_tty, yuio.term._ostream_is_tty = (
+        yuio.term._ostream_is_tty,
         lambda *_, **__: o_tty,
     )
     old_enter_raw_mode, yuio.term._enter_raw_mode = (
@@ -195,8 +209,8 @@ def mock_term_io(
 
         yuio.term._read_keycode = old_read_keycode
         yuio.term._is_foreground = old_is_foreground
-        yuio.term._input_is_tty = old_input_is_tty
-        yuio.term._output_is_tty = old_output_is_tty
+        yuio.term._istream_is_tty = old_istream_is_tty
+        yuio.term._ostream_is_tty = old_ostream_is_tty
         yuio.term._enter_raw_mode = old_enter_raw_mode
         yuio.term._enable_vt_processing = old_enable_vt_processing
         yuio.term._flush_input_buffer = old_flush_input_buffer
@@ -276,6 +290,51 @@ def test_detect_color_support_from_env(monkeypatch, env, os_name, has_wsl, expec
     assert yuio.term._detect_color_support_from_env() == expected
 
 
+@pytest.mark.parametrize("value", ["TRUE", "Yes"])
+def test_parse_color_setting_enables_colors(value):
+    assert yuio.term._parse_color_setting(value) is True
+
+
+@pytest.mark.parametrize("value", ["FALSE", "No"])
+def test_parse_color_setting_disables_colors(value):
+    assert yuio.term._parse_color_setting(value) is False
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("ansi", yuio.color.ColorSupport.ANSI),
+        ("ANSI", yuio.color.ColorSupport.ANSI),
+        ("ansi-256", yuio.color.ColorSupport.ANSI_256),
+        ("ansi256", yuio.color.ColorSupport.ANSI_256),
+        ("ansi_256", yuio.color.ColorSupport.ANSI_256),
+        ("Ansi-256", yuio.color.ColorSupport.ANSI_256),
+        ("ansi-true", yuio.color.ColorSupport.ANSI_TRUE),
+        ("ansitrue", yuio.color.ColorSupport.ANSI_TRUE),
+        ("ansi_true", yuio.color.ColorSupport.ANSI_TRUE),
+        ("Ansi-True", yuio.color.ColorSupport.ANSI_TRUE),
+    ],
+)
+def test_parse_color_setting_pins_an_exact_level(value, expected):
+    assert yuio.term._parse_color_setting(value) is expected
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "",
+        "ansi-1024",
+        "ansi-",
+        "a-n-s-i",
+        "ansi-2-5-6",
+        "--ansi",
+        "ansi 256",
+    ],
+)
+def test_parse_color_setting_rejects_unknown_values(value):
+    assert yuio.term._parse_color_setting(value) is None
+
+
 @pytest.mark.parametrize(
     ("env", "argv", "expected"),
     [
@@ -283,16 +342,29 @@ def test_detect_color_support_from_env(monkeypatch, env, os_name, has_wsl, expec
         ({"NO_COLOR": "1"}, [], False),
         ({"FORCE_NO_COLOR": "1"}, [], False),
         ({}, ["--color"], True),
-        ({}, ["--force-color"], True),
         ({}, ["--no-color"], False),
-        ({}, ["--force-no-color"], False),
         ({}, ["--color=yes"], True),
-        ({}, ["--colors=false"], False),
+        ({}, ["--color=true"], True),
+        ({}, ["--color=1"], True),
+        ({}, ["--colors=false"], None),
+        ({}, ["--color=no"], False),
+        ({}, ["--color=0"], False),
         ({}, ["--color=ansi"], yuio.color.ColorSupport.ANSI),
         ({}, ["--color=ansi256"], yuio.color.ColorSupport.ANSI_256),
+        ({}, ["--color=ansi-256"], yuio.color.ColorSupport.ANSI_256),
         ({}, ["--color=ansi-true"], yuio.color.ColorSupport.ANSI_TRUE),
         ({"FORCE_COLOR": "1"}, ["--no-color"], False),
         ({"NO_COLOR": "1"}, ["--color=ansitrue"], yuio.color.ColorSupport.ANSI_TRUE),
+        ({}, ["--", "--color"], None),
+        ({}, ["--color=false", "--", "--color=true"], False),
+        ({}, ["--color", "false"], True),
+        ({}, ["--no-color", "true"], False),
+        ({}, ["--color=y"], True),
+        ({}, ["--color=n"], False),
+        ({}, ["--color=maybe"], None),
+        ({}, ["--color=t-r-u-e"], None),
+        ({}, ["--color=y_e_s"], None),
+        ({"NO_COLOR": "1"}, ["--color=maybe"], False),
         ({}, [], None),
     ],
 )
@@ -305,35 +377,65 @@ def test_detect_explicit_color_settings(monkeypatch, env, argv, expected):
 
     monkeypatch.setattr(sys, "argv", ["script.py"] + argv)
 
-    assert yuio.term._detect_explicit_color_settings() == expected
+    assert yuio.term._detect_explicit_color_settings() is expected
 
 
+@pytest.mark.parametrize("value", ["TRUE", "Yes"])
+def test_parse_interactive_setting_enables_questions(value):
+    assert yuio.term._parse_interactive_setting(value) is True
+
+
+@pytest.mark.parametrize("value", ["FALSE", "No"])
+def test_parse_interactive_setting_disables_questions(value):
+    assert yuio.term._parse_interactive_setting(value) is False
+
+
+@pytest.mark.parametrize("value", ["", "ansi", "--yes", "yes no"])
+def test_parse_interactive_setting_rejects_unknown_values(value):
+    assert yuio.term._parse_interactive_setting(value) is None
+
+
+@pytest.mark.parametrize(
+    ("argv", "expected"),
+    [
+        ([], None),
+        (["--interactive"], True),
+        (["--no-interactive"], False),
+        (["--interactive=1"], True),
+        (["--interactive=y"], True),
+        (["--interactive=yes"], True),
+        (["--interactive=true"], True),
+        (["--interactive=0"], False),
+        (["--interactive=n"], False),
+        (["--interactive=no"], False),
+        (["--interactive=false"], False),
+        (["--interactive=TRUE"], True),
+        (["--no-interactive", "--interactive"], True),
+        (["--interactive", "--no-interactive"], False),
+        (["--interactive=maybe"], None),
+        (["--no-interactive", "--interactive=maybe"], False),
+        # The next token is not a value; only `=` joins one.
+        (["--interactive", "false"], True),
+        (["--no-interactive", "true"], False),
+        (["--", "--interactive"], None),
+        (["--interactive", "--", "--no-interactive"], True),
+    ],
+)
+def test_detect_explicit_interactive_setting(monkeypatch, argv, expected):
+    monkeypatch.setattr(sys, "argv", ["script.py"] + argv)
+
+    assert yuio.term._detect_explicit_interactive_setting() is expected
+
+
+@pytest.mark.no_io_setup
 class TestFindTty:
-    @pytest.fixture(autouse=True)
-    def setup_io(self):
-        yuio.term._IN_CI = None
-
-        yield
-
-        yuio.term._TTY_SETUP_PERFORMED = False
-        if hasattr(yuio.term, "_TTY_OUTPUT"):
-            del yuio.term._TTY_OUTPUT
-        if hasattr(yuio.term, "_TTY_INPUT"):
-            del yuio.term._TTY_INPUT
-        if hasattr(yuio.term, "_TERMINAL_THEME"):
-            del yuio.term._TERMINAL_THEME
-        if hasattr(yuio.term, "_EXPLICIT_COLOR_SUPPORT"):
-            del yuio.term._EXPLICIT_COLOR_SUPPORT
-        if hasattr(yuio.term, "_COLOR_SUPPORT"):
-            del yuio.term._COLOR_SUPPORT
-
     @pytest.mark.parametrize(
         ("can_open_tty", "o_tty", "e_tty", "i_tty", "expected"),
         [
             (True, True, True, True, ("tty", "tty")),
             (False, True, True, True, ("stderr", "stdin")),
             (False, True, False, True, ("stdout", "stdin")),
-            (False, False, False, True, ("stderr", "stdin")),
+            (False, False, False, True, None),
         ],
     )
     def test_find_tty(
@@ -343,6 +445,7 @@ class TestFindTty:
         e_tty,
         i_tty,
         expected,
+        term_device: int,
         monkeypatch: pytest.MonkeyPatch,
     ):
         tty_fd = None
@@ -369,8 +472,8 @@ class TestFindTty:
                 nonlocal tty_fd
                 if path in ["CONIN$", "CONOUT$"]:
                     if can_open_tty:
-                        tty_fd = 123
-                        return WindowsConsoleIO(path)
+                        tty_fd = term_device
+                        return WindowsConsoleIO(path, term_device)
                     else:
                         raise OSError()
                 else:
@@ -378,9 +481,13 @@ class TestFindTty:
 
             monkeypatch.setattr("io._WindowsConsoleIO", windows_console_io)
 
-        monkeypatch.setattr("yuio.term.__stdin", stdin := MockTTYStream(i_tty))
-        monkeypatch.setattr("yuio.term.__stdout", stdout := MockTTYStream(o_tty))
-        monkeypatch.setattr("yuio.term.__stderr", stderr := MockTTYStream(e_tty))
+        # All three share the terminal's device, as when run from a terminal.
+        stdin = MockTTYStream(i_tty, term_device)
+        stdout = MockTTYStream(o_tty, term_device)
+        stderr = MockTTYStream(e_tty, term_device)
+        monkeypatch.setattr("yuio.term.__stdin", stdin)
+        monkeypatch.setattr("yuio.term.__stdout", stdout)
+        monkeypatch.setattr("yuio.term.__stderr", stderr)
 
         streams = {
             "stdin": stdin,
@@ -388,612 +495,443 @@ class TestFindTty:
             "stderr": stderr,
         }
 
+        term = yuio.term.get_tty()
+
+        if expected is None:
+            assert term is None
+            assert yuio.term.get_tty_istream() is stdin
+            return
+        assert term is not None
+
         expected_out = streams.get(expected[0])
         expected_in = streams.get(expected[1])
 
-        term = yuio.term.get_tty()
         if expected_out:
             assert term.ostream is expected_out
         else:
-            assert term.ostream.name == "/dev/tty" if os.name != "nt" else "CONOUT$"
+            assert term.ostream.name == ("/dev/tty" if os.name != "nt" else "CONOUT$")
             assert term.ostream.fileno() == tty_fd
         if expected_in:
             assert term.istream is expected_in
         else:
-            assert term.istream.name == "/dev/tty" if os.name != "nt" else "CONIN$"
+            assert term.istream.name == ("/dev/tty" if os.name != "nt" else "CONIN$")
             assert term.istream.fileno() == tty_fd
 
+    def test_the_whole_request_answers_with_nothing_when_no_side_verifies(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        monkeypatch.setattr(yuio.term, "_TTY_SETUP_PERFORMED", True)
+        monkeypatch.setattr(yuio.term, "_TTY_OSTREAM", None)
+        monkeypatch.setattr(yuio.term, "_TTY_ISTREAM", None)
 
-# @pytest.mark.linux
-# @pytest.mark.darwin
-# @pytest.mark.parametrize(
-#     ("kwargs", "expected_term"),
-#     [
-#         (
-#             {},
-#             {
-#                 "color_support": yuio.color.ColorSupport.NONE,
-#                 "ostream_interactive_support": yuio.term.InteractiveSupport.NONE,
-#                 "istream_interactive_support": yuio.term.InteractiveSupport.NONE,
-#                 "terminal_theme": None,
-#             },
-#         ),
-#         (
-#             {"env": {"TERM": "xterm"}},
-#             {
-#                 "color_support": yuio.color.ColorSupport.NONE,
-#                 "ostream_interactive_support": yuio.term.InteractiveSupport.NONE,
-#                 "istream_interactive_support": yuio.term.InteractiveSupport.NONE,
-#                 "terminal_theme": None,
-#             },
-#         ),
-#         (
-#             {
-#                 "env": {"TERM": "xterm"},
-#                 "i_tty": True,
-#             },
-#             {
-#                 "color_support": yuio.color.ColorSupport.NONE,
-#                 "ostream_interactive_support": yuio.term.InteractiveSupport.NONE,
-#                 "istream_interactive_support": yuio.term.InteractiveSupport.BACKGROUND,
-#                 "terminal_theme": None,
-#             },
-#         ),
-#         (
-#             {
-#                 "env": {"TERM": "xterm"},
-#                 "o_tty": True,
-#             },
-#             {
-#                 "color_support": yuio.color.ColorSupport.ANSI,
-#                 "ostream_interactive_support": yuio.term.InteractiveSupport.BACKGROUND,
-#                 "istream_interactive_support": yuio.term.InteractiveSupport.NONE,
-#                 "terminal_theme": None,
-#             },
-#         ),
-#         (
-#             {
-#                 "env": {"TERM": "xterm"},
-#                 "i_tty": True,
-#                 "o_tty": True,
-#             },
-#             {
-#                 "color_support": yuio.color.ColorSupport.ANSI,
-#                 "ostream_interactive_support": yuio.term.InteractiveSupport.BACKGROUND,
-#                 "istream_interactive_support": yuio.term.InteractiveSupport.BACKGROUND,
-#                 "terminal_theme": None,
-#             },
-#         ),
-#         (
-#             {
-#                 "env": {"TERM": "xterm"},
-#                 "is_foreground": True,
-#             },
-#             {
-#                 "color_support": yuio.color.ColorSupport.NONE,
-#                 "ostream_interactive_support": yuio.term.InteractiveSupport.NONE,
-#                 "istream_interactive_support": yuio.term.InteractiveSupport.NONE,
-#                 "terminal_theme": None,
-#             },
-#         ),
-#         (
-#             {
-#                 "env": {"TERM": "xterm"},
-#                 "i_tty": True,
-#                 "is_foreground": True,
-#             },
-#             {
-#                 "color_support": yuio.color.ColorSupport.NONE,
-#                 "ostream_interactive_support": yuio.term.InteractiveSupport.NONE,
-#                 "istream_interactive_support": yuio.term.InteractiveSupport.INTERACTIVE,
-#                 "terminal_theme": None,
-#             },
-#         ),
-#         (
-#             {
-#                 "env": {"TERM": "xterm"},
-#                 "o_tty": True,
-#                 "is_foreground": True,
-#             },
-#             {
-#                 "color_support": yuio.color.ColorSupport.ANSI,
-#                 "ostream_interactive_support": yuio.term.InteractiveSupport.INTERACTIVE,
-#                 "istream_interactive_support": yuio.term.InteractiveSupport.NONE,
-#                 "terminal_theme": None,
-#             },
-#         ),
-#         (
-#             {
-#                 "env": {"TERM": "xterm"},
-#                 "i_tty": True,
-#                 "o_tty": True,
-#                 "is_foreground": True,
-#             },
-#             {
-#                 "color_support": yuio.color.ColorSupport.ANSI,
-#                 "ostream_interactive_support": yuio.term.InteractiveSupport.INTERACTIVE,
-#                 "istream_interactive_support": yuio.term.InteractiveSupport.INTERACTIVE,
-#                 "terminal_theme": None,
-#             },
-#         ),
-#         (
-#             {
-#                 "env": {"TERM": "xterm", "COLORTERM": "yes"},
-#                 "i_tty": True,
-#                 "o_tty": True,
-#                 "is_foreground": True,
-#                 "should_query_osc": True,
-#             },
-#             {
-#                 "color_support": yuio.color.ColorSupport.ANSI_256,
-#                 "ostream_interactive_support": yuio.term.InteractiveSupport.INTERACTIVE,
-#                 "istream_interactive_support": yuio.term.InteractiveSupport.INTERACTIVE,
-#                 "terminal_theme": None,  # OSC query got no response
-#             },
-#         ),
-#         (
-#             {
-#                 "env": {"TERM": "xterm", "COLORTERM": "truecolor"},
-#                 "i_tty": True,
-#                 "o_tty": True,
-#                 "is_foreground": True,
-#                 "should_query_osc": True,
-#             },
-#             {
-#                 "color_support": yuio.color.ColorSupport.ANSI_TRUE,
-#                 "ostream_interactive_support": yuio.term.InteractiveSupport.INTERACTIVE,
-#                 "istream_interactive_support": yuio.term.InteractiveSupport.INTERACTIVE,
-#                 "terminal_theme": None,  # OSC query got no response
-#             },
-#         ),
-#         (
-#             {
-#                 "env": {"TERM": "xterm", "COLORTERM": "yes"},
-#                 "i_tty": True,
-#                 "o_tty": True,
-#                 "is_foreground": True,
-#                 "should_query_osc": True,
-#                 "osc_response": "\x1b[?c",
-#             },
-#             {
-#                 "color_support": yuio.color.ColorSupport.ANSI_256,
-#                 "ostream_interactive_support": yuio.term.InteractiveSupport.INTERACTIVE,
-#                 "istream_interactive_support": yuio.term.InteractiveSupport.INTERACTIVE,
-#                 "terminal_theme": None,  # kbhit responds, but OSC is not properly supported
-#             },
-#         ),
-#         (
-#             {
-#                 "env": {"TERM": "xterm", "COLORTERM": "yes"},
-#                 "i_tty": True,
-#                 "o_tty": True,
-#                 "is_foreground": True,
-#                 "should_query_osc": True,
-#                 "osc_response": None,  # default response
-#             },
-#             {
-#                 "color_support": yuio.color.ColorSupport.ANSI_256,
-#                 "ostream_interactive_support": yuio.term.InteractiveSupport.INTERACTIVE,
-#                 "istream_interactive_support": yuio.term.InteractiveSupport.INTERACTIVE,
-#                 "terminal_theme": term_colors,  # Got the response!
-#             },
-#         ),
-#         (
-#             {
-#                 "env": {"TERM": "xterm", "COLORTERM": "yes"},
-#                 "i_tty": True,
-#                 "o_tty": True,
-#                 "is_foreground": True,
-#                 "args": ["--no-color"],
-#             },
-#             {
-#                 "color_support": yuio.color.ColorSupport.NONE,
-#                 "ostream_interactive_support": yuio.term.InteractiveSupport.INTERACTIVE,
-#                 "istream_interactive_support": yuio.term.InteractiveSupport.INTERACTIVE,
-#                 "terminal_theme": None,
-#             },
-#         ),
-#         (
-#             {
-#                 "env": {"TERM": "xterm", "COLORTERM": "yes", "NO_COLOR": "1"},
-#                 "i_tty": True,
-#                 "o_tty": True,
-#                 "is_foreground": True,
-#             },
-#             {
-#                 "color_support": yuio.color.ColorSupport.NONE,
-#                 "ostream_interactive_support": yuio.term.InteractiveSupport.INTERACTIVE,
-#                 "istream_interactive_support": yuio.term.InteractiveSupport.INTERACTIVE,
-#                 "terminal_theme": None,
-#             },
-#         ),
-#         (
-#             {
-#                 "env": {"TERM": "xterm", "COLORTERM": "truecolor"},
-#             },
-#             {
-#                 "color_support": yuio.color.ColorSupport.NONE,
-#                 "ostream_interactive_support": yuio.term.InteractiveSupport.NONE,
-#                 "istream_interactive_support": yuio.term.InteractiveSupport.NONE,
-#                 "terminal_theme": None,
-#             },
-#         ),
-#         (
-#             {
-#                 "args": ["--color"],
-#             },
-#             {
-#                 "color_support": yuio.color.ColorSupport.ANSI,
-#                 "ostream_interactive_support": yuio.term.InteractiveSupport.NONE,
-#                 "istream_interactive_support": yuio.term.InteractiveSupport.NONE,
-#                 "terminal_theme": None,
-#             },
-#         ),
-#         (
-#             {
-#                 "args": ["--color"],
-#                 "env": {"TERM": "xterm", "COLORTERM": "truecolor"},
-#             },
-#             {
-#                 "color_support": yuio.color.ColorSupport.ANSI_TRUE,
-#                 "ostream_interactive_support": yuio.term.InteractiveSupport.NONE,
-#                 "istream_interactive_support": yuio.term.InteractiveSupport.NONE,
-#                 "terminal_theme": None,
-#             },
-#         ),
-#         (
-#             {"env": {"FORCE_COLOR": "1"}},
-#             {
-#                 "color_support": yuio.color.ColorSupport.ANSI,
-#                 "ostream_interactive_support": yuio.term.InteractiveSupport.NONE,
-#                 "istream_interactive_support": yuio.term.InteractiveSupport.NONE,
-#                 "terminal_theme": None,
-#             },
-#         ),
-#         (
-#             {
-#                 "env": {"TERM": "xterm", "COLORTERM": "yes"},
-#                 "i_tty": True,
-#                 "o_tty": True,
-#                 "is_foreground": True,
-#                 "args": ["--color=0"],
-#             },
-#             {
-#                 "color_support": yuio.color.ColorSupport.NONE,
-#                 "ostream_interactive_support": yuio.term.InteractiveSupport.INTERACTIVE,
-#                 "istream_interactive_support": yuio.term.InteractiveSupport.INTERACTIVE,
-#                 "terminal_theme": None,
-#             },
-#         ),
-#         (
-#             {
-#                 "args": ["--color=1"],
-#             },
-#             {
-#                 "color_support": yuio.color.ColorSupport.ANSI,
-#                 "ostream_interactive_support": yuio.term.InteractiveSupport.NONE,
-#                 "istream_interactive_support": yuio.term.InteractiveSupport.NONE,
-#                 "terminal_theme": None,
-#             },
-#         ),
-#         (
-#             {
-#                 "args": ["--color=ansi"],
-#             },
-#             {
-#                 "color_support": yuio.color.ColorSupport.ANSI,
-#                 "ostream_interactive_support": yuio.term.InteractiveSupport.NONE,
-#                 "istream_interactive_support": yuio.term.InteractiveSupport.NONE,
-#                 "terminal_theme": None,
-#             },
-#         ),
-#         (
-#             {
-#                 "args": ["--color=ansi-256"],
-#             },
-#             {
-#                 "color_support": yuio.color.ColorSupport.ANSI_256,
-#                 "ostream_interactive_support": yuio.term.InteractiveSupport.NONE,
-#                 "istream_interactive_support": yuio.term.InteractiveSupport.NONE,
-#                 "terminal_theme": None,
-#             },
-#         ),
-#         (
-#             {
-#                 "args": ["--color=ansi-true"],
-#             },
-#             {
-#                 "color_support": yuio.color.ColorSupport.ANSI_TRUE,
-#                 "ostream_interactive_support": yuio.term.InteractiveSupport.NONE,
-#                 "istream_interactive_support": yuio.term.InteractiveSupport.NONE,
-#                 "terminal_theme": None,
-#             },
-#         ),
-#     ],
-# )
-# def test_capabilities_estimation(kwargs, expected_term):
-#     with mock_term_io(**kwargs) as streams:
-#         ostream, istream = streams
-#         term = yuio.term.get_term_from_stream(ostream, istream)
-#         expected = yuio.term.Term(ostream, istream, **expected_term)
-#         assert term == expected
+        assert yuio.term.get_tty() is None
+        assert yuio.term.get_tty_ostream() is None
+        assert yuio.term.get_tty_istream() is None
+
+    def test_each_side_answers_with_itself(
+        self, monkeypatch: pytest.MonkeyPatch, ostream
+    ):
+        monkeypatch.setattr(yuio.term, "_TTY_SETUP_PERFORMED", True)
+        monkeypatch.setattr(yuio.term, "_TTY_OSTREAM", ostream)
+        monkeypatch.setattr(yuio.term, "_TTY_ISTREAM", None)
+
+        assert yuio.term.get_tty_ostream() is ostream
+        assert yuio.term.get_tty_istream() is None
+        assert yuio.term.get_tty() is None
 
 
-# @pytest.mark.windows
-# @pytest.mark.parametrize(
-#     ("kwargs", "expected_term"),
-#     [
-#         (
-#             {},
-#             {
-#                 "color_support": yuio.color.ColorSupport.NONE,
-#                 "ostream_interactive_support": yuio.term.InteractiveSupport.NONE,
-#                 "istream_interactive_support": yuio.term.InteractiveSupport.NONE,
-#                 "terminal_theme": None,
-#             },
-#         ),
-#         (
-#             {"enable_vt_processing": True},
-#             {
-#                 "color_support": yuio.color.ColorSupport.NONE,
-#                 "ostream_interactive_support": yuio.term.InteractiveSupport.NONE,
-#                 "istream_interactive_support": yuio.term.InteractiveSupport.NONE,
-#                 "terminal_theme": None,
-#             },
-#         ),
-#         (
-#             {
-#                 "i_tty": True,
-#                 "enable_vt_processing": True,
-#             },
-#             {
-#                 "color_support": yuio.color.ColorSupport.NONE,
-#                 "ostream_interactive_support": yuio.term.InteractiveSupport.NONE,
-#                 "istream_interactive_support": yuio.term.InteractiveSupport.BACKGROUND,
-#                 "terminal_theme": None,
-#             },
-#         ),
-#         (
-#             {
-#                 "o_tty": True,
-#             },
-#             {
-#                 "color_support": yuio.color.ColorSupport.NONE,
-#                 "ostream_interactive_support": yuio.term.InteractiveSupport.BACKGROUND,
-#                 "istream_interactive_support": yuio.term.InteractiveSupport.NONE,
-#                 "terminal_theme": None,
-#             },
-#         ),
-#         (
-#             {
-#                 "o_tty": True,
-#                 "enable_vt_processing": True,
-#             },
-#             {
-#                 "color_support": yuio.color.ColorSupport.ANSI_TRUE,
-#                 "ostream_interactive_support": yuio.term.InteractiveSupport.BACKGROUND,
-#                 "istream_interactive_support": yuio.term.InteractiveSupport.NONE,
-#                 "terminal_theme": None,
-#             },
-#         ),
-#         (
-#             {
-#                 "i_tty": True,
-#                 "o_tty": True,
-#             },
-#             {
-#                 "color_support": yuio.color.ColorSupport.NONE,
-#                 "ostream_interactive_support": yuio.term.InteractiveSupport.BACKGROUND,
-#                 "istream_interactive_support": yuio.term.InteractiveSupport.BACKGROUND,
-#                 "terminal_theme": None,
-#             },
-#         ),
-#         (
-#             {
-#                 "i_tty": True,
-#                 "o_tty": True,
-#                 "enable_vt_processing": True,
-#             },
-#             {
-#                 "color_support": yuio.color.ColorSupport.ANSI_TRUE,
-#                 "ostream_interactive_support": yuio.term.InteractiveSupport.BACKGROUND,
-#                 "istream_interactive_support": yuio.term.InteractiveSupport.BACKGROUND,
-#                 "terminal_theme": None,
-#             },
-#         ),
-#         (
-#             {
-#                 "is_foreground": True,
-#                 "enable_vt_processing": True,
-#             },
-#             {
-#                 "color_support": yuio.color.ColorSupport.NONE,
-#                 "ostream_interactive_support": yuio.term.InteractiveSupport.NONE,
-#                 "istream_interactive_support": yuio.term.InteractiveSupport.NONE,
-#                 "terminal_theme": None,
-#             },
-#         ),
-#         (
-#             {
-#                 "i_tty": True,
-#                 "is_foreground": True,
-#                 "enable_vt_processing": True,
-#             },
-#             {
-#                 "color_support": yuio.color.ColorSupport.NONE,
-#                 "ostream_interactive_support": yuio.term.InteractiveSupport.NONE,
-#                 "istream_interactive_support": yuio.term.InteractiveSupport.INTERACTIVE,
-#                 "terminal_theme": None,
-#             },
-#         ),
-#         (
-#             {
-#                 "o_tty": True,
-#                 "is_foreground": True,
-#                 "enable_vt_processing": True,
-#             },
-#             {
-#                 "color_support": yuio.color.ColorSupport.ANSI_TRUE,
-#                 "ostream_interactive_support": yuio.term.InteractiveSupport.INTERACTIVE,
-#                 "istream_interactive_support": yuio.term.InteractiveSupport.NONE,
-#                 "terminal_theme": None,
-#             },
-#         ),
-#         (
-#             {
-#                 "i_tty": True,
-#                 "o_tty": True,
-#                 "is_foreground": True,
-#                 "enable_vt_processing": True,
-#                 "should_query_osc": True,
-#             },
-#             {
-#                 "color_support": yuio.color.ColorSupport.ANSI_TRUE,
-#                 "ostream_interactive_support": yuio.term.InteractiveSupport.INTERACTIVE,
-#                 "istream_interactive_support": yuio.term.InteractiveSupport.INTERACTIVE,
-#                 "terminal_theme": None,  # OSC query got no response
-#             },
-#         ),
-#         (
-#             {
-#                 "i_tty": True,
-#                 "o_tty": True,
-#                 "is_foreground": True,
-#                 "enable_vt_processing": True,
-#                 "should_query_osc": True,
-#                 "osc_response": "\x1b[?c",
-#             },
-#             {
-#                 "color_support": yuio.color.ColorSupport.ANSI_TRUE,
-#                 "ostream_interactive_support": yuio.term.InteractiveSupport.INTERACTIVE,
-#                 "istream_interactive_support": yuio.term.InteractiveSupport.INTERACTIVE,
-#                 "terminal_theme": None,  # kbhit responds, but OSC is not properly supported
-#             },
-#         ),
-#         (
-#             {
-#                 "i_tty": True,
-#                 "o_tty": True,
-#                 "is_foreground": True,
-#                 "enable_vt_processing": True,
-#                 "should_query_osc": True,
-#                 "osc_response": None,  # default response
-#             },
-#             {
-#                 "color_support": yuio.color.ColorSupport.ANSI_TRUE,
-#                 "ostream_interactive_support": yuio.term.InteractiveSupport.INTERACTIVE,
-#                 "istream_interactive_support": yuio.term.InteractiveSupport.INTERACTIVE,
-#                 "terminal_theme": term_colors,  # Got the response!
-#             },
-#         ),
-#         (
-#             {
-#                 "i_tty": True,
-#                 "o_tty": True,
-#                 "is_foreground": True,
-#                 "enable_vt_processing": True,
-#                 "args": ["--no-color"],
-#             },
-#             {
-#                 "color_support": yuio.color.ColorSupport.NONE,
-#                 "ostream_interactive_support": yuio.term.InteractiveSupport.INTERACTIVE,
-#                 "istream_interactive_support": yuio.term.InteractiveSupport.INTERACTIVE,
-#                 "terminal_theme": None,
-#             },
-#         ),
-#         (
-#             {
-#                 "env": {"NO_COLOR": "1"},
-#                 "i_tty": True,
-#                 "o_tty": True,
-#                 "is_foreground": True,
-#                 "enable_vt_processing": True,
-#             },
-#             {
-#                 "color_support": yuio.color.ColorSupport.NONE,
-#                 "ostream_interactive_support": yuio.term.InteractiveSupport.INTERACTIVE,
-#                 "istream_interactive_support": yuio.term.InteractiveSupport.INTERACTIVE,
-#                 "terminal_theme": None,
-#             },
-#         ),
-#         (
-#             {
-#                 "args": ["--color"],
-#             },
-#             {
-#                 "color_support": yuio.color.ColorSupport.ANSI,
-#                 "ostream_interactive_support": yuio.term.InteractiveSupport.NONE,
-#                 "istream_interactive_support": yuio.term.InteractiveSupport.NONE,
-#                 "terminal_theme": None,
-#             },
-#         ),
-#         (
-#             {"env": {"FORCE_COLOR": "1"}},
-#             {
-#                 "color_support": yuio.color.ColorSupport.ANSI,
-#                 "ostream_interactive_support": yuio.term.InteractiveSupport.NONE,
-#                 "istream_interactive_support": yuio.term.InteractiveSupport.NONE,
-#                 "terminal_theme": None,
-#             },
-#         ),
-#         (
-#             {
-#                 "i_tty": True,
-#                 "o_tty": True,
-#                 "is_foreground": True,
-#                 "enable_vt_processing": True,
-#                 "args": ["--color=0"],
-#             },
-#             {
-#                 "color_support": yuio.color.ColorSupport.NONE,
-#                 "ostream_interactive_support": yuio.term.InteractiveSupport.INTERACTIVE,
-#                 "istream_interactive_support": yuio.term.InteractiveSupport.INTERACTIVE,
-#                 "terminal_theme": None,
-#             },
-#         ),
-#         (
-#             {
-#                 "args": ["--color=1"],
-#             },
-#             {
-#                 "color_support": yuio.color.ColorSupport.ANSI,
-#                 "ostream_interactive_support": yuio.term.InteractiveSupport.NONE,
-#                 "istream_interactive_support": yuio.term.InteractiveSupport.NONE,
-#                 "terminal_theme": None,
-#             },
-#         ),
-#     ],
-# )
-# def test_capabilities_estimation_windows(kwargs, expected_term):
-#     with mock_term_io(**kwargs) as streams:
-#         ostream, istream = streams
-#         term = yuio.term.get_term_from_stream(ostream, istream)
-#         expected = yuio.term.Term(ostream, istream, **expected_term)
-#         assert term == expected
+def _fake_indistinguishable_non_disk_handles(monkeypatch: pytest.MonkeyPatch):
+    # Windows zeroes device and inode for non-disk handles, so `sameopenfile`
+    # says "same" for any two of them.
+    real_fstat = os.fstat
+
+    def fstat(fd: int) -> os.stat_result:
+        return os.stat_result((real_fstat(fd).st_mode,) + (0,) * 9)
+
+    monkeypatch.setattr(os, "fstat", fstat)
+
+
+class TestSameDevice:
+    def test_two_handles_on_one_file_are_one_device(self, tmp_path):
+        path = tmp_path / "out.log"
+        with open(path, "w") as a, open(path, "w") as b:
+            assert yuio.term._same_device(a, b) is True
+
+    def test_two_different_files_are_two_devices(self, tmp_path):
+        with open(tmp_path / "a", "w") as a, open(tmp_path / "b", "w") as b:
+            assert yuio.term._same_device(a, b) is False
+
+    def test_a_stream_with_no_descriptor_is_not_the_same_device(self):
+        assert yuio.term._same_device(io.StringIO(), io.StringIO()) is False
+
+    def test_indistinguishable_non_terminals_are_two_devices(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path
+    ):
+        _fake_indistinguishable_non_disk_handles(monkeypatch)
+
+        with open(tmp_path / "a", "w") as a, open(tmp_path / "b", "w") as b:
+            assert yuio.term._same_device(a, b) is False
+
+    def test_indistinguishable_terminals_are_one_device(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path
+    ):
+        _fake_indistinguishable_non_disk_handles(monkeypatch)
+
+        with (
+            _TtyStream(open(tmp_path / "a", "wb"), encoding="utf-8") as a,
+            _TtyStream(open(tmp_path / "b", "wb"), encoding="utf-8") as b,
+        ):
+            assert yuio.term._same_device(a, b) is True
+
+    def test_an_indistinguishable_terminal_and_non_terminal_are_two_devices(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path
+    ):
+        _fake_indistinguishable_non_disk_handles(monkeypatch)
+
+        with (
+            open(tmp_path / "a", "w") as a,
+            _TtyStream(open(tmp_path / "b", "wb"), encoding="utf-8") as b,
+        ):
+            assert yuio.term._same_device(a, b) is False
+
+
+@pytest.mark.no_io_setup
+class TestColorSupportFromStream:
+    def test_a_terminal_stream_reports_the_color_support_the_environment_implies(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        # Otherwise `get_term_from_stream` opens the real controlling terminal.
+        monkeypatch.setattr(yuio.term, "_TTY_SETUP_PERFORMED", True)
+
+        with mock_term_io(o_tty=True, env={"COLORTERM": "truecolor"}) as (
+            ostream,
+            istream,
+        ):
+            term = yuio.term.get_term_from_stream(ostream, istream)
+
+        assert term.color_support is yuio.color.ColorSupport.ANSI_TRUE
+
+    def test_a_non_terminal_stream_reports_color_support_forced_by_the_environment(
+        self,
+    ):
+        with mock_term_io(o_tty=False, env={"FORCE_COLOR": "1"}) as (ostream, istream):
+            term = yuio.term.get_term_from_stream(
+                ostream, istream, allow_env_overrides=True
+            )
+
+        assert term.color_support is yuio.color.ColorSupport.ANSI
 
 
 @pytest.mark.parametrize(
     ("env_vars", "expected"),
     [
-        ({"GITHUB_ACTIONS": ""}, yuio.color.ColorSupport.ANSI_TRUE),
-        ({"TRAVIS": ""}, yuio.color.ColorSupport.ANSI),
-        ({"CIRCLECI": ""}, yuio.color.ColorSupport.ANSI),
-        ({"APPVEYOR": ""}, yuio.color.ColorSupport.ANSI),
-        ({"GITLAB_CI": ""}, yuio.color.ColorSupport.ANSI),
-        ({"BUILDKITE": ""}, yuio.color.ColorSupport.ANSI),
-        ({"DRONE": ""}, yuio.color.ColorSupport.ANSI),
+        ({"GITHUB_ACTIONS": "true"}, yuio.color.ColorSupport.ANSI_TRUE),
+        ({"TRAVIS": "true"}, yuio.color.ColorSupport.ANSI),
+        ({"CIRCLECI": "true"}, yuio.color.ColorSupport.ANSI),
+        ({"APPVEYOR": "True"}, yuio.color.ColorSupport.ANSI),
+        ({"GITLAB_CI": "true"}, yuio.color.ColorSupport.ANSI),
+        ({"BUILDKITE": "true"}, yuio.color.ColorSupport.ANSI),
+        ({"DRONE": "true"}, yuio.color.ColorSupport.ANSI),
         ({"TEAMCITY_VERSION": "2023.1"}, yuio.color.ColorSupport.ANSI),
         ({}, yuio.color.ColorSupport.NONE),
         ({"PATH": "/usr/bin", "HOME": "/home/user"}, yuio.color.ColorSupport.NONE),
         (
-            {"GITHUB_ACTIONS": "", "TRAVIS": ""},
+            {"GITHUB_ACTIONS": "true", "TRAVIS": "true"},
             yuio.color.ColorSupport.ANSI_TRUE,
         ),
-        ({"TRAVIS": "", "CIRCLECI": ""}, yuio.color.ColorSupport.ANSI),
-        ({"CI": ""}, yuio.color.ColorSupport.NONE),
+        ({"TRAVIS": "true", "CIRCLECI": "true"}, yuio.color.ColorSupport.ANSI),
+        ({"CI": "true"}, yuio.color.ColorSupport.NONE),
     ],
 )
 def test_detect_ci_color_support(env_vars, expected, monkeypatch: pytest.MonkeyPatch):
     for k, v in env_vars.items():
         monkeypatch.setenv(k, v)
     assert yuio.term.detect_ci_color_support() == expected
+
+
+class TestCiDetectionReadsValues:
+    @pytest.fixture(autouse=True)
+    def reset_cache(self, monkeypatch: pytest.MonkeyPatch):
+        monkeypatch.setattr(yuio.term, "_IN_CI", None)
+
+    @pytest.mark.parametrize("value", ["false", "0", "", "False", "no", "off", " no "])
+    def test_a_negative_value_is_not_a_continuous_integration_run(
+        self, monkeypatch: pytest.MonkeyPatch, value
+    ):
+        monkeypatch.setenv("CI", value)
+
+        assert yuio.term.detect_ci() is False
+
+    @pytest.mark.parametrize("value", ["true", "1", "yes", "True"])
+    def test_a_positive_value_is_a_continuous_integration_run(
+        self, monkeypatch: pytest.MonkeyPatch, value
+    ):
+        monkeypatch.setenv("CI", value)
+
+        assert yuio.term.detect_ci() is True
+
+    def test_a_vendor_marker_with_a_negative_value_is_not_one_either(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        monkeypatch.setenv("GITHUB_ACTIONS", "false")
+
+        assert yuio.term.detect_ci() is False
+
+    def test_a_vendor_marker_with_a_negative_value_offers_no_colors(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        monkeypatch.setenv("GITHUB_ACTIONS", "false")
+        monkeypatch.setenv("TRAVIS", "0")
+
+        assert yuio.term.detect_ci_color_support() is yuio.color.ColorSupport.NONE
+
+    def test_a_negative_vendor_marker_does_not_outrank_a_positive_one(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        monkeypatch.setenv("GITHUB_ACTIONS", "false")
+        monkeypatch.setenv("TRAVIS", "true")
+
+        assert yuio.term.detect_ci_color_support() is yuio.color.ColorSupport.ANSI
+
+
+class TestForcedFullTermSupport:
+    def test_forcing_full_support_raises_capabilities_but_not_the_tty_flags(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        monkeypatch.setenv("YUIO_FORCE_FULL_TERM_SUPPORT", "1")
+        stream = io.TextIOWrapper(io.BytesIO(), encoding="ascii")
+
+        term = yuio.term.get_term_from_stream(stream, stream, allow_env_overrides=True)
+
+        assert term.color_support is yuio.color.ColorSupport.ANSI_TRUE
+        assert term.is_unicode is True
+        assert term.ostream_is_tty is False
+        assert term.istream_is_tty is False
+
+    def test_forcing_full_support_answers_to_a_value_too(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        monkeypatch.setenv("YUIO_FORCE_FULL_TERM_SUPPORT", "0")
+        stream = io.TextIOWrapper(io.BytesIO(), encoding="ascii")
+
+        term = yuio.term.get_term_from_stream(stream, stream, allow_env_overrides=True)
+
+        assert term.color_support is yuio.color.ColorSupport.NONE
+        assert term.is_unicode is False
+
+    def test_forcing_full_support_needs_no_input_stream(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        monkeypatch.setenv("YUIO_FORCE_FULL_TERM_SUPPORT", "1")
+        stream = io.TextIOWrapper(io.BytesIO(), encoding="ascii")
+
+        term = yuio.term.get_term_from_stream(stream, allow_env_overrides=True)
+
+        assert term.color_support is yuio.color.ColorSupport.ANSI_TRUE
+        assert term.is_unicode is True
+
+    def test_forcing_full_support_applies_without_env_overrides(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        monkeypatch.setenv("YUIO_FORCE_FULL_TERM_SUPPORT", "1")
+        stream = io.TextIOWrapper(io.BytesIO(), encoding="ascii")
+
+        term = yuio.term.get_term_from_stream(stream, stream)
+
+        assert term.color_support is yuio.color.ColorSupport.ANSI_TRUE
+        assert term.is_unicode is True
+
+
+class _TerminalResolvingHandler(logging.Handler):
+    # Stands in for `yuio.io.Handler`, which takes `_LOCK` to place a record.
+    def __init__(self):
+        super().__init__()
+        self.records: list[logging.LogRecord] = []
+        self.met_a_held_lock = False
+
+    def emit(self, record: logging.LogRecord):
+        self.records.append(record)
+        if yuio.term._LOCK.acquire(timeout=1):
+            yuio.term._LOCK.release()
+        else:
+            self.met_a_held_lock = True
+
+
+class _BrokenDestinationHandler(logging.Handler):
+    def emit(self, record: logging.LogRecord):
+        raise RuntimeError("destination is broken")
+
+
+@pytest.mark.no_io_setup
+class TestInterrogationFailure:
+    @pytest.fixture(autouse=True)
+    def a_terminal_that_never_answers(self, monkeypatch: pytest.MonkeyPatch):
+        # Enough of a terminal to reach `_query_term`, which then times out.
+        def refuse_to_answer(*_, **__):
+            raise TimeoutError()
+
+        ostream, istream = io.StringIO(), io.StringIO()
+        monkeypatch.setattr(yuio.term, "_TTY_SETUP_PERFORMED", True)
+        monkeypatch.setattr(yuio.term, "_TTY_OSTREAM", ostream)
+        monkeypatch.setattr(yuio.term, "_TTY_ISTREAM", istream)
+        monkeypatch.setattr(yuio.term, "_COLOR_POLICY_PERFORMED", True)
+        monkeypatch.setattr(
+            yuio.term, "_COLOR_SUPPORT", yuio.color.ColorSupport.ANSI_TRUE
+        )
+        monkeypatch.setattr(yuio.term, "detect_ci", lambda: False)
+        monkeypatch.setattr(yuio.term, "_is_foreground", lambda *_, **__: True)
+        monkeypatch.setattr(yuio.term, "_stream_is_tty", lambda *_, **__: True)
+        monkeypatch.setattr(yuio.term, "_enable_vt_processing", lambda *_, **__: True)
+        monkeypatch.setattr(
+            yuio.term, "_enter_raw_mode", lambda *_, **__: contextlib.nullcontext()
+        )
+        monkeypatch.setattr(yuio.term, "_flush_input_buffer", lambda *_, **__: None)
+        monkeypatch.setattr(yuio.term, "_read_keycode", refuse_to_answer)
+        monkeypatch.delenv("YUIO_DISABLE_OSC_QUERIES", raising=False)
+
+    @contextlib.contextmanager
+    def attached(self, handler: logging.Handler):
+        yuio._logger.addHandler(handler)
+        try:
+            yield
+        finally:
+            yuio._logger.removeHandler(handler)
+
+    def test_the_failure_is_logged_with_the_lock_released(self):
+        handler = _TerminalResolvingHandler()
+        with self.attached(handler):
+            yuio.term._prepare_terminal_theme()
+
+        assert len(handler.records) == 1
+        assert handler.records[0].exc_info is not None
+        assert handler.met_a_held_lock is False
+        assert yuio.term._TERMINAL_THEME is None
+        assert yuio.term._TERMINAL_THEME_PERFORMED is True
+
+    def test_a_report_that_cannot_be_placed_is_dropped(self):
+        with self.attached(_BrokenDestinationHandler()):
+            yuio.term._prepare_terminal_theme()
+
+        assert yuio.term._TERMINAL_THEME is None
+        assert yuio.term._TERMINAL_THEME_PERFORMED is True
+
+
+@pytest.mark.no_io_setup
+class TestTtySize:
+    @pytest.mark.linux
+    @pytest.mark.darwin
+    def test_the_stream_given_is_the_one_measured(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        import fcntl
+        import pty
+        import struct
+        import termios
+
+        closer = contextlib.ExitStack()
+
+        def sized_pty(columns: int, lines: int) -> io.TextIOWrapper:
+            primary, secondary = pty.openpty()
+            # The primary must stay open or the size is lost.
+            closer.callback(os.close, primary)
+            fcntl.ioctl(
+                secondary, termios.TIOCSWINSZ, struct.pack("HHHH", lines, columns, 0, 0)
+            )
+            return closer.enter_context(io.TextIOWrapper(io.FileIO(secondary, "w+")))
+
+        monkeypatch.delenv("COLUMNS", raising=False)
+        monkeypatch.delenv("LINES", raising=False)
+        monkeypatch.setattr(yuio.term, "_TTY_SETUP_PERFORMED", True)
+
+        with closer:
+            destination = sized_pty(133, 17)
+            monkeypatch.setattr(yuio.term, "_TTY_OSTREAM", sized_pty(100, 40))
+
+            assert tuple(yuio.term.get_tty_size(destination)) == (133, 17)
+            assert tuple(yuio.term.get_tty_size()) == (100, 40)
+
+
+class TestMayStopOn:
+    @pytest.mark.linux
+    @pytest.mark.darwin
+    def test_another_terminal_is_not_one_this_program_can_be_stopped_on(self):
+        import pty
+
+        with contextlib.ExitStack() as closer:
+            primary, secondary = pty.openpty()
+            closer.callback(os.close, primary)
+            elsewhere = closer.enter_context(
+                io.TextIOWrapper(io.FileIO(secondary, "w+"))
+            )
+
+            assert yuio.term._may_stop_on(elsewhere) is False
+
+
+def test_the_demo_tapes_clear_the_continuous_integration_markers(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setattr(yuio.term, "_IN_CI", None)
+    monkeypatch.setenv("CI", "true")
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+
+    config = (request.config.rootpath / "docs/source/_tapes/_config.tape").read_text(
+        encoding="utf-8"
+    )
+    for name, value in re.findall(
+        r'^Env\s+"([^"]*)"\s+"([^"]*)"', config, re.MULTILINE
+    ):
+        monkeypatch.setenv(name, value)
+
+    assert yuio.term.detect_ci() is False
+
+
+class TestPublicationOrder:
+    def test_every_gated_global_is_assigned_before_its_flag(self):
+        # Compare line numbers: `ast.walk` is breadth-first, not in source order.
+        source = pathlib.Path(yuio.term.__file__).read_text(encoding="utf-8")
+        tree = ast.parse(source)
+
+        checked: set[str] = set()
+
+        for func in ast.walk(tree):
+            if not isinstance(func, ast.FunctionDef):
+                continue
+            declared = {
+                name
+                for node in ast.walk(func)
+                if isinstance(node, ast.Global)
+                for name in node.names
+            }
+            assigns = [
+                node
+                for node in ast.walk(func)
+                if isinstance(node, ast.Assign)
+                and any(
+                    isinstance(target, ast.Name) and target.id in declared
+                    for target in node.targets
+                )
+            ]
+            flag_lines = [
+                node.lineno
+                for node in assigns
+                if any(
+                    isinstance(target, ast.Name) and target.id.endswith("_PERFORMED")
+                    for target in node.targets
+                )
+            ]
+            if not flag_lines:
+                continue
+            checked.add(func.name)
+            other_lines = [n.lineno for n in assigns if n.lineno not in flag_lines]
+            assert not other_lines or max(other_lines) < min(flag_lines), (
+                f"{func.name} assigns a gated global after publishing its flag"
+            )
+
+        # Guards against the search silently finding nothing.
+        assert checked == {
+            "_prepare_tty",
+            "_prepare_color_policy",
+            "_explicit_interactive",
+            "_prepare_terminal_theme",
+            "_enable_vt_processing",
+        }

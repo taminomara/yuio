@@ -20,8 +20,6 @@ in a :class:`Theme` object:
 
     .. autoattribute:: spinner_update_rate_ms
 
-    .. autoattribute:: separate_headings
-
     .. autoattribute:: fallback_width
 
     .. autoattribute:: msg_decorations_unicode
@@ -802,12 +800,6 @@ class Theme(metaclass=_ThemeMeta):
     spinner_update_rate_ms: int = 200
     """
     How often the spinner pattern changes.
-
-    """
-
-    separate_headings: bool = True
-    """
-    Whether to print newlines before and after :func:`yuio.io.heading`.
 
     """
 
@@ -1784,7 +1776,6 @@ def load(
         include: list[str] | str | None = None
         progress_bar_width: _t.Annotated[int, yuio.parse.Ge(0)] | None = None
         spinner_update_rate_ms: _t.Annotated[int, yuio.parse.Ge(0)] | None = None
-        separate_headings: bool | None = None
         fallback_width: _t.Annotated[int, yuio.parse.Gt(0)] | None = None
         msg_decorations_unicode: dict[str, str] = yuio.config.field(
             default={},
@@ -1834,8 +1825,6 @@ def load(
         theme.progress_bar_width = theme_data.progress_bar_width
     if theme_data.spinner_update_rate_ms is not None:
         theme.spinner_update_rate_ms = theme_data.spinner_update_rate_ms
-    if theme_data.separate_headings is not None:
-        theme.separate_headings = theme_data.separate_headings
     if theme_data.fallback_width is not None:
         theme.fallback_width = theme_data.fallback_width
 

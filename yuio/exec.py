@@ -36,12 +36,12 @@ Helpers
 -------
 
 .. type:: Handler
-    :canonical: typing.Callable[..., None] | yuio.io.MessageChannel | logging.Logger | logging.LoggerAdapter[typing.Any] | str
+    :canonical: typing.Callable[..., None] | yuio.io.MessageChannelBase | logging.Logger | logging.LoggerAdapter[typing.Any] | str
 
     Anything that can receive a line of subprocess output.
 
     Handlers are invoked with the same calling convention as :mod:`logging` and
-    :class:`~yuio.io.MessageChannel`: ``handler(msg, *args)``, where the framework
+    :class:`~yuio.io.MessageChannelBase`: ``handler(msg, *args)``, where the framework
     passes the line as a format argument so it is never interpreted as a color
     tag or ``%``-style format specifier. See :func:`exec` for resolution rules.
 
@@ -94,7 +94,7 @@ T = _t.TypeVar("T", str, bytes)
 
 Handler: _t.TypeAlias = (
     _t.Callable[..., None]
-    | "yuio.io.MessageChannel"
+    | "yuio.io.MessageChannelBase"
     | logging.Logger
     | "logging.LoggerAdapter[_t.Any]"
     | str
@@ -102,7 +102,7 @@ Handler: _t.TypeAlias = (
 """Anything that can receive a line of subprocess output.
 
 Handlers are invoked with the same calling convention as :mod:`logging` and
-:class:`~yuio.io.MessageChannel`: ``handler(msg, *args)``, where the framework
+:class:`~yuio.io.MessageChannelBase`: ``handler(msg, *args)``, where the framework
 passes the line as a format argument so it is never interpreted as a color
 tag or ``%``-style format specifier. See :func:`exec` for resolution rules.
 
@@ -117,7 +117,7 @@ def _resolve_handler(handler: Handler) -> _t.Callable[..., None]:
 
     * :class:`str` resolves to :func:`logging.getLogger(name).debug <logging.Logger.debug>`.
     * :class:`logging.Logger` / :class:`~logging.LoggerAdapter` resolves to its ``.debug``.
-    * :class:`~yuio.io.MessageChannel` resolves to its ``.info``.
+    * :class:`~yuio.io.MessageChannelBase` resolves to its ``.info``.
     * Any other callable is returned as-is and must accept ``(msg, *args)``.
 
     """
@@ -126,7 +126,7 @@ def _resolve_handler(handler: Handler) -> _t.Callable[..., None]:
 
     if isinstance(handler, str):
         handler = logging.getLogger(handler)
-    if isinstance(handler, yuio.io.MessageChannel):
+    if isinstance(handler, yuio.io.MessageChannelBase):
         return handler.info
     if isinstance(handler, (logging.Logger, logging.LoggerAdapter)):
         return handler.debug
@@ -134,7 +134,7 @@ def _resolve_handler(handler: Handler) -> _t.Callable[..., None]:
         return handler
     raise TypeError(
         f"unsupported handler type {type(handler).__name__!r}; "
-        "expected callable, MessageChannel, Logger, LoggerAdapter, or logger name"
+        "expected callable, MessageChannelBase, Logger, LoggerAdapter, or logger name"
     )
 
 
@@ -279,12 +279,12 @@ def _normalize_handlers(
 ) -> list[_t.Callable[..., None]]:
     if value is None:
         return []
-    # Strings and MessageChannels are iterable-ish in spirit but should be
+    # Strings and message channels are iterable-ish in spirit but should be
     # treated as a single handler. Anything callable is also a single handler.
     import yuio.io
 
     if isinstance(
-        value, (str, yuio.io.MessageChannel, logging.Logger, logging.LoggerAdapter)
+        value, (str, yuio.io.MessageChannelBase, logging.Logger, logging.LoggerAdapter)
     ):
         return [_resolve_handler(value)]
     if callable(value):

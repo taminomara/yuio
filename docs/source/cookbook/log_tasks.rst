@@ -7,10 +7,10 @@ Log-tail tasks
 
 For tasks that produce ongoing output -- a long deploy, a subprocess
 tail, a batch loop -- use :class:`~yuio.io.LogTask`. It exposes a
-:attr:`~yuio.io.LogTask.channel` property whose
-:class:`~yuio.io.MessageChannel` API (:meth:`~yuio.io.MessageChannel.info`,
-:meth:`~yuio.io.MessageChannel.warning`, ...) routes messages into a
-fixed-size pane below the task heading instead of scrolling past:
+:attr:`~yuio.io.LogTask.channel` property, a
+:class:`~yuio.io.MessageChannelBase` whose message methods (``info``,
+``warning``, ...) route messages into a fixed-size pane below the task
+heading instead of scrolling past:
 
 .. skip: next
 
@@ -32,12 +32,11 @@ as new ones arrive.
 Non-interactive fall-back
 -------------------------
 
-When the program is run in a context where widgets aren't displayed
-(redirected output, CI logs, ``--quiet`` modes), the channel routes
-the same calls through the standard :class:`~yuio.io.MessageChannel`
-output (the same pipeline used by :func:`~yuio.io.info` /
-:func:`~yuio.io.warning` / ...), so messages still land in the log
-stream -- nothing is silently dropped.
+The channel writes to the same place as :func:`~yuio.io.info` /
+:func:`~yuio.io.warning` / ...; the widget only decides where on that
+destination a message lands. When widgets aren't displayed (redirected
+output, CI logs, ``--quiet`` modes), the lines scroll past as ordinary
+messages instead of collecting in a pane. Nothing is silently dropped.
 
 
 Streaming subprocess output into the pane

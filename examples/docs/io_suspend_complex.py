@@ -8,7 +8,7 @@ def main():
     with yuio.io.Task("Performing some task"):
         time.sleep(1)
 
-        # All progress bars, prints, and so on are suspended
+        # Progress bars, prints, and so on are paused
         # inside of this context manager.
         with yuio.io.SuspendOutput() as o:
             # But you can manually bypass output suspension.

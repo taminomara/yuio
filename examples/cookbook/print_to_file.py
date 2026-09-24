@@ -3,7 +3,6 @@ import pathlib
 
 import yuio.app
 import yuio.io
-import yuio.term
 
 
 @yuio.app.app
@@ -17,14 +16,14 @@ def main(
     with contextlib.ExitStack() as closer:
         if output is None:
             # If output file is not given, print to stdout.
-            ch = yuio.io.MessageChannel(to_stdout=True)
+            ch = yuio.io.stdout
         else:
             # Otherwise, print to output.
             output_stream = closer.enter_context(open(output, "w", encoding="utf-8"))
+            # A `MessageChannel` over a file. Colors are off unless the user
+            # asks for them with `--color` or an environment variable.
             ch = yuio.io.MessageChannel(
-                # We can create `MessageChannel` for a file.
-                # Color support will be disabled.
-                term=yuio.term.get_term_from_stream(output_stream),
+                output_stream,
                 # We can also override formatting width and other options.
                 width=120,
             )
@@ -33,7 +32,7 @@ def main(
         result = yuio.io.Stack(
             yuio.io.Hr(),
             yuio.io.Format("Output = %#r", output),
-            yuio.io.Format("Term = %#+r", ch.make_repr_context().term),
+            yuio.io.Format("Term = %#+r", ch.term),
             yuio.io.Hr(),
         )
 

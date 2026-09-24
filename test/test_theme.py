@@ -673,7 +673,6 @@ class TestLoad:
         theme = yuio.theme.load(term)
 
         assert theme.progress_bar_width == 25
-        assert theme.separate_headings is False
         assert theme.fallback_width == 100
         assert theme.spinner_update_rate_ms == 100
         assert theme.get_color("red") == yuio.color.Color.fore_from_rgb(
@@ -692,7 +691,6 @@ class TestLoad:
         theme = yuio.theme.load(term)
 
         assert theme.progress_bar_width == 25
-        assert theme.separate_headings is False
         assert theme.fallback_width == 100
         assert theme.spinner_update_rate_ms == 100
         assert theme.get_color("red") == yuio.color.Color.fore_from_rgb(

@@ -7,6 +7,7 @@ import yuio
 import yuio.app
 import yuio.config
 import yuio.doc
+import yuio.term
 from yuio.app import App, CommandInfo, app, field, inline, positional
 
 from .conftest import RcCompare
@@ -579,6 +580,111 @@ class TestEdgeCases:
         with pytest.raises(SystemExit) as exc_info:
             main.run(["--unknown"])
         assert exc_info.value.code == 1
+
+
+@pytest.mark.parametrize(
+    ("option", "flag", "negative_flag", "abbreviation"),
+    [
+        (
+            yuio.app._ColorOption,
+            yuio.term._COLOR_FLAG,
+            yuio.term._NO_COLOR_FLAG,
+            "--colo",
+        ),
+        (
+            yuio.app._InteractiveOption,
+            yuio.term._INTERACTIVE_FLAG,
+            yuio.term._NO_INTERACTIVE_FLAG,
+            "--interact",
+        ),
+    ],
+    ids=["color", "interactive"],
+)
+class TestPreScannedFlags:
+    def test_recognized_flags_are_pinned(
+        self, option, flag, negative_flag, abbreviation
+    ):
+        assert option().flags == [flag, negative_flag]
+
+    def test_unrecognized_value_is_reported(
+        self, option, flag, negative_flag, abbreviation
+    ):
+        @app
+        def main():
+            pass
+
+        with pytest.raises(SystemExit) as exc_info:
+            main.run([f"{flag}=maybe"])
+        assert exc_info.value.code == 1
+
+    def test_following_token_is_not_consumed_as_a_value(
+        self, option, flag, negative_flag, abbreviation, results
+    ):
+        @app
+        def main(target: str = "<none>", /):
+            results["target"] = target
+
+        with pytest.raises(SystemExit) as exc_info:
+            main.run([flag, "false"])
+        assert exc_info.value.code == 0
+        assert results["target"] == "false"
+
+    def test_negative_flag_with_a_value_is_reported(
+        self, option, flag, negative_flag, abbreviation
+    ):
+        @app
+        def main():
+            pass
+
+        with pytest.raises(SystemExit) as exc_info:
+            main.run([f"{negative_flag}=true"])
+        assert exc_info.value.code == 1
+
+    # The `sys.argv` scan matches flag names literally, so abbreviations are rejected.
+    def test_abbreviated_flag_is_reported(
+        self, option, flag, negative_flag, abbreviation
+    ):
+        @app(allow_abbrev=True)
+        def main():
+            pass
+
+        with pytest.raises(SystemExit) as exc_info:
+            main.run([f"{abbreviation}=false"])
+        assert exc_info.value.code == 1
+
+
+class TestColorFlag:
+    @pytest.mark.parametrize("value", ["ansi256", "ansi_256", "ansitrue", "ansi_true"])
+    def test_alternate_ansi_spelling_is_accepted(self, value):
+        @app
+        def main():
+            pass
+
+        with pytest.raises(SystemExit) as exc_info:
+            main.run([f"--color={value}"])
+        assert exc_info.value.code == 0
+
+
+class TestInteractiveFlag:
+    # `ansi-256` is a color value, not an interactive one.
+    def test_color_level_is_reported(self):
+        @app
+        def main():
+            pass
+
+        with pytest.raises(SystemExit) as exc_info:
+            main.run(["--interactive=ansi-256"])
+        assert exc_info.value.code == 1
+
+    @pytest.mark.parametrize("value", sorted(yuio.term._INTERACTIVE_SETTINGS))
+    def test_every_scanned_spelling_is_accepted(self, value):
+        @app
+        def main():
+            pass
+
+        with pytest.raises(SystemExit) as exc_info:
+            main.run([f"--interactive={value}"])
+        assert exc_info.value.code == 0
 
 
 class TestListArguments:

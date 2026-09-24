@@ -11,7 +11,7 @@ def main():
     name = yuio.io.ask("What's your name?")
     greeting_type = yuio.io.ask[GreetingType](  # [2]_
         "What kind of greeting do you want?",
-        default=GreetingType.FORMAL,
+        default_interactive=GreetingType.FORMAL,
     )
 
     if greeting_type is GreetingType.FORMAL:

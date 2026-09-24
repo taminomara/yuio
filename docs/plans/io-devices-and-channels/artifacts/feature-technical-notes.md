@@ -13,28 +13,44 @@ Both notes describe grouping machinery that stays internal ([D17](decision-log.m
 
   Verified across the redirection shapes that matter: both standard streams attached to a terminal compare as one place; both redirected into a single file compare as one place; one redirected while the other stays on the terminal compare as two; and streams with no file descriptor compare as distinct, which is what the project's own test fixtures supply.
 
-  One platform question is accepted rather than closed. The comparison is applied to console handles as well as to files, and identity data for console handles is less reliable on Windows than for real files. The failure it would produce is that two channels on one console stop sharing layout state, costing a blank line rather than corrupting anything. It is verified by the Windows job in continuous integration rather than by a guard in the code, and that verification is only meaningful because a test asserts the console-sharing case specifically; the failure is a missing separator, not an error, so a suite without that test would pass on a broken platform. A short-circuit that treats two terminals as one place before comparing identity is the contained remedy if it fires.
+  **Correction, established during implementation.** This note previously recorded the Windows risk as identity data for console handles being unreliable, producing a false *split* — two channels on one console failing to share layout state, costing a blank line. That is the wrong direction, and the remedy it named does not address the real hazard.
+
+  What the platform actually does: CPython's `_Py_fstat_noraise` (`Python/fileutils.c`) zeroes the whole status struct, then returns early for any handle whose `GetFileType` is not `FILE_TYPE_DISK`, filling in only the mode. Device and inode stay at zero. The same-open-file test compares exactly those two fields, so on Windows **any two non-disk handles compare as the same place** — a false *merge*, not a false split. Measured contrast on Linux, where two unrelated pipes carry distinct pipefs inodes and correctly compare as different.
+
+  For consoles this is harmless: it produces the right answer for the wrong reason, since two console handles genuinely are one place. The hazard is pipes. A command redirecting the two standard streams to two *different* pipes groups correctly on Linux and macOS and falsely collapses into one destination on Windows, so headings and suspension would be shared across two unrelated consumers.
+
+  Real files are unaffected on every platform, which is the shape the shared-destination behaviour is specified around, so the behavioural commitments stand. The contained remedy is to treat two non-disk handles as distinct on Windows unless both are terminals — which subsumes the terminal short-circuit this note previously named, rather than replacing it. That remedy is implemented.
+
+  **Two residual Windows cases the remedy does not settle**, both raised in review, neither verifiable off Windows, and both belonging to the manual check. First, the CRT's terminal test means "character device", which is true of `NUL` and the serial ports as well as the console — so silencing one stream with `> NUL` while the other stays on the console would falsely merge, and output the user explicitly discarded would appear on screen. Second, one pipe carrying both streams is two handles that both fail the terminal test, so it falsely splits; that one costs a stray blank line, which is the failure class already accepted here. The first is the one that matters, and the remedy as written does not catch it.
 
   Channels the caller constructs never enter this comparison. Each owns its state, so two of them pointing at one place separate headings independently.
 - **Supports decisions:** D6, D8, D17, D27
 - **Driven by findings:** F9, F10, F11
 - **Referenced in spec:** Primary Flow, Edge Cases and Failure Modes
 
-## T2: Suspension and progress clearing are scoped to a destination
+## T2: Suspension covers the default channel's destination
 
-- **Context:** the spec commits to a prompt on a terminal not disturbing progress rendering on that same terminal, and to suspending output on one destination not suspending another (Edge Cases and Failure Modes; Coordinations). Whether that holds depends on what the suspension mechanism is scoped to.
+- **Context:** the spec commits to a prompt on a terminal not disturbing progress rendering on that same terminal, and to suspending output for a prompt not stalling a log file (Edge Cases and Failure Modes; Coordinations). Whether that holds depends on what the suspension mechanism is scoped to.
 - **Technical detail:** animated progress rendering draws by moving the cursor relative to its own last output, so anything else written to the same place in between corrupts the display. The existing mechanism prevents this by pausing all coordinated output while a rich prompt or widget is on screen, then replaying it afterwards.
 
-  That pause is currently process-wide, which produces two wrong outcomes once destinations can differ: a prompt on the terminal needlessly stalls messages headed for a log file, and progress rendering is cleared on destinations that were never going to be overwritten.
+  That pause is currently process-wide, which produces one wrong outcome once destinations can differ: a prompt on the terminal needlessly stalls messages headed for a log file.
 
-  Scoping the pause to the destination makes both correct, because the corruption being prevented is a property of a shared screen. Two channels aimed at one terminal must share the pause; a channel aimed at a file must not participate. T1 supplies the grouping.
+  Suspension therefore covers exactly one destination, the default channel's, and a write is held only when it is headed there. **D29 is what makes that sufficient**: progress renders on the default channel's destination and nowhere else, so no other destination has anything a pause would protect. D29 states the consequence directly — a redirected default channel means nothing is rendering to interrupt.
 
-  The same scoping applies at the subprocess boundary. When a child process inherits the terminal, the suspension covers the destination the child inherits and not unrelated ones.
+  Nothing is grouped for this. T1's comparison exists for layout state among the built-ins and is not consulted here.
+
+  **Accepted, and deferred to a separate feature.** When the default channel is redirected, the suspender is counter-intuitive: it pauses the redirected stream, where nothing is rendering, and leaves the terminal — which a prompt may well be using — unpaused. That follows from tying both progress and suspension to the default channel, and it is the honest consequence of D29's ownership argument rather than an oversight. It is accepted as-is for this feature; the question of what a suspender should do for a redirected default channel is its own design problem and gets its own plan. Reviewers should not raise it against this work.
+
+  What counts as reaching that place is asymmetric, deliberately. The built-in streams were compared by T1's same-open-file test at setup, so the two standard streams both qualify whenever they share one open file — the ordinary terminal case, which means `to_stdout=` output is held alongside `to_stderr=`. A stream the caller supplies is compared by object identity only, because nothing grouped it. So a channel built on a *second handle* onto the terminal the default channel uses is not held, and can write into a live prompt. That is accepted: the caller aimed a second handle at a screen the library was already using, D6 already declines to make that case coherent, and doing better would mean a same-open-file test on the message path — a syscall per write for a case D6 has priced at a blank line. A channel built on the *same* stream object is held.
+
+  One further consequence is accepted rather than solved: a subprocess that inherits both standard streams is covered only for the one that is the default channel's destination.
 
   The mechanism has a known gap this feature does not close: it covers only output going through yuio's own coordinated path. Writes made directly to a wrapped stream by unrelated code are outside it unless stream wrapping is enabled, which is not the default outside the application layer.
-- **Supports decisions:** D8, D17
+- **Supports decisions:** D8, D17, D29
 - **Driven by findings:** F2, F14, F20
 - **Referenced in spec:** Edge Cases and Failure Modes, Coordinations
+
+  **Correction, established during implementation.** This note previously said "two channels aimed at one terminal must share the pause", and an implementation built a per-place registry to satisfy it — weak references, pruning, and a second internal type. That sentence predates D29. Once progress renders only on the default channel's destination, a pause anywhere else guards a widget that cannot exist, and D17 had already confined grouping to the built-ins. The registry answered a question nothing asks and was removed.
 
 ## T3: Lazy module attributes must stay visible to type checkers
 

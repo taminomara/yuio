@@ -128,7 +128,7 @@ Message decorations
 
 .. literalinclude:: /../../examples/docs/themes_message_decorations.py
     :language: python
-    :lines: 5-14
+    :lines: 5-13
 
 .. vhs-inline::
     :width: 480
