@@ -25,6 +25,8 @@ However, you can get a :class:`Term` object by using :func:`get_term_from_stream
 
 .. autofunction:: get_term_from_stream
 
+.. autofunction:: get_interactive_term_from_streams
+
 .. autofunction:: get_tty
 
 .. autofunction:: get_tty_ostream
@@ -100,6 +102,7 @@ __all__ = [
     "TerminalTheme",
     "detect_ci",
     "detect_ci_color_support",
+    "get_interactive_term_from_streams",
     "get_term_from_stream",
     "get_tty",
     "get_tty_istream",
@@ -110,21 +113,13 @@ __all__ = [
 
 T = _t.TypeVar("T")
 
-# Reentrant: resolving color policy enables VT processing, which opens the tty,
-# and both take this lock.
+# Reentrant: enabling VT processing opens the tty, and both take this lock.
 _LOCK = threading.RLock()
 
 # Each `_*_PERFORMED` flag is set after the globals it guards are assigned.
 _TTY_SETUP_PERFORMED: bool = False
 _TTY_OSTREAM: _t.TextIO | None = None
 _TTY_ISTREAM: _t.TextIO | None = None
-
-_COLOR_POLICY_PERFORMED: bool = False
-_EXPLICIT_COLOR_SUPPORT: ColorSupport | bool | None = None
-_COLOR_SUPPORT: ColorSupport = ColorSupport.NONE
-
-_INTERACTIVE_POLICY_PERFORMED: bool = False
-_EXPLICIT_INTERACTIVE: bool | None = None
 
 _TERMINAL_THEME_PERFORMED: bool = False
 _TERMINAL_THEME: TerminalTheme | None = None
@@ -529,7 +524,9 @@ def detect_ci_color_support() -> ColorSupport:
         return ColorSupport.NONE
 
 
-def get_tty() -> InteractiveTerm | None:
+def get_tty(
+    *, color_support: ColorSupport | bool | None = None
+) -> InteractiveTerm | None:
     """
     Query info about TTY.
 
@@ -538,6 +535,12 @@ def get_tty() -> InteractiveTerm | None:
 
     Returns :data:`None` if either side of the TTY can't be opened, or if the two sides
     are different devices.
+
+    :param color_support:
+        colour setting to apply: :data:`None` resolves it from ``NO_COLOR``,
+        ``FORCE_COLOR``, ``TERM`` and ``COLORTERM``; :data:`True`, :data:`False`
+        or a :class:`ColorSupport` is the program's own decision, for example
+        from a ``--color`` flag.
 
     .. note::
 
@@ -554,7 +557,13 @@ def get_tty() -> InteractiveTerm | None:
         return None
     if not _same_device(_TTY_OSTREAM, _TTY_ISTREAM):
         return None
-    return get_term_from_stream(_TTY_OSTREAM, _TTY_ISTREAM, allow_env_overrides=True)
+    support = _resolve_term_support(color_support, _TTY_OSTREAM)
+    return get_interactive_term_from_streams(
+        _TTY_OSTREAM,
+        _TTY_ISTREAM,
+        color_support=support.color_support,
+        is_unicode=support.is_unicode,
+    )
 
 
 def get_tty_ostream() -> _t.TextIO | None:
@@ -579,8 +588,8 @@ def get_tty_istream() -> _t.TextIO | None:
     On Unix, this is a stream connected to ``/dev/tty``. On Windows, it is a stream
     connected to ``CONIN$``. Returns :data:`None` if there is no such stream.
 
-    Pass the result to :func:`get_term_from_stream` as ``istream`` to get its
-    capabilities.
+    Pass the result to :func:`get_interactive_term_from_streams` as ``istream``
+    to get its capabilities.
 
     """
 
@@ -588,70 +597,126 @@ def get_tty_istream() -> _t.TextIO | None:
     return _TTY_ISTREAM
 
 
-@_t.overload
-def get_term_from_stream(
-    ostream: _t.TextIO, /, *, allow_env_overrides: bool = False
-) -> Term: ...
-@_t.overload
-def get_term_from_stream(
-    ostream: _t.TextIO, istream: _t.TextIO, /, *, allow_env_overrides: bool = False
-) -> InteractiveTerm: ...
 def get_term_from_stream(
     ostream: _t.TextIO,
-    istream: _t.TextIO | None = None,
     /,
     *,
-    allow_env_overrides: bool = False,
+    color_support: ColorSupport | bool = ColorSupport.NONE,
+    is_unicode: bool | None = None,
 ) -> Term:
     """
-    Query info about a terminal attached to the given stream.
+    Describe the terminal attached to an output stream.
+
+    Nothing is read from the environment: the stream is plain unless you say
+    otherwise, because ``TERM`` describes the controlling terminal, not a
+    stream you were handed, and ``NO_COLOR`` and ``--color`` describe the
+    process, whose terminals :mod:`yuio.io` builds. On Windows, VT processing
+    is enabled for the console.
 
     :param ostream:
         output stream.
-    :param istream:
-        input stream. If given, the result is an :class:`InteractiveTerm`.
-    :param allow_env_overrides:
-        honor environment variables and CLI flags when determining capabilities
-        of streams.
+    :param color_support:
+        colour level to record: a :class:`ColorSupport`, :data:`True` for
+        :attr:`~ColorSupport.ANSI`, :data:`False` for none.
+    :param is_unicode:
+        whether the stream takes unicode. If not given, detected from the
+        stream's encoding.
 
     """
 
-    is_unicode = stream_is_unicode(ostream)
-
-    _prepare_color_policy()
-
+    if os.name == "nt":
+        _enable_vt_processing()
     ostream_is_tty = _ostream_is_tty(ostream)
     if ostream_is_tty:
         _prepare_terminal_theme()
+    return Term(
+        ostream,
+        color_support=_as_color_support(color_support),
+        ostream_is_tty=ostream_is_tty,
+        terminal_theme=_TERMINAL_THEME,
+        is_unicode=stream_is_unicode(ostream) if is_unicode is None else is_unicode,
+    )
 
-    if ostream_is_tty or (_EXPLICIT_COLOR_SUPPORT is not None and allow_env_overrides):
-        color_support = _COLOR_SUPPORT
-    else:
-        color_support = ColorSupport.NONE
 
-    if _env_flag_is_set("YUIO_FORCE_FULL_TERM_SUPPORT"):
-        # Set when recording docs demos.
-        color_support = ColorSupport.ANSI_TRUE
-        is_unicode = True
+def get_interactive_term_from_streams(
+    ostream: _t.TextIO,
+    istream: _t.TextIO,
+    /,
+    *,
+    color_support: ColorSupport | bool = ColorSupport.NONE,
+    is_unicode: bool | None = None,
+) -> InteractiveTerm:
+    """
+    Describe the terminal attached to a pair of streams. See
+    :func:`get_term_from_stream` for the arguments; this function also records
+    whether the two streams are one device.
 
-    if istream is None:
-        return Term(
-            ostream,
-            color_support=color_support,
-            ostream_is_tty=ostream_is_tty,
-            terminal_theme=_TERMINAL_THEME,
-            is_unicode=is_unicode,
-        )
+    """
+
+    term = get_term_from_stream(
+        ostream, color_support=color_support, is_unicode=is_unicode
+    )
     return InteractiveTerm(
         ostream,
         istream,
-        color_support=color_support,
-        ostream_is_tty=ostream_is_tty,
+        color_support=term.color_support,
+        ostream_is_tty=term.ostream_is_tty,
+        terminal_theme=term.terminal_theme,
+        is_unicode=term.is_unicode,
         istream_is_tty=_istream_is_tty(istream),
         is_same_device=_same_device(ostream, istream),
-        terminal_theme=_TERMINAL_THEME,
-        is_unicode=is_unicode,
     )
+
+
+class _TermSupport(_t.NamedTuple):
+    color_support: ColorSupport
+    is_unicode: bool | None
+
+
+def _resolve_term_support(
+    color_support: ColorSupport | bool | None, ostream: _t.TextIO, /
+) -> _TermSupport:
+    # `None` means "ask the environment"; a value is the `--color` flag or a
+    # caller's decision. Only the process's own terminals come through here.
+    if _env_flag_is_set("YUIO_FORCE_FULL_TERM_SUPPORT"):
+        # Set when recording docs demos.
+        return _TermSupport(ColorSupport.ANSI_TRUE, True)
+
+    if color_support is None:
+        if "NO_COLOR" in os.environ or "FORCE_NO_COLOR" in os.environ:
+            color_support = False
+        elif "FORCE_COLOR" in os.environ:
+            color_support = True
+
+    if color_support is False:
+        level = ColorSupport.NONE
+    elif color_support is True:
+        level = max(ColorSupport.ANSI, _detect_color_support_from_env())
+    elif color_support is None:
+        if not _ostream_is_tty(ostream):
+            return _TermSupport(ColorSupport.NONE, None)
+        level = _detect_color_support_from_env()
+    else:
+        level = color_support
+
+    # Always enable VT processing, but only raise a level we detected ourselves.
+    vt_processing = os.name == "nt" and _enable_vt_processing()
+    if vt_processing and (color_support is None or color_support is True):
+        level = ColorSupport.ANSI_TRUE
+
+    return _TermSupport(level, None)
+
+
+def _as_color_support(color_support: ColorSupport | bool) -> ColorSupport:
+    if color_support is True:
+        return ColorSupport.ANSI
+    if color_support is False:
+        return ColorSupport.NONE
+    if not isinstance(color_support, ColorSupport):
+        raise TypeError(
+            f"color_support must be a ColorSupport or a bool, got {color_support!r}"
+        )
+    return color_support
 
 
 def _prepare_tty() -> None:
@@ -664,53 +729,10 @@ def _prepare_tty() -> None:
                 _TTY_SETUP_PERFORMED = True
 
 
-def _prepare_color_policy() -> None:
-    global _COLOR_POLICY_PERFORMED, _EXPLICIT_COLOR_SUPPORT, _COLOR_SUPPORT
-
-    if not _COLOR_POLICY_PERFORMED:
-        with _LOCK:
-            if not _COLOR_POLICY_PERFORMED:
-                explicit = _detect_explicit_color_settings()
-                _EXPLICIT_COLOR_SUPPORT = explicit
-                _COLOR_SUPPORT = _resolve_color_support(explicit)
-                _COLOR_POLICY_PERFORMED = True
-
-
-def _resolve_color_support(explicit: ColorSupport | bool | None) -> ColorSupport:
-    if explicit is False:
-        return ColorSupport.NONE
-    elif explicit is True:
-        color_support = max(ColorSupport.ANSI, _detect_color_support_from_env())
-    elif explicit is None:
-        color_support = _detect_color_support_from_env()
-    else:
-        color_support = explicit
-
-    # Always enable VT processing, but only raise a level we detected ourselves.
-    vt_processing = os.name == "nt" and _enable_vt_processing()
-    if vt_processing and (explicit is None or explicit is True):
-        color_support = ColorSupport.ANSI_TRUE
-
-    return color_support
-
-
-def _explicit_interactive() -> bool | None:
-    global _INTERACTIVE_POLICY_PERFORMED, _EXPLICIT_INTERACTIVE
-
-    if not _INTERACTIVE_POLICY_PERFORMED:
-        with _LOCK:
-            if not _INTERACTIVE_POLICY_PERFORMED:
-                _EXPLICIT_INTERACTIVE = _detect_explicit_interactive_setting()
-                _INTERACTIVE_POLICY_PERFORMED = True
-
-    return _EXPLICIT_INTERACTIVE
-
-
 def _prepare_terminal_theme() -> None:
     global _TERMINAL_THEME_PERFORMED, _TERMINAL_THEME
 
     _prepare_tty()
-    _prepare_color_policy()
 
     if not _TERMINAL_THEME_PERFORMED:
         error: Exception | None = None
@@ -736,7 +758,7 @@ def _interrogate_terminal() -> TerminalTheme | None:
     if os.name == "nt" and not _enable_vt_processing():
         # Without VT processing, Windows prints the query as text.
         return None
-    if _COLOR_SUPPORT < ColorSupport.ANSI:
+    if _resolve_term_support(None, _TTY_OSTREAM).color_support < ColorSupport.ANSI:
         return None
     if not _is_foreground(_TTY_OSTREAM) or not _is_foreground(_TTY_ISTREAM):
         # We're not a foreground process, we won't be able to fetch colors.
@@ -928,96 +950,6 @@ def _query_term(ostream: _t.TextIO, istream: _t.TextIO, query: str) -> str | Non
         # Release the keyboard.
         ostream.write("\x1b[2i")
         ostream.flush()
-
-
-_COLOR_SETTINGS: dict[str, ColorSupport | bool] = {
-    "1": True,
-    "y": True,
-    "yes": True,
-    "true": True,
-    "0": False,
-    "n": False,
-    "no": False,
-    "false": False,
-    "ansi": ColorSupport.ANSI,
-    "ansi-256": ColorSupport.ANSI_256,
-    "ansi256": ColorSupport.ANSI_256,
-    "ansi_256": ColorSupport.ANSI_256,
-    "ansi-true": ColorSupport.ANSI_TRUE,
-    "ansitrue": ColorSupport.ANSI_TRUE,
-    "ansi_true": ColorSupport.ANSI_TRUE,
-}
-
-
-def _parse_color_setting(value: str) -> ColorSupport | bool | None:
-    return _COLOR_SETTINGS.get(value.casefold())
-
-
-# `yuio.app` registers these same flags, so both must agree.
-_COLOR_FLAG = "--color"
-_NO_COLOR_FLAG = "--no-color"
-_INTERACTIVE_FLAG = "--interactive"
-_NO_INTERACTIVE_FLAG = "--no-interactive"
-
-
-def _detect_explicit_color_settings() -> ColorSupport | bool | None:
-    color_support = None
-
-    if "FORCE_COLOR" in os.environ:
-        color_support = True
-
-    if "NO_COLOR" in os.environ or "FORCE_NO_COLOR" in os.environ:
-        color_support = False
-
-    # Can't use argparse: this runs before arguments are parsed.
-    for arg in sys.argv[1:]:
-        if arg == "--":
-            break
-        elif arg == _COLOR_FLAG:
-            color_support = True
-        elif arg == _NO_COLOR_FLAG:
-            color_support = False
-        elif arg.startswith(_COLOR_FLAG + "="):
-            value = _parse_color_setting(arg.split("=", maxsplit=1)[1])
-            if value is not None:
-                color_support = value
-
-    return color_support
-
-
-_INTERACTIVE_SETTINGS: dict[str, bool] = {
-    "1": True,
-    "y": True,
-    "yes": True,
-    "true": True,
-    "0": False,
-    "n": False,
-    "no": False,
-    "false": False,
-}
-
-
-def _parse_interactive_setting(value: str) -> bool | None:
-    return _INTERACTIVE_SETTINGS.get(value.casefold())
-
-
-def _detect_explicit_interactive_setting() -> bool | None:
-    interactive = None
-
-    # Can't use argparse: this runs before arguments are parsed.
-    for arg in sys.argv[1:]:
-        if arg == "--":
-            break
-        elif arg == _INTERACTIVE_FLAG:
-            interactive = True
-        elif arg == _NO_INTERACTIVE_FLAG:
-            interactive = False
-        elif arg.startswith(_INTERACTIVE_FLAG + "="):
-            value = _parse_interactive_setting(arg.split("=", maxsplit=1)[1])
-            if value is not None:
-                interactive = value
-
-    return interactive
 
 
 def _detect_color_support_from_env() -> ColorSupport:

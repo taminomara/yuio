@@ -293,8 +293,8 @@ class TestTermSplit:
             os.fdopen(os.dup(a.fileno()), "r+") as a_again,
             open(b_path, "r+") as b,
         ):
-            same = yuio.term.get_term_from_stream(a, a_again)
-            different = yuio.term.get_term_from_stream(a, b)
+            same = yuio.term.get_interactive_term_from_streams(a, a_again)
+            different = yuio.term.get_interactive_term_from_streams(a, b)
         assert same.is_same_device
         assert not different.is_same_device
 
@@ -307,7 +307,7 @@ class TestTermSplit:
             ostream,
             istream,
         ):
-            term = yuio.term.get_term_from_stream(ostream, istream)
+            term = yuio.term.get_interactive_term_from_streams(ostream, istream)
 
         assert term.ostream_is_tty is True
 
@@ -346,143 +346,6 @@ def test_detect_color_support_from_env(monkeypatch, env, os_name, has_wsl, expec
     )
 
     assert yuio.term._detect_color_support_from_env() == expected
-
-
-@pytest.mark.parametrize("value", ["TRUE", "Yes"])
-def test_parse_color_setting_enables_colors(value):
-    assert yuio.term._parse_color_setting(value) is True
-
-
-@pytest.mark.parametrize("value", ["FALSE", "No"])
-def test_parse_color_setting_disables_colors(value):
-    assert yuio.term._parse_color_setting(value) is False
-
-
-@pytest.mark.parametrize(
-    ("value", "expected"),
-    [
-        ("ansi", yuio.color.ColorSupport.ANSI),
-        ("ANSI", yuio.color.ColorSupport.ANSI),
-        ("ansi-256", yuio.color.ColorSupport.ANSI_256),
-        ("ansi256", yuio.color.ColorSupport.ANSI_256),
-        ("ansi_256", yuio.color.ColorSupport.ANSI_256),
-        ("Ansi-256", yuio.color.ColorSupport.ANSI_256),
-        ("ansi-true", yuio.color.ColorSupport.ANSI_TRUE),
-        ("ansitrue", yuio.color.ColorSupport.ANSI_TRUE),
-        ("ansi_true", yuio.color.ColorSupport.ANSI_TRUE),
-        ("Ansi-True", yuio.color.ColorSupport.ANSI_TRUE),
-    ],
-)
-def test_parse_color_setting_pins_an_exact_level(value, expected):
-    assert yuio.term._parse_color_setting(value) is expected
-
-
-@pytest.mark.parametrize(
-    "value",
-    [
-        "",
-        "ansi-1024",
-        "ansi-",
-        "a-n-s-i",
-        "ansi-2-5-6",
-        "--ansi",
-        "ansi 256",
-    ],
-)
-def test_parse_color_setting_rejects_unknown_values(value):
-    assert yuio.term._parse_color_setting(value) is None
-
-
-@pytest.mark.parametrize(
-    ("env", "argv", "expected"),
-    [
-        ({"FORCE_COLOR": "1"}, [], True),
-        ({"NO_COLOR": "1"}, [], False),
-        ({"FORCE_NO_COLOR": "1"}, [], False),
-        ({}, ["--color"], True),
-        ({}, ["--no-color"], False),
-        ({}, ["--color=yes"], True),
-        ({}, ["--color=true"], True),
-        ({}, ["--color=1"], True),
-        ({}, ["--colors=false"], None),
-        ({}, ["--color=no"], False),
-        ({}, ["--color=0"], False),
-        ({}, ["--color=ansi"], yuio.color.ColorSupport.ANSI),
-        ({}, ["--color=ansi256"], yuio.color.ColorSupport.ANSI_256),
-        ({}, ["--color=ansi-256"], yuio.color.ColorSupport.ANSI_256),
-        ({}, ["--color=ansi-true"], yuio.color.ColorSupport.ANSI_TRUE),
-        ({"FORCE_COLOR": "1"}, ["--no-color"], False),
-        ({"NO_COLOR": "1"}, ["--color=ansitrue"], yuio.color.ColorSupport.ANSI_TRUE),
-        ({}, ["--", "--color"], None),
-        ({}, ["--color=false", "--", "--color=true"], False),
-        ({}, ["--color", "false"], True),
-        ({}, ["--no-color", "true"], False),
-        ({}, ["--color=y"], True),
-        ({}, ["--color=n"], False),
-        ({}, ["--color=maybe"], None),
-        ({}, ["--color=t-r-u-e"], None),
-        ({}, ["--color=y_e_s"], None),
-        ({"NO_COLOR": "1"}, ["--color=maybe"], False),
-        ({}, [], None),
-    ],
-)
-def test_detect_explicit_color_settings(monkeypatch, env, argv, expected):
-    for var in ["FORCE_COLOR", "NO_COLOR", "FORCE_NO_COLOR"]:
-        monkeypatch.delenv(var, raising=False)
-
-    for k, v in env.items():
-        monkeypatch.setenv(k, v)
-
-    monkeypatch.setattr(sys, "argv", ["script.py"] + argv)
-
-    assert yuio.term._detect_explicit_color_settings() is expected
-
-
-@pytest.mark.parametrize("value", ["TRUE", "Yes"])
-def test_parse_interactive_setting_enables_questions(value):
-    assert yuio.term._parse_interactive_setting(value) is True
-
-
-@pytest.mark.parametrize("value", ["FALSE", "No"])
-def test_parse_interactive_setting_disables_questions(value):
-    assert yuio.term._parse_interactive_setting(value) is False
-
-
-@pytest.mark.parametrize("value", ["", "ansi", "--yes", "yes no"])
-def test_parse_interactive_setting_rejects_unknown_values(value):
-    assert yuio.term._parse_interactive_setting(value) is None
-
-
-@pytest.mark.parametrize(
-    ("argv", "expected"),
-    [
-        ([], None),
-        (["--interactive"], True),
-        (["--no-interactive"], False),
-        (["--interactive=1"], True),
-        (["--interactive=y"], True),
-        (["--interactive=yes"], True),
-        (["--interactive=true"], True),
-        (["--interactive=0"], False),
-        (["--interactive=n"], False),
-        (["--interactive=no"], False),
-        (["--interactive=false"], False),
-        (["--interactive=TRUE"], True),
-        (["--no-interactive", "--interactive"], True),
-        (["--interactive", "--no-interactive"], False),
-        (["--interactive=maybe"], None),
-        (["--no-interactive", "--interactive=maybe"], False),
-        # The next token is not a value; only `=` joins one.
-        (["--interactive", "false"], True),
-        (["--no-interactive", "true"], False),
-        (["--", "--interactive"], None),
-        (["--interactive", "--", "--no-interactive"], True),
-    ],
-)
-def test_detect_explicit_interactive_setting(monkeypatch, argv, expected):
-    monkeypatch.setattr(sys, "argv", ["script.py"] + argv)
-
-    assert yuio.term._detect_explicit_interactive_setting() is expected
 
 
 @pytest.mark.no_io_setup
@@ -653,31 +516,194 @@ class TestSameDevice:
             assert yuio.term._same_device(a, b) is False
 
 
-@pytest.mark.no_io_setup
-class TestColorSupportFromStream:
-    def test_a_terminal_stream_reports_the_color_support_the_environment_implies(
+_COLOR_ENV = (
+    "FORCE_COLOR",
+    "NO_COLOR",
+    "FORCE_NO_COLOR",
+    "TERM",
+    "COLORTERM",
+    "YUIO_FORCE_FULL_TERM_SUPPORT",
+)
+
+
+@pytest.fixture
+def clean_color_env(monkeypatch: pytest.MonkeyPatch):
+    for name in _COLOR_ENV:
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(yuio.term, "_IN_CI", False)
+
+
+@pytest.mark.usefixtures("clean_color_env")
+class TestResolveTermSupport:
+    @pytest.mark.parametrize(
+        ("env", "flag", "is_tty", "expected"),
+        [
+            ({}, None, True, yuio.color.ColorSupport.NONE),
+            ({"COLORTERM": "truecolor"}, None, True, yuio.color.ColorSupport.ANSI_TRUE),
+            ({"COLORTERM": "truecolor"}, None, False, yuio.color.ColorSupport.NONE),
+            (
+                {"NO_COLOR": "1", "COLORTERM": "truecolor"},
+                None,
+                True,
+                yuio.color.ColorSupport.NONE,
+            ),
+            ({"FORCE_NO_COLOR": "1"}, None, True, yuio.color.ColorSupport.NONE),
+            ({"FORCE_COLOR": "1"}, None, False, yuio.color.ColorSupport.ANSI),
+            (
+                {"FORCE_COLOR": "1", "COLORTERM": "truecolor"},
+                None,
+                False,
+                yuio.color.ColorSupport.ANSI_TRUE,
+            ),
+            (
+                {"NO_COLOR": "1", "FORCE_COLOR": "1"},
+                None,
+                True,
+                yuio.color.ColorSupport.NONE,
+            ),
+            ({}, True, False, yuio.color.ColorSupport.ANSI),
+            (
+                {"COLORTERM": "truecolor"},
+                True,
+                False,
+                yuio.color.ColorSupport.ANSI_TRUE,
+            ),
+            ({"COLORTERM": "truecolor"}, False, True, yuio.color.ColorSupport.NONE),
+            ({"NO_COLOR": "1"}, True, True, yuio.color.ColorSupport.ANSI),
+            ({"FORCE_COLOR": "1"}, False, True, yuio.color.ColorSupport.NONE),
+            (
+                {"COLORTERM": "truecolor"},
+                yuio.color.ColorSupport.ANSI_256,
+                True,
+                yuio.color.ColorSupport.ANSI_256,
+            ),
+            (
+                {"NO_COLOR": "1"},
+                yuio.color.ColorSupport.ANSI_TRUE,
+                False,
+                yuio.color.ColorSupport.ANSI_TRUE,
+            ),
+        ],
+    )
+    def test_the_table(self, env, flag, is_tty, expected):
+        with mock_term_io(o_tty=is_tty, env=env) as (ostream, _):
+            support = yuio.term._resolve_term_support(flag, ostream)
+
+        assert support.color_support is expected
+        assert support.is_unicode is None
+
+    @pytest.mark.parametrize("flag", [None, True, False, yuio.color.ColorSupport.ANSI])
+    def test_full_term_support_wins_over_everything(self, flag):
+        env = {"YUIO_FORCE_FULL_TERM_SUPPORT": "1", "NO_COLOR": "1"}
+        with mock_term_io(o_tty=False, env=env) as (ostream, _):
+            support = yuio.term._resolve_term_support(flag, ostream)
+
+        assert support.color_support is yuio.color.ColorSupport.ANSI_TRUE
+        assert support.is_unicode is True
+
+    def test_a_falsy_full_term_support_is_not_set(self):
+        env = {"YUIO_FORCE_FULL_TERM_SUPPORT": "0"}
+        with mock_term_io(o_tty=False, env=env) as (ostream, _):
+            support = yuio.term._resolve_term_support(None, ostream)
+
+        assert support.color_support is yuio.color.ColorSupport.NONE
+        assert support.is_unicode is None
+
+    def test_nothing_is_cached_between_calls(self, monkeypatch: pytest.MonkeyPatch):
+        with mock_term_io(o_tty=True) as (ostream, _):
+            first = yuio.term._resolve_term_support(None, ostream)
+            monkeypatch.setenv("COLORTERM", "truecolor")
+            second = yuio.term._resolve_term_support(None, ostream)
+
+        assert first.color_support is yuio.color.ColorSupport.NONE
+        assert second.color_support is yuio.color.ColorSupport.ANSI_TRUE
+
+
+@pytest.mark.usefixtures("clean_color_env")
+class TestStreamConstructorsReadNoEnvironment:
+    def test_a_terminal_stream_is_plain_by_default(self):
+        env = {"COLORTERM": "truecolor", "FORCE_COLOR": "1"}
+        with mock_term_io(o_tty=True, env=env) as (ostream, istream):
+            term = yuio.term.get_term_from_stream(ostream)
+            iterm = yuio.term.get_interactive_term_from_streams(ostream, istream)
+
+        assert term.color_support is yuio.color.ColorSupport.NONE
+        assert iterm.color_support is yuio.color.ColorSupport.NONE
+        assert term.ostream_is_tty is True
+
+    def test_true_is_ansi_and_false_is_none(self):
+        stream = io.StringIO()
+        assert (
+            yuio.term.get_term_from_stream(stream, color_support=True).color_support
+            is yuio.color.ColorSupport.ANSI
+        )
+        assert (
+            yuio.term.get_term_from_stream(stream, color_support=False).color_support
+            is yuio.color.ColorSupport.NONE
+        )
+
+    def test_a_level_is_used_as_given(self):
+        term = yuio.term.get_term_from_stream(
+            io.StringIO(), color_support=yuio.color.ColorSupport.ANSI_256
+        )
+        assert term.color_support is yuio.color.ColorSupport.ANSI_256
+
+    def test_full_term_support_does_not_reach_an_arbitrary_stream(
         self, monkeypatch: pytest.MonkeyPatch
     ):
-        # Otherwise `get_term_from_stream` opens the real controlling terminal.
-        monkeypatch.setattr(yuio.term, "_TTY_SETUP_PERFORMED", True)
+        monkeypatch.setenv("YUIO_FORCE_FULL_TERM_SUPPORT", "1")
+        stream = io.TextIOWrapper(io.BytesIO(), encoding="ascii")
 
-        with mock_term_io(o_tty=True, env={"COLORTERM": "truecolor"}) as (
-            ostream,
-            istream,
-        ):
-            term = yuio.term.get_term_from_stream(ostream, istream)
+        term = yuio.term.get_term_from_stream(stream)
 
-        assert term.color_support is yuio.color.ColorSupport.ANSI_TRUE
+        assert term.color_support is yuio.color.ColorSupport.NONE
+        assert term.is_unicode is False
 
-    def test_a_non_terminal_stream_reports_color_support_forced_by_the_environment(
-        self,
+    def test_unicode_is_detected_unless_stated(self):
+        stream = io.TextIOWrapper(io.BytesIO(), encoding="ascii")
+        assert yuio.term.get_term_from_stream(stream).is_unicode is False
+        assert (
+            yuio.term.get_term_from_stream(stream, is_unicode=True).is_unicode is True
+        )
+
+    def test_none_is_not_a_color_level_here(self):
+        with pytest.raises((TypeError, ValueError)):
+            yuio.term.get_term_from_stream(io.StringIO(), color_support=None)  # type: ignore
+
+
+@pytest.mark.usefixtures("clean_color_env")
+class TestGetTtyColor:
+    @pytest.fixture(autouse=True)
+    def a_tty(self, monkeypatch: pytest.MonkeyPatch, tmp_path):
+        path = tmp_path / "tty"
+        path.write_text("")
+        with open(path, "r+") as handle:
+            monkeypatch.setattr(yuio.term, "_TTY_SETUP_PERFORMED", True)
+            monkeypatch.setattr(yuio.term, "_TTY_OSTREAM", handle)
+            monkeypatch.setattr(yuio.term, "_TTY_ISTREAM", handle)
+            monkeypatch.setattr(yuio.term, "_ostream_is_tty", lambda *_: True)
+            monkeypatch.setattr(yuio.term, "_istream_is_tty", lambda *_: True)
+            yield
+
+    def test_a_bare_get_tty_reads_the_environment(
+        self, monkeypatch: pytest.MonkeyPatch
     ):
-        with mock_term_io(o_tty=False, env={"FORCE_COLOR": "1"}) as (ostream, istream):
-            term = yuio.term.get_term_from_stream(
-                ostream, istream, allow_env_overrides=True
-            )
+        monkeypatch.setenv("COLORTERM", "truecolor")
+        tty = yuio.term.get_tty()
+        assert tty is not None
+        assert tty.color_support is yuio.color.ColorSupport.ANSI_TRUE
+        assert tty.is_same_device is True
 
-        assert term.color_support is yuio.color.ColorSupport.ANSI
+    def test_the_flag_reaches_get_tty_only_as_an_argument(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        monkeypatch.setenv("COLORTERM", "truecolor")
+        monkeypatch.setattr("sys.argv", ["prog", "--no-color"])
+        assert yuio.term.get_tty().color_support is yuio.color.ColorSupport.ANSI_TRUE  # type: ignore
+        assert (
+            yuio.term.get_tty(color_support=False).color_support  # type: ignore
+            is yuio.color.ColorSupport.NONE
+        )
 
 
 @pytest.mark.parametrize(
@@ -752,54 +778,6 @@ class TestCiDetectionReadsValues:
         assert yuio.term.detect_ci_color_support() is yuio.color.ColorSupport.ANSI
 
 
-class TestForcedFullTermSupport:
-    def test_forcing_full_support_raises_capabilities_but_not_the_tty_flags(
-        self, monkeypatch: pytest.MonkeyPatch
-    ):
-        monkeypatch.setenv("YUIO_FORCE_FULL_TERM_SUPPORT", "1")
-        stream = io.TextIOWrapper(io.BytesIO(), encoding="ascii")
-
-        term = yuio.term.get_term_from_stream(stream, stream, allow_env_overrides=True)
-
-        assert term.color_support is yuio.color.ColorSupport.ANSI_TRUE
-        assert term.is_unicode is True
-        assert term.ostream_is_tty is False
-        assert term.istream_is_tty is False
-
-    def test_forcing_full_support_answers_to_a_value_too(
-        self, monkeypatch: pytest.MonkeyPatch
-    ):
-        monkeypatch.setenv("YUIO_FORCE_FULL_TERM_SUPPORT", "0")
-        stream = io.TextIOWrapper(io.BytesIO(), encoding="ascii")
-
-        term = yuio.term.get_term_from_stream(stream, stream, allow_env_overrides=True)
-
-        assert term.color_support is yuio.color.ColorSupport.NONE
-        assert term.is_unicode is False
-
-    def test_forcing_full_support_needs_no_input_stream(
-        self, monkeypatch: pytest.MonkeyPatch
-    ):
-        monkeypatch.setenv("YUIO_FORCE_FULL_TERM_SUPPORT", "1")
-        stream = io.TextIOWrapper(io.BytesIO(), encoding="ascii")
-
-        term = yuio.term.get_term_from_stream(stream, allow_env_overrides=True)
-
-        assert term.color_support is yuio.color.ColorSupport.ANSI_TRUE
-        assert term.is_unicode is True
-
-    def test_forcing_full_support_applies_without_env_overrides(
-        self, monkeypatch: pytest.MonkeyPatch
-    ):
-        monkeypatch.setenv("YUIO_FORCE_FULL_TERM_SUPPORT", "1")
-        stream = io.TextIOWrapper(io.BytesIO(), encoding="ascii")
-
-        term = yuio.term.get_term_from_stream(stream, stream)
-
-        assert term.color_support is yuio.color.ColorSupport.ANSI_TRUE
-        assert term.is_unicode is True
-
-
 class _TerminalResolvingHandler(logging.Handler):
     # Stands in for `yuio.io.Handler`, which takes `_LOCK` to place a record.
     def __init__(self):
@@ -832,10 +810,9 @@ class TestInterrogationFailure:
         monkeypatch.setattr(yuio.term, "_TTY_SETUP_PERFORMED", True)
         monkeypatch.setattr(yuio.term, "_TTY_OSTREAM", ostream)
         monkeypatch.setattr(yuio.term, "_TTY_ISTREAM", istream)
-        monkeypatch.setattr(yuio.term, "_COLOR_POLICY_PERFORMED", True)
-        monkeypatch.setattr(
-            yuio.term, "_COLOR_SUPPORT", yuio.color.ColorSupport.ANSI_TRUE
-        )
+        monkeypatch.delenv("NO_COLOR", raising=False)
+        monkeypatch.delenv("FORCE_NO_COLOR", raising=False)
+        monkeypatch.setenv("COLORTERM", "truecolor")
         monkeypatch.setattr(yuio.term, "detect_ci", lambda: False)
         monkeypatch.setattr(yuio.term, "_is_foreground", lambda *_, **__: True)
         monkeypatch.setattr(yuio.term, "_stream_is_tty", lambda *_, **__: True)
@@ -988,8 +965,6 @@ class TestPublicationOrder:
         # Guards against the search silently finding nothing.
         assert checked == {
             "_prepare_tty",
-            "_prepare_color_policy",
-            "_explicit_interactive",
             "_prepare_terminal_theme",
             "_enable_vt_processing",
         }

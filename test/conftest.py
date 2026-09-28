@@ -302,11 +302,6 @@ def _reset_terminal_resolution():
     yuio.term._TTY_SETUP_PERFORMED = False
     yuio.term._TTY_OSTREAM = None
     yuio.term._TTY_ISTREAM = None
-    yuio.term._COLOR_POLICY_PERFORMED = False
-    yuio.term._EXPLICIT_COLOR_SUPPORT = None
-    yuio.term._COLOR_SUPPORT = yuio.color.ColorSupport.NONE
-    yuio.term._INTERACTIVE_POLICY_PERFORMED = False
-    yuio.term._EXPLICIT_INTERACTIVE = None
     yuio.term._TERMINAL_THEME_PERFORMED = False
     yuio.term._TERMINAL_THEME = None
     yuio.term._VT_PROCESSING_PERFORMED = False
@@ -328,12 +323,10 @@ def _install_io_state(
     prev = yuio.io._ORIG_STDOUT, yuio.io._ORIG_STDERR
     yuio.io._ORIG_STDOUT, yuio.io._ORIG_STDERR = stdout, stderr
     try:
-        err_term = term or yuio.term.get_term_from_stream(
-            stderr, sys.stdin, allow_env_overrides=True
+        err_term = term or yuio.term.get_interactive_term_from_streams(
+            stderr, sys.stdin
         )
-        out_term = yuio.term.get_term_from_stream(
-            stdout, sys.stdin, allow_env_overrides=True
-        )
+        out_term = yuio.term.get_interactive_term_from_streams(stdout, sys.stdin)
         output = yuio.io._Output(
             err_term,
             theme if theme is not None else yuio.theme.load(err_term),
@@ -373,20 +366,11 @@ def setup_io(
         return
 
     assert yuio.term._TTY_SETUP_PERFORMED is False, "previous test didn't clean up"
-    assert yuio.term._COLOR_POLICY_PERFORMED is False, "previous test didn't clean up"
-    assert yuio.term._INTERACTIVE_POLICY_PERFORMED is False, (
-        "previous test didn't clean up"
-    )
     assert yuio.term._TERMINAL_THEME_PERFORMED is False, "previous test didn't clean up"
     assert yuio.term._VT_PROCESSING_PERFORMED is False, "previous test didn't clean up"
     assert yuio.term._TTY_OSTREAM is None, "previous test didn't clean up"
     assert yuio.term._TTY_ISTREAM is None, "previous test didn't clean up"
     assert yuio.term._TERMINAL_THEME is None, "previous test didn't clean up"
-    assert yuio.term._EXPLICIT_COLOR_SUPPORT is None, "previous test didn't clean up"
-    assert yuio.term._COLOR_SUPPORT is yuio.color.ColorSupport.NONE, (
-        "previous test didn't clean up"
-    )
-    assert yuio.term._EXPLICIT_INTERACTIVE is None, "previous test didn't clean up"
     assert yuio.io._PROMPT_STATE is None, "previous test didn't clean up"
     assert yuio.io._STREAMS_WRAPPED is False, "previous test didn't clean up"
     assert yuio.io._OUTPUT is None, "previous test didn't clean up"
@@ -410,11 +394,6 @@ def setup_io(
         yuio.term._TTY_OSTREAM = term.ostream
         yuio.term._TTY_ISTREAM = term.istream
         yuio.term._TTY_SETUP_PERFORMED = True
-        yuio.term._EXPLICIT_COLOR_SUPPORT = None
-        yuio.term._COLOR_SUPPORT = term.color_support
-        yuio.term._COLOR_POLICY_PERFORMED = True
-        yuio.term._EXPLICIT_INTERACTIVE = None
-        yuio.term._INTERACTIVE_POLICY_PERFORMED = True
         yuio.term._TERMINAL_THEME = None
         yuio.term._TERMINAL_THEME_PERFORMED = True
 
