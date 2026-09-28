@@ -213,7 +213,7 @@ class Formatter:
         return self._ctx
 
     @property
-    def width(self):
+    def width(self) -> int | None:
         return self._ctx.width
 
     def format(self, node: AstBase, /) -> list[yuio.string.ColorizedString]:

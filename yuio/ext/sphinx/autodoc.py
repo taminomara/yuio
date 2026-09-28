@@ -427,7 +427,7 @@ class AutodocUtilsMixin(CliContextManagerMixin):
 
     def make_repr_ctx(self) -> yuio.string.ReprContext:
         ctx = yuio.string.ReprContext.make_dummy()
-        ctx.width = 10000  # made a no wrapping, boss...
+        ctx.width = None
         return ctx
 
     def make_name(self, obj: object) -> str:

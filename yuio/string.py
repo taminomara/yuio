@@ -1105,7 +1105,7 @@ class ColorizedString:
 
     def wrap(
         self,
-        width: int,
+        width: int | None,
         /,
         *,
         preserve_spaces: bool = False,
@@ -1120,8 +1120,8 @@ class ColorizedString:
         Wrap a long line of text into multiple lines.
 
         :param width:
-            desired wrapping width. Values below ``1`` aren't clamped,
-            and wrapping still terminates.
+            desired wrapping width, or :data:`None` to only break on newlines.
+            Values below ``1`` aren't clamped, and wrapping still terminates.
         :param preserve_spaces:
             if set to :data:`True`, all spaces are preserved.
             Otherwise, consecutive spaces are collapsed into a single space.
@@ -1169,6 +1169,10 @@ class ColorizedString:
             a list of individual lines without newline characters at the end.
 
         """
+
+        if width is None:
+            # No line is ever too long.
+            width = sys.maxsize
 
         return _TextWrapper(
             width,
@@ -2246,8 +2250,8 @@ class ReprContext:
         are not rendered. Default is ``5``.
     :param width:
         maximum width of the content, used when wrapping text, rendering markdown,
-        or rendering horizontal rulers. If not given, defaults
-        to :attr:`Theme.fallback_width <yuio.theme.Theme.fallback_width>`.
+        or rendering horizontal rulers. :data:`None`, the default,
+        disables wrapping.
 
     .. _rich repr protocol: https://rich.readthedocs.io/en/stable/pretty.html#rich-repr-protocol
 
@@ -2294,9 +2298,10 @@ class ReprContext:
 
         """
 
-        self.width: int = max(width or theme.fallback_width, 1)
+        self.width: int | None = None if width is None else max(width, 1)
         """
-        Maximum width of the content, used when wrapping text or rendering markdown.
+        Maximum width of the content, used when wrapping text or rendering
+        markdown. :data:`None` disables wrapping.
 
         """
 
@@ -2314,13 +2319,14 @@ class ReprContext:
     @staticmethod
     def make_dummy(is_unicode: bool = True) -> ReprContext:
         """
-        Make a dummy repr context with default settings.
+        Make a dummy repr context with default settings and width 80.
 
         """
 
         return ReprContext(
             term=yuio.term.Term.make_dummy(is_unicode=is_unicode),
             theme=yuio.theme.Theme(),
+            width=80,
         )
 
     def get_color(self, paths: str, /) -> yuio.color.Color:
@@ -2413,7 +2419,7 @@ class ReprContext:
         *,
         multiline: bool | None = None,
         highlighted: bool | None = None,
-        width: int | None = None,
+        width: int | None | yuio.Missing = yuio.MISSING,
         max_depth: int | None = None,
     ) -> ColorizedString:
         """
@@ -2426,7 +2432,8 @@ class ReprContext:
         :param highlighted:
             if given, overrides settings passed to :class:`ReprContext` for this call.
         :param width:
-            if given, overrides settings passed to :class:`ReprContext` for this call.
+            if given, overrides the width for this call;
+            :data:`None` disables wrapping.
         :param max_depth:
             if given, overrides settings passed to :class:`ReprContext` for this call.
         :returns:
@@ -2454,7 +2461,7 @@ class ReprContext:
         *,
         multiline: bool | None = None,
         highlighted: bool | None = None,
-        width: int | None = None,
+        width: int | None | yuio.Missing = yuio.MISSING,
         max_depth: int | None = None,
     ) -> ColorizedString:
         """
@@ -2467,7 +2474,8 @@ class ReprContext:
         :param highlighted:
             if given, overrides settings passed to :class:`ReprContext` for this call.
         :param width:
-            if given, overrides settings passed to :class:`ReprContext` for this call.
+            if given, overrides the width for this call;
+            :data:`None` disables wrapping.
         :param max_depth:
             if given, overrides settings passed to :class:`ReprContext` for this call.
         :returns:
@@ -2497,7 +2505,7 @@ class ReprContext:
         *,
         multiline: bool | None = None,
         highlighted: bool | None = None,
-        width: int | None = None,
+        width: int | None | yuio.Missing = yuio.MISSING,
         max_depth: int | None = None,
     ):
         """
@@ -2521,7 +2529,8 @@ class ReprContext:
         :param highlighted:
             if given, overrides settings passed to :class:`ReprContext` for this call.
         :param width:
-            if given, overrides settings passed to :class:`ReprContext` for this call.
+            if given, overrides the width for this call;
+            :data:`None` disables wrapping.
         :param max_depth:
             if given, overrides settings passed to :class:`ReprContext` for this call.
         :returns:
@@ -2707,7 +2716,7 @@ class ReprContext:
         *,
         multiline: bool | None = None,
         highlighted: bool | None = None,
-        width: int | None = None,
+        width: int | None | yuio.Missing = yuio.MISSING,
         max_depth: int | None = None,
     ):
         """
@@ -2718,7 +2727,8 @@ class ReprContext:
         :param highlighted:
             if given, overrides settings passed to :class:`ReprContext` for this call.
         :param width:
-            if given, overrides settings passed to :class:`ReprContext` for this call.
+            if given, overrides the width for this call;
+            :data:`None` disables wrapping.
         :param max_depth:
             if given, overrides settings passed to :class:`ReprContext` for this call.
         :returns:
@@ -2736,7 +2746,13 @@ class ReprContext:
         )
         old_width, self.width = (
             self.width,
-            (self.width if width is None else max(width, 1)),
+            (
+                self.width
+                if width is yuio.MISSING
+                else None
+                if width is None
+                else max(width, 1)
+            ),
         )
         old_max_depth, self.max_depth = (
             self.max_depth,
@@ -2756,7 +2772,7 @@ class ReprContext:
         value: _t.Any,
         multiline: bool | None,
         highlighted: bool | None,
-        width: int | None,
+        width: int | None | yuio.Missing,
         max_depth: int | None,
         use_str: bool,
     ) -> ColorizedString:
@@ -3592,7 +3608,7 @@ class Indent(_StrBase):
             continuation_indent = ColorizedString(self._continuation_indent)
 
         indent_width = max(indent.width, continuation_indent.width)
-        width = max(1, ctx.width - indent_width)
+        width = None if ctx.width is None else max(1, ctx.width - indent_width)
 
         return ctx.str(self._msg, width=width).indent(indent, continuation_indent)
 
@@ -3608,7 +3624,8 @@ class Md(_StrBase):
     :param md:
         text to format.
     :param width:
-        if given, overrides settings passed to :class:`ReprContext` for this call.
+        if given, overrides the width from the context; :data:`None` disables
+        wrapping.
     :param dedent:
         whether to remove leading indent from text.
     :param allow_headings:
@@ -3621,12 +3638,12 @@ class Md(_StrBase):
         md: str,
         /,
         *,
-        width: int | None = None,
+        width: int | None | yuio.Missing = yuio.MISSING,
         dedent: bool = True,
         allow_headings: bool = True,
     ):
         self._md: str = md
-        self._width: int | None = width
+        self._width: int | None | yuio.Missing = width
         self._dedent: bool = dedent
         self._allow_headings: bool = allow_headings
 
@@ -3640,7 +3657,7 @@ class Md(_StrBase):
         import yuio.doc
         import yuio.md
 
-        width = self._width or ctx.width
+        width = ctx.width if self._width is yuio.MISSING else self._width
         with ctx.with_settings(width=width):
             formatter = yuio.doc.Formatter(
                 ctx,
@@ -3671,7 +3688,8 @@ class Rst(_StrBase):
     :param rst:
         text to format.
     :param width:
-        if given, overrides settings passed to :class:`ReprContext` for this call.
+        if given, overrides the width from the context; :data:`None` disables
+        wrapping.
     :param dedent:
         whether to remove leading indent from text.
     :param allow_headings:
@@ -3684,12 +3702,12 @@ class Rst(_StrBase):
         rst: str,
         /,
         *,
-        width: int | None = None,
+        width: int | None | yuio.Missing = yuio.MISSING,
         dedent: bool = True,
         allow_headings: bool = True,
     ):
         self._rst: str = rst
-        self._width: int | None = width
+        self._width: int | None | yuio.Missing = width
         self._dedent: bool = dedent
         self._allow_headings: bool = allow_headings
 
@@ -3703,7 +3721,7 @@ class Rst(_StrBase):
         import yuio.doc
         import yuio.rst
 
-        width = self._width or ctx.width
+        width = ctx.width if self._width is yuio.MISSING else self._width
         with ctx.with_settings(width=width):
             formatter = yuio.doc.Formatter(
                 ctx,
@@ -3820,7 +3838,8 @@ class Wrap(_StrBase):
     :param msg:
         message to wrap.
     :param width:
-        if given, overrides settings passed to :class:`ReprContext` for this call.
+        if given, overrides the width from the context; :data:`None` disables
+        wrapping.
     :param preserve_spaces:
         if set to :data:`True`, all spaces are preserved.
         Otherwise, consecutive spaces are collapsed when newline break occurs.
@@ -3854,7 +3873,7 @@ class Wrap(_StrBase):
         msg: Colorable,
         /,
         *,
-        width: int | None = None,
+        width: int | None | yuio.Missing = yuio.MISSING,
         preserve_spaces: bool = False,
         preserve_newlines: bool = True,
         break_long_words: bool = True,
@@ -3864,7 +3883,7 @@ class Wrap(_StrBase):
         continuation_indent: AnyString | int | None = None,
     ):
         self._msg = msg
-        self._width: int | None = width
+        self._width: int | None | yuio.Missing = width
         self._preserve_spaces = preserve_spaces
         self._preserve_newlines = preserve_newlines
         self._break_long_words = break_long_words
@@ -3875,7 +3894,7 @@ class Wrap(_StrBase):
 
     def __rich_repr__(self) -> RichReprResult:
         yield None, self._msg
-        yield "width", self._width, None
+        yield "width", self._width, yuio.MISSING
         yield "indent", self._indent, ""
         yield "continuation_indent", self._continuation_indent, None
         yield "preserve_spaces", self._preserve_spaces, None
@@ -3895,9 +3914,9 @@ class Wrap(_StrBase):
         else:
             continuation_indent = ColorizedString(self._continuation_indent)
 
-        width = self._width or ctx.width
+        width = ctx.width if self._width is yuio.MISSING else self._width
         indent_width = max(indent.width, continuation_indent.width)
-        inner_width = max(1, width - indent_width)
+        inner_width = None if width is None else max(1, width - indent_width)
 
         overflow = self._overflow
         if overflow is True:
@@ -3980,7 +3999,8 @@ class Hr(_StrBase):
         Additional styles can be added through
         :attr:`Theme.msg_decorations <yuio.theme.Theme.msg_decorations_unicode>`.
     :param width:
-        if given, overrides settings passed to :class:`ReprContext` for this call.
+        if given, overrides the width from the context; :data:`None` disables
+        wrapping, and the ruler is drawn 80 columns wide.
     :param overflow:
         pass :data:`False` to disable trimming `msg` to terminal width.
     :param kwargs:
@@ -4008,7 +4028,7 @@ class Hr(_StrBase):
         msg: Colorable = "",
         /,
         *,
-        width: int | None = None,
+        width: int | None | yuio.Missing = yuio.MISSING,
         overflow: bool | str = True,
         weight: int | str = 1,
         left_start: str | None = None,
@@ -4020,7 +4040,7 @@ class Hr(_StrBase):
         right_end: str | None = None,
     ):
         self._msg = msg
-        self._width = width
+        self._width: int | None | yuio.Missing = width
         self._overflow = overflow
         self._weight = weight
         self._left_start = left_start
@@ -4034,7 +4054,7 @@ class Hr(_StrBase):
     def __rich_repr__(self) -> RichReprResult:
         yield None, self._msg, None
         yield "weight", self._weight, None
-        yield "width", self._width, None
+        yield "width", self._width, yuio.MISSING
         yield "overflow", self._overflow, None
         yield "left_start", self._left_start, None
         yield "left_middle", self._left_middle, None
@@ -4045,7 +4065,9 @@ class Hr(_StrBase):
         yield "right_end", self._right_end, None
 
     def __colorized_str__(self, ctx: ReprContext) -> ColorizedString:
-        width = self._width or ctx.width
+        width = ctx.width if self._width is yuio.MISSING else self._width
+        if width is None:
+            width = 80
 
         color = ctx.get_color(f"msg/decoration:hr/{self._weight}")
 
