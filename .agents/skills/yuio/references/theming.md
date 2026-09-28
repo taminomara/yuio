@@ -164,11 +164,10 @@ the spinner for any non-`RUNNING` task, root or sub, in the live task tree —
 `DONE`, `ERROR`, or `PENDING`), plus the `hr/*` and `menu/*` families.
 
 Numeric/bool `Theme` class attributes (override directly, not through
-`colors`): `progress_bar_width: int = 15`, `spinner_update_rate_ms: int = 200`
-(how often the spinner frame advances), `fallback_width: int = 80` (used when
-output is redirected to a file). There is no `separate_headings`: a heading is
-printed like any other message, and a theme file that sets it is silently
-ignored.
+`colors`): `progress_bar_width: int = 15` and `spinner_update_rate_ms: int = 200`
+(how often the spinner frame advances). There is no `separate_headings`:
+a heading is printed like any other message, and a theme file that sets it is
+silently ignored.
 
 ```python
 class Theme(yuio.theme.DefaultTheme):

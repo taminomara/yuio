@@ -3331,10 +3331,11 @@ class _CliFormatter(yuio.doc.Formatter):  # type: ignore
         self.all = all
 
         self._heading_indent = contextlib.ExitStack()
+        width = 80 if ctx.width is None else min(ctx.width, 80)
         self._args_column_width = (
-            _ARGS_COLUMN_WIDTH if ctx.width >= 50 else _ARGS_COLUMN_WIDTH_NARROW
+            _ARGS_COLUMN_WIDTH if width >= 50 else _ARGS_COLUMN_WIDTH_NARROW
         )
-        ctx.width = min(ctx.width, 80)
+        ctx.width = width
 
         super().__init__(ctx, allow_headings=True)
 
@@ -3758,7 +3759,7 @@ class _ShortUsageFormatter:
         res.append_color(note_color)
 
         if help := _parse_option_help(self.option, self.parser, ctx):
-            with ctx.with_settings(width=ctx.width - 2):
+            with ctx.with_settings(width=None if ctx.width is None else ctx.width - 2):
                 formatter = _CliFormatter(self.parser, ctx)
                 sep = False
                 for line in formatter.format(

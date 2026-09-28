@@ -262,6 +262,18 @@ def test_code_renderer(code, pos, a, b, as_cli, ctx):
 
 
 class TestErrorMessages:
+    def test_code_is_not_truncated_without_a_width(self, ctx):
+        ctx.width = None
+        parser = yuio.parse.List(yuio.parse.Int())
+        code = "10 xx 30 and quite a few more values after the faulty one"
+
+        with pytest.raises(yuio.parse.ParsingError) as exc_info:
+            parser.parse(code)
+
+        rendered = str(ctx.str(exc_info.value))
+        assert code in rendered
+        assert "..." not in rendered
+
     def test_code(self):
         parser = yuio.parse.List(yuio.parse.Int())
         with pytest.raises(

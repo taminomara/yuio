@@ -98,8 +98,7 @@ and run `poe lint` to replace:
   `yuio.io.stderr.make_repr_context()` replaces the no-argument call, and
   `yuio.io.MessageChannel(term=t).make_repr_context()` gives a context for any
   other terminal. The width is measured from the destination's stream when it is
-  a TTY or supports colors, and is otherwise unset so the theme's fallback width
-  applies.
+  a terminal, and is unlimited otherwise.
 - 💥 `yuio.io.ask` and `yuio.io.wait_for_user` ask only when the run is
   interactive, decided once per process from the standard streams: no continuous
   integration environment detected, a console attached (only Windows can be
@@ -155,6 +154,15 @@ and run `poe lint` to replace:
   positional argument, defaulting to the controlling terminal. A fallback passed
   positionally, as `get_tty_size((100, 40))`, is now taken as the stream;
   rewrite it as `get_tty_size(fallback=(100, 40))`.
+- 💥 Output redirected to a file or pipe is no longer wrapped, and a terminal
+  whose size cannot be measured wraps at 80 columns.
+  `yuio.theme.Theme.fallback_width` and the `fallback_width` theme-file key are
+  gone; pass `width=` to a `yuio.io.MessageChannel` instead. An explicit
+  `width=None` on `MessageChannel`, `Wrap`, `Md`, `Rst`, `Hr`,
+  `ReprContext.with_settings`, `str`, `repr`, `convert` and
+  `RenderContext.make_repr_context` now means "no wrapping"; leaving the
+  argument out inherits as before. Horizontal rules with no width draw 80
+  columns. `--help` piped to a file still wraps at 80.
 - 💥 `yuio.theme.Theme.separate_headings` is gone, along with its `ThemeData`
   field, and `yuio.io.raw` / `yuio.io.MessageChannelBase.raw` no longer take
   `heading=`. A heading is printed with no blank line before or after it;
@@ -252,8 +260,8 @@ and run `poe lint` to replace:
 - ✨ Added `yuio.string.ColorizedString.splitlines()`.
 - 🔧 `str()` on a `yuio.string.Format`, `Wrap`, `Md`, `Hr`, and the other lazily
   formatted values no longer touches the output layer or imports `yuio.io`. It
-  renders with no terminal capabilities and the theme's fallback width, on every
-  thread and at any point in the run. To render for a destination, use
+  renders with no terminal capabilities and a width of 80, on every thread and
+  at any point in the run. To render for a destination, use
   `yuio.io.stderr.make_repr_context().str(value)` or
   `yuio.io.MessageChannel(term=t).make_repr_context().str(value)`, or build a
   context with `yuio.string.ReprContext.make_dummy()`.
@@ -300,9 +308,8 @@ and run `poe lint` to replace:
 - 🐛 Fixed a message taking its width from the terminal size measured when the
   default channel's render canvas was last prepared, so a terminal resized since
   then wrapped output to its old width. A message now measures its destination
-  as it writes: the stream's own size when it is a TTY or supports colors, and
-  the theme's `fallback_width` otherwise. A message into a pipe no longer takes
-  its width from the process's terminal.
+  as it writes. A message into a pipe no longer takes its width from the
+  process's terminal.
 - 🐛 Fixed a `yuio.io.MessageChannel` subclass that overrides `term` reporting
   one terminal while its messages went to another. The override now decides
   where they go.
@@ -418,6 +425,7 @@ the changes that need more than a substitution.
 | removed | `yuio.io.MessageChannel()` with no destination                               | name the channel you meant, or pass `yuio.io.stderr.term`; the argument is required                                               |
 | removed | `yuio.io.raw(..., heading=True)`, and the same on a channel                  | nothing; a heading is printed like any other message                                                                              |
 | removed | `yuio.theme.Theme.separate_headings`                                         | nothing; a theme file setting it is ignored without complaint                                                                     |
+| removed | `yuio.theme.Theme.fallback_width`, and the `fallback_width` theme-file key   | `yuio.io.MessageChannel(dest, width=120)`; a theme file setting it is ignored without complaint                                   |
 | removed | `yuio.exec.exec(..., logger=..., level=...)`                                 | `yuio.exec.exec(..., stdout=..., stderr=...)`, taking per-stream handlers; see below                                              |
 | renamed | `ask(..., default=X)`, the value `enter` accepts                             | `ask(..., default_interactive=X)`; leaving it spelled `default=` silently changes what it does; see below                         |
 | renamed | `ask(..., default_non_interactive=X)`, the unattended value                  | `ask(..., default=X)`                                                                                                             |
@@ -435,7 +443,7 @@ the changes that need more than a substitution.
 | changed | an app of your own declaring `--interactive` / `--no-interactive`            | `TypeError` at parse time; rename the parameter or give the flags different spellings                                             |
 | changed | animated progress surviving redirection via `setup(term=)`                   | progress follows the default channel, with no opt-out                                                                             |
 | changed | the child of `edit` / `shell` inheriting the parent's error stream           | the child receives the terminal on all three streams                                                                              |
-| changed | `str()` on a lazily formatted value acquiring the output layer               | it always renders with no terminal capabilities; use `channel.make_repr_context().str(v)` to get a destination's                  |
+| changed | `str()` on a lazily formatted value acquiring the output layer               | it always renders with no terminal capabilities at width 80; use `channel.make_repr_context().str(v)` to get a destination's      |
 | changed | `ask[...]` subscripted with a `Literal`, an `Annotated`, or a union          | pass such a type via `parser=`, or add a `# type: ignore`                                                                         |
 | changed | a channel subclass inheriting its destination                                | a class deriving from `yuio.io.MessageChannelBase` directly passes its terminal to the base's constructor                         |
 | changed | a channel subclass inheriting a `_print` that wrote through the output layer | `yuio.io.MessageChannel` writes to its destination itself; a class deriving from `yuio.io.MessageChannelBase` implements `_print` |
@@ -443,7 +451,7 @@ the changes that need more than a substitution.
 | changed | a message through an unwritable terminal going to the default destination    | it raises; a notice Yuio places is dropped; a question isn't asked; see below                                                     |
 | changed | `yuio.term.get_tty()` falling back to `stdin`/`stdout`                       | it returns `None` where either side is missing, with nothing behind it                                                            |
 | changed | `yuio.term.get_tty_size(fallback)` measuring the controlling terminal        | it takes the stream to measure first; pass the fallback by keyword                                                                |
-| changed | a message taking its width from the process's terminal                       | it measures the destination it is going to                                                                                        |
+| changed | a message taking its width from the process's terminal                       | it measures the destination it is going to, and leaves a file or pipe unwrapped                                                   |
 | changed | `yuio.io.SuspendOutput` deriving from `yuio.io.MessageChannel`               | it is not a channel at all; print past a pause through `SuspendOutput().stderr` / `.stdout`                                       |
 | changed | `yuio.exec.exec` returning the subprocess's stdout                           | it returns a `yuio.exec.ExecResult`; read `result.stdout`; see below                                                              |
 | changed | `yuio.git.Repo.git` returning stdout as `bytes`                              | it returns `yuio.exec.ExecResult[bytes]`; read `result.stdout`; see below                                                         |

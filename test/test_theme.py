@@ -620,7 +620,6 @@ class TestLoad:
                 "progress_bar_width": 25,
                 "spinner_update_rate_ms": 100,
                 "separate_headings": false,
-                "fallback_width": 100,
                 "colors": {
                     "red": "#ff5555",
                     "green": "#55ff55",
@@ -673,7 +672,6 @@ class TestLoad:
         theme = yuio.theme.load(term)
 
         assert theme.progress_bar_width == 25
-        assert theme.fallback_width == 100
         assert theme.spinner_update_rate_ms == 100
         assert theme.get_color("red") == yuio.color.Color.fore_from_rgb(
             0xFF, 0x55, 0x55
@@ -691,7 +689,6 @@ class TestLoad:
         theme = yuio.theme.load(term)
 
         assert theme.progress_bar_width == 25
-        assert theme.fallback_width == 100
         assert theme.spinner_update_rate_ms == 100
         assert theme.get_color("red") == yuio.color.Color.fore_from_rgb(
             0xFF, 0x00, 0x00
@@ -715,3 +712,13 @@ class TestLoad:
         with pytest.warns(yuio.theme.ThemeWarning):
             theme = yuio.theme.load(term)
         assert theme.progress_bar_width == 15
+
+    def test_a_stale_fallback_width_key_is_ignored(self, term, monkeypatch, tmp_path):
+        stale = tmp_path / "stale.json"
+        stale.write_text('{"fallback_width": 100, "progress_bar_width": 3}')
+        monkeypatch.setenv("YUIO_THEME_PATH", str(stale))
+
+        theme = yuio.theme.load(term)
+
+        assert theme.progress_bar_width == 3
+        assert not hasattr(theme, "fallback_width")

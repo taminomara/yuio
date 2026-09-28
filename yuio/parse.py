@@ -6125,11 +6125,6 @@ class _CodeRenderer:
     def __colorized_str__(
         self, ctx: yuio.string.ReprContext
     ) -> yuio.string.ColorizedString:
-        width = ctx.width - 2  # Account for indentation.
-
-        if width < 10:  # 6 symbols for ellipsis and at least 2 wide chars.
-            return yuio.string.ColorizedString()
-
         start, end = self._pos
         if end == start:
             end += 1
@@ -6138,62 +6133,68 @@ class _CodeRenderer:
         center = self._code[start:end]
         right = self._code[end:]
 
-        l_width = yuio.string.line_width(left)
-        c_width = yuio.string.line_width(center)
-        r_width = yuio.string.line_width(right)
+        if ctx.width is not None:
+            width = ctx.width - 2  # Account for indentation.
 
-        available_width = width - (3 if left else 0) - 3
-        if c_width > available_width:
-            # Center can't fit: remove left and right side,
-            # and trim as much center as needed.
+            if width < 10:  # 6 symbols for ellipsis and at least 2 wide chars.
+                return yuio.string.ColorizedString()
 
-            left = "..." if l_width > 3 else left
-            l_width = len(left)
+            l_width = yuio.string.line_width(left)
+            c_width = yuio.string.line_width(center)
+            r_width = yuio.string.line_width(right)
 
-            right = ""
-            r_width = 0
+            available_width = width - (3 if left else 0) - 3
+            if c_width > available_width:
+                # Center can't fit: remove left and right side,
+                # and trim as much center as needed.
 
-            new_c = ""
-            c_width = 0
+                left = "..." if l_width > 3 else left
+                l_width = len(left)
 
-            for c in center:
-                cw = yuio.string.line_width(c)
-                if c_width + cw <= available_width:
-                    new_c += c
-                    c_width += cw
-                else:
-                    new_c += "..."
-                    c_width += 3
-                    break
-            center = new_c
+                right = ""
+                r_width = 0
 
-        if r_width > 3 and l_width + c_width + r_width > width:
-            # Trim right side.
-            new_r = ""
-            r_width = 3
-            for c in right:
-                cw = yuio.string.line_width(c)
-                if l_width + c_width + r_width + cw <= width:
-                    new_r += c
-                    r_width += cw
-                else:
-                    new_r += "..."
-                    break
-            right = new_r
+                new_c = ""
+                c_width = 0
 
-        if l_width > 3 and l_width + c_width + r_width > width:
-            # Trim left side.
-            new_l = ""
-            l_width = 3
-            for c in left[::-1]:
-                cw = yuio.string.line_width(c)
-                if l_width + c_width + r_width + cw <= width:
-                    new_l += c
-                    l_width += cw
-                else:
-                    new_l += "..."
-                    break
-            left = new_l[::-1]
+                for c in center:
+                    cw = yuio.string.line_width(c)
+                    if c_width + cw <= available_width:
+                        new_c += c
+                        c_width += cw
+                    else:
+                        new_c += "..."
+                        c_width += 3
+                        break
+                center = new_c
+
+            if r_width > 3 and l_width + c_width + r_width > width:
+                # Trim right side.
+                new_r = ""
+                r_width = 3
+                for c in right:
+                    cw = yuio.string.line_width(c)
+                    if l_width + c_width + r_width + cw <= width:
+                        new_r += c
+                        r_width += cw
+                    else:
+                        new_r += "..."
+                        break
+                right = new_r
+
+            if l_width > 3 and l_width + c_width + r_width > width:
+                # Trim left side.
+                new_l = ""
+                l_width = 3
+                for c in left[::-1]:
+                    cw = yuio.string.line_width(c)
+                    if l_width + c_width + r_width + cw <= width:
+                        new_l += c
+                        l_width += cw
+                    else:
+                        new_l += "..."
+                        break
+                left = new_l[::-1]
 
         if self._as_cli:
             punct_color = ctx.theme.get_color(

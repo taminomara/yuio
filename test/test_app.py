@@ -1,3 +1,4 @@
+import io
 import textwrap
 import types
 
@@ -10,7 +11,7 @@ import yuio.doc
 import yuio.term
 from yuio.app import App, CommandInfo, app, field, inline, positional
 
-from .conftest import RcCompare
+from .conftest import RcCompare, _MockedIStream
 
 
 @pytest.fixture
@@ -1553,6 +1554,58 @@ class TestShortHelp:
         text = rendered_help(stdout, width)
         assert "First paragraph of the socket help." in text
         assert "Second paragraph of the socket help." not in text
+
+
+class LongHelpConfig(yuio.config.Config):
+    count: int = 0
+    """
+    This help is long enough that the usage hint printed after a parse error
+    has to wrap it onto more than one line of output before it is done.
+    """
+
+
+class TestHelpWidthOffATerminal:
+    # A plain stream is no terminal, so the channel over it wraps nothing;
+    # the CLI has a clamp of its own.
+
+    def test_help_to_a_pipe_wraps_at_eighty(self, install_output):
+        stdout = io.StringIO()
+        install_output(yuio.term.Term(stdout, _MockedIStream()), stdout=stdout)
+
+        @app
+        def main(long_option: str = "x"):
+            """
+            A paragraph of description that is long enough to need wrapping
+            when the help message renders, so that at least one of the lines
+            it produces is comfortably wider than sixty columns.
+            """
+
+        with pytest.raises(SystemExit):
+            main.run(["--help"])
+
+        text = stdout.getvalue()
+        assert "comfortably wider than sixty columns" in " ".join(text.split())
+        lines = text.splitlines()
+        assert max(len(line) for line in lines) <= 80
+        assert any(len(line) > 60 for line in lines)
+
+    def test_a_usage_hint_on_a_parse_error_wraps_at_eighty(self, install_output):
+        stderr = io.StringIO()
+        install_output(yuio.term.Term(stderr, _MockedIStream()), stderr=stderr)
+
+        @app
+        def main(cfg: LongHelpConfig):
+            pass
+
+        with pytest.raises(SystemExit) as exc_info:
+            main.run(["--cfg-count", "not-a-number"])
+
+        assert exc_info.value.code == 1
+        text = stderr.getvalue()
+        assert "more than one line of output" in " ".join(text.split())
+        lines = text.splitlines()
+        assert len(lines) > 1
+        assert max(len(line) for line in lines) <= 80
 
 
 class TestDocFormat:

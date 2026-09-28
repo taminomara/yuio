@@ -2906,25 +2906,22 @@ class MessageChannelBase:
         how this channel formats, for example to narrow the width.
 
         The context's :attr:`~yuio.string.ReprContext.width` is the measured
-        width of the destination if its output stream is a TTY or it supports
-        colors. Otherwise, or if the width can't be measured,
-        :attr:`Theme.fallback_width <yuio.theme.Theme.fallback_width>` applies.
+        width of the destination when its output stream is a terminal, ``80``
+        if it cannot be measured, and unlimited otherwise, so a message to
+        a file or pipe is not wrapped.
 
         """
 
-        theme = _output().theme
         return yuio.string.ReprContext(
             term=self.term,
-            theme=theme,
-            width=self._default_width(theme),
+            theme=_output().theme,
+            width=self._default_width(),
         )
 
-    def _default_width(self, theme: yuio.theme.Theme) -> int | None:
+    def _default_width(self) -> int | None:
         term = self.term
-        if term.ostream_is_tty or term.supports_colors:
-            return yuio.term.get_tty_size(
-                term.ostream, fallback=(theme.fallback_width, 24)
-            ).columns
+        if term.ostream_is_tty:
+            return yuio.term.get_tty_size(term.ostream, fallback=(80, 24)).columns
         return None
 
 
@@ -2971,6 +2968,8 @@ class MessageChannel(MessageChannelBase):
     :param width:
         sets initial value for
         :attr:`ReprContext.width <yuio.string.ReprContext.width>`.
+        :data:`~yuio.MISSING` measures a terminal and leaves anything else
+        unwrapped; :data:`None` disables wrapping; an integer pins it.
 
     .. dropdown:: Protected members
 
@@ -3002,7 +3001,7 @@ class MessageChannel(MessageChannelBase):
         multiline: bool | None = None,
         highlighted: bool | None = None,
         max_depth: int | None = None,
-        width: int | None = None,
+        width: int | None | yuio.Missing = yuio.MISSING,
     ):
         super().__init__(_as_term(term))
 
@@ -3028,8 +3027,8 @@ class MessageChannel(MessageChannelBase):
         kwargs = dict(self._repr_ctx_kwargs)
         if kwargs["theme"] is None:
             kwargs["theme"] = _output().theme
-        if kwargs["width"] is None:
-            kwargs["width"] = self._default_width(kwargs["theme"])
+        if kwargs["width"] is yuio.MISSING:
+            kwargs["width"] = self._default_width()
         return yuio.string.ReprContext(term=self.term, **kwargs)
 
     def _print(
@@ -4165,8 +4164,9 @@ class _LogTaskChannel(MessageChannelBase):
 
     def make_repr_context(self) -> yuio.string.ReprContext:
         ctx = self._channel.make_repr_context()
-        tree_indent = (self._owner._tree_level() - 1) * 2
-        ctx.width = max(1, ctx.width - tree_indent)
+        if ctx.width is not None:
+            tree_indent = (self._owner._tree_level() - 1) * 2
+            ctx.width = max(1, ctx.width - tree_indent)
         return ctx
 
     def _get_indent(

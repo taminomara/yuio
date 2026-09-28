@@ -20,8 +20,6 @@ in a :class:`Theme` object:
 
     .. autoattribute:: spinner_update_rate_ms
 
-    .. autoattribute:: fallback_width
-
     .. autoattribute:: msg_decorations_unicode
 
     .. automethod:: set_msg_decoration_unicode
@@ -800,13 +798,6 @@ class Theme(metaclass=_ThemeMeta):
     spinner_update_rate_ms: int = 200
     """
     How often the spinner pattern changes.
-
-    """
-
-    fallback_width: int = 80
-    """
-    Preferred width that will be used if printing to a stream that's redirected
-    to a file.
 
     """
 
@@ -1776,7 +1767,6 @@ def load(
         include: list[str] | str | None = None
         progress_bar_width: _t.Annotated[int, yuio.parse.Ge(0)] | None = None
         spinner_update_rate_ms: _t.Annotated[int, yuio.parse.Ge(0)] | None = None
-        fallback_width: _t.Annotated[int, yuio.parse.Gt(0)] | None = None
         msg_decorations_unicode: dict[str, str] = yuio.config.field(
             default={},
             merge=lambda l, r: {**l, **r},
@@ -1825,8 +1815,6 @@ def load(
         theme.progress_bar_width = theme_data.progress_bar_width
     if theme_data.spinner_update_rate_ms is not None:
         theme.spinner_update_rate_ms = theme_data.spinner_update_rate_ms
-    if theme_data.fallback_width is not None:
-        theme.fallback_width = theme_data.fallback_width
 
     for k, v in theme_data.msg_decorations_ascii.items():
         theme.set_msg_decoration_ascii(k, v)

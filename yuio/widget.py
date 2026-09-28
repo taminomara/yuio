@@ -1082,7 +1082,7 @@ class RenderContext:
         multiline: bool | None = None,
         highlighted: bool | None = None,
         max_depth: int | None = None,
-        width: int | None = None,
+        width: int | None | yuio.Missing = yuio.MISSING,
     ) -> yuio.string.ReprContext:
         """
         Create a new :class:`~yuio.string.ReprContext` for rendering colorized strings
@@ -1100,13 +1100,14 @@ class RenderContext:
         :param width:
             sets initial value for
             :attr:`ReprContext.width <yuio.string.ReprContext.width>`.
-            If not given, uses current frame's width.
+            If not given, uses the current frame's width; :data:`None` disables
+            wrapping.
         :returns:
             a new repr context suitable for rendering colorized strings.
 
         """
 
-        if width is None:
+        if width is yuio.MISSING:
             width = self._frame_w
         return yuio.string.ReprContext(
             term=self._term,
@@ -1141,9 +1142,7 @@ class RenderContext:
         if self._override_wh:
             width, height = self._override_wh
         else:
-            size = yuio.term.get_tty_size(
-                self._term.ostream, fallback=(self._theme.fallback_width, 24)
-            )
+            size = yuio.term.get_tty_size(self._term.ostream, fallback=(80, 24))
             width = size.columns
             height = size.lines
 

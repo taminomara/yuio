@@ -323,8 +323,9 @@ Env vars: `FORCE_COLOR` (force on), `NO_COLOR` / `FORCE_NO_COLOR` (force off) â€
 checked in `yuio.term`. CLI: apps built with `yuio.app` get `--color[=VALUE]`/
 `--no-color` automatically (`VALUE` one of `true/false/ansi/ansi-256/
 ansi-true`), taking priority over env vars, which take priority over
-TTY-detected support. `Theme.fallback_width` (default `80`) is the wrap width
-used when output isn't a TTY and no other width is given.
+TTY-detected support. Output to a non-terminal is not wrapped; a terminal is
+measured (80 if it cannot be); pass `width=` on the channel to pin one,
+`width=None` to disable wrapping.
 `yuio.term.detect_ci() -> bool` scans known CI env vars. It is not a TTY test,
 but yuio uses it to override TTY detection, so a detected CI run behaves as if
 no terminal were attached. Call it yourself as a gate for behavior that should

@@ -828,12 +828,13 @@ class TestStringConversion:
         monkeypatch.setattr("sys.stdout", io.StringIO())
         monkeypatch.setattr("sys.stderr", io.StringIO())
         monkeypatch.setattr("sys.stdin", io.StringIO())
-        narrow, wide = yuio.theme.Theme(), yuio.theme.Theme()
-        narrow.fallback_width, wide.fallback_width = 10, 20
+        dashes, equals = yuio.theme.Theme(), yuio.theme.Theme()
+        dashes.set_msg_decoration_unicode("hr/1/middle", "-")
+        equals.set_msg_decoration_unicode("hr/1/middle", "=")
 
-        yuio.io.setup(theme=narrow, wrap_stdio=False)
+        yuio.io.setup(theme=dashes, wrap_stdio=False)
         before = str(yuio.string.Hr())
-        yuio.io.setup(theme=wide, wrap_stdio=False)
+        yuio.io.setup(theme=equals, wrap_stdio=False)
         after = str(yuio.string.Hr())
 
         assert before == after
@@ -845,7 +846,6 @@ class TestConversionIsInvariant:
         value = yuio.string.Hr()
         before = str(value)
         theme = yuio.theme.DefaultTheme(yuio.term.Term.make_dummy())
-        theme.fallback_width = 10
         yuio.io.setup(theme=theme)
         after = str(value)
 
@@ -2127,17 +2127,17 @@ class TestSkippedQuestionReport(_SeparateDestinations):
         with pytest.raises(yuio.io.UserIoError, match=reason):
             yuio.io.ask("Region?")
 
-    def test_the_report_wraps_like_any_message(
+    def test_the_report_is_not_wrapped_off_a_terminal(
         self, default_ostream: io.StringIO, monkeypatch: pytest.MonkeyPatch
     ):
-        # The CI reason is 77 characters wide, so the report wraps at 80.
+        # The whole report is 91 characters wide.
         monkeypatch.setattr("yuio.io._PROMPT_STATE", yuio.io._PromptState.IN_CI)
 
         yuio.io.ask("Region?", default="us-east")
 
         assert default_ostream.getvalue() == (
             "Not asking Region? because a continuous integration environment "
-            "was detected,\nusing us-east\n"
+            "was detected, using us-east\n"
         )
 
     def test_both_sites_normalize_the_question_the_same_way(
@@ -7956,25 +7956,44 @@ class TestMessageChannel:
 
         assert channel_stream.getvalue() == "aaa bbb\nccc\n"
 
-    def test_a_channel_of_unknown_size_wraps_at_the_fallback_width(
+    def test_a_channel_over_a_non_terminal_does_not_wrap(self):
+        stream = io.StringIO()
+        channel = yuio.io.MessageChannel(yuio.term.Term(stream, stream))
+        text = ("word " * 40).strip()
+
+        channel.info(text)
+
+        assert stream.getvalue() == text + "\n"
+
+    def test_a_channel_of_unknown_size_wraps_at_eighty(
         self, monkeypatch: pytest.MonkeyPatch
     ):
         monkeypatch.setattr(
             "yuio.term.get_tty_size",
             lambda stream=None, /, fallback=(80, 24): os.terminal_size(fallback),
         )
-
-        class NarrowTheme(yuio.theme.Theme):
-            fallback_width = 10
-
         stream = io.StringIO()
         channel = yuio.io.MessageChannel(
-            yuio.term.Term(stream, stream, ostream_is_tty=True), theme=NarrowTheme()
+            yuio.term.Term(stream, stream, ostream_is_tty=True)
         )
+        text = ("word " * 20).strip()  # 99 columns
 
-        channel.info("aaa bbb ccc")
+        channel.info(text)
 
-        assert stream.getvalue() == "aaa bbb\nccc\n"
+        lines = stream.getvalue().splitlines()
+        assert len(lines) == 2
+        assert max(len(line) for line in lines) <= 80
+
+    def test_an_explicit_none_width_on_a_terminal_channel_is_unlimited(self):
+        stream = io.StringIO()
+        channel = yuio.io.MessageChannel(
+            yuio.term.Term(stream, stream, ostream_is_tty=True), width=None
+        )
+        text = ("word " * 40).strip()
+
+        channel.info(text)
+
+        assert stream.getvalue() == text + "\n"
 
     def test_a_channel_elsewhere_ignores_the_default_channels_width(self):
         default_rc = yuio.io._output().rc
@@ -8159,14 +8178,16 @@ class TestChannelWidth:
         tmp_path: pathlib.Path,
         monkeypatch: pytest.MonkeyPatch,
     ):
+        # Colour is forced on, so the log file's terminal is colour-capable and
+        # only its lack of a TTY keeps it from being measured. Colour policy was
+        # resolved before the body.
         monkeypatch.setenv("FORCE_COLOR", "1")
         monkeypatch.delenv("NO_COLOR", raising=False)
         monkeypatch.delenv("FORCE_NO_COLOR", raising=False)
-        # Colour policy was resolved before the body; without colour nothing wraps.
         monkeypatch.setattr("yuio.term._COLOR_POLICY_PERFORMED", False)
 
         path = tmp_path / "app.log"
-        text = "word " * 40
+        text = ("word " * 40).strip()
 
         def render(terminal_columns: int) -> str:
             def measure(stream=None, /, fallback=(80, 24)):
@@ -8185,8 +8206,7 @@ class TestChannelWidth:
 
         assert narrow == render(120)
         lines = [re.sub(r"\x1b\[[\d;]*m", "", line) for line in narrow.splitlines()]
-        assert len(lines) > 1
-        assert max(len(line) for line in lines) <= 33
+        assert lines == [text]
 
 
 class _StreamThatFailsItsFirstWrite(io.StringIO):

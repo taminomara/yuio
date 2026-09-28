@@ -81,8 +81,8 @@ Cases 2 and 3: output is redirected
 -----------------------------------
 
 When user redirects program's output, Yuio assumes that it goes to a file. Colors are
-disabled, and formatting width is set to
-:attr:`Theme.fallback_width <yuio.theme.Theme.fallback_width>`.
+disabled and messages are not wrapped. Pass ``width=`` to
+a :class:`~yuio.io.MessageChannel` to wrap them.
 
 If user wants to treat output as a terminal, they can enable colors by setting
 environment variable ``FORCE_COLOR`` or giving flag :flag:`--color`:
