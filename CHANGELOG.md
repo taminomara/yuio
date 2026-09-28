@@ -108,7 +108,7 @@ and run `poe lint` to replace:
   arguments (`term=`, `to_stdout=`, `to_stderr=`) or formatting overrides
   (`theme=`, `multiline=`, `highlighted=`, `max_depth=`, `width=`), nor a
   `ctx=`. Set them on the channel instead:
-  `yuio.io.MessageChannel(open("run.log", "w"), width=120).info(...)`.
+  `MessageChannel.from_stream(open("run.log", "w"), width=120).info(...)`.
 - 💥 `yuio.io.make_repr_context` is gone; use
   `yuio.io.MessageChannelBase.make_repr_context`.
   `yuio.io.stderr.make_repr_context()` replaces the no-argument call, and
@@ -116,19 +116,19 @@ and run `poe lint` to replace:
   other terminal. The width is measured from the destination's stream when it is
   a terminal, and is unlimited otherwise.
 - 💥 `yuio.io.ask` and `yuio.io.wait_for_user` ask only when the run is
-  interactive, decided once per process from the standard streams: no continuous
-  integration environment detected, a console attached (only Windows can be
-  without one), and `sys.stdin` and `sys.stderr` the same terminal. Neither
-  function accepts a destination; the prompt goes to the default channel's
-  terminal and the answer is read from its input stream. When the run is not
-  interactive, `ask` applies `default` or raises `UserIoError`, `wait_for_user`
-  returns, and the input stream is left unread. **A redirect on `stdin` or
-  `stderr` stops questions.** `prog < answers.txt` used to prompt on `/dev/tty`;
-  it now takes `default`. `prog 2>log` stops them too: give every question a
-  `default`, or pass `--interactive` to ask anyway. `sys.stdout` is not
-  consulted, so `prog > config.yaml` keeps prompting. A backgrounded run with
-  both streams on the terminal still stops itself, prints the `fg` that resumes
-  it, and asks when brought to the foreground; a run whose question goes
+  interactive, decided once per `yuio.io.setup()` from the standard streams: no
+  continuous integration environment detected, a console attached (only Windows
+  can be without one), and `sys.stdin` and `sys.stderr` the same terminal.
+  Neither function accepts a destination; the prompt goes to the default
+  channel's terminal and the answer is read from its input stream. When the run
+  is not interactive, `ask` applies `default` or raises `UserIoError`,
+  `wait_for_user` returns, and the input stream is left unread. **A redirect on
+  `stdin` or `stderr` stops questions.** `prog < answers.txt` used to prompt on
+  `/dev/tty`; it now takes `default`. `prog 2>log` stops them too: give every
+  question a `default`, or pass `--interactive` to ask anyway. `sys.stdout` is
+  not consulted, so `prog > config.yaml` keeps prompting. A backgrounded run
+  with both streams on the terminal still stops itself, prints the `fg` that
+  resumes it, and asks when brought to the foreground; a run whose question goes
   anywhere else doesn't stop. Questions for secret values follow the same rule,
   and the record of a question and its answer goes where the prompt appeared. A
   terminal that can't be written to no longer diverts to the default channel: a
@@ -504,13 +504,16 @@ After:
 yuio.io.stdout.info("...")
 yuio.io.MessageChannel(term=some_term).info("...")
 
-log = yuio.io.MessageChannel(open("run.log", "w"), width=120, theme=my_theme)
+log = yuio.io.MessageChannel.from_stream(
+    open("run.log", "w"), width=120, theme=my_theme
+)
 log.info("...")
 ```
 
 A channel takes its destination as a first argument named `term`, positional or
-by name, that accepts either an output stream or a `yuio.term.Term`. Every other
-constructor argument is keyword-only, and a misspelled one raises `TypeError`.
+by name, that takes a `yuio.term.Term`; `MessageChannel.from_stream` builds one
+over a raw stream. Every other constructor argument is keyword-only, and a
+misspelled one raises `TypeError`.
 
 **`yuio.io.setup` no longer takes a `term=`.**
 
