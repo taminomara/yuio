@@ -1120,7 +1120,8 @@ class ColorizedString:
         Wrap a long line of text into multiple lines.
 
         :param width:
-            desired wrapping width.
+            desired wrapping width. Values below ``1`` aren't clamped,
+            and wrapping still terminates.
         :param preserve_spaces:
             if set to :data:`True`, all spaces are preserved.
             Otherwise, consecutive spaces are collapsed into a single space.
@@ -1976,7 +1977,10 @@ class _TextWrapper:
                     return
 
     def _append_word_with_breaks(self, word: str, word_width: int):
-        while self.current_line_width + word_width > self.width:
+        # `word` is the only thing this loop consumes; the body never lowers
+        # `current_line_width` past the continuation indent. Guarding on `word`
+        # is what keeps the loop from appending lines until memory runs out.
+        while word and self.current_line_width + word_width > self.width:
             word_head_len = word_head_width = 0
 
             for c in word:

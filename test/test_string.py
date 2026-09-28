@@ -1,6 +1,7 @@
 import collections
 import dataclasses
 import json
+import logging
 from dataclasses import dataclass
 
 import pytest
@@ -2763,12 +2764,13 @@ def test_wrap(text, width, kwargs, expect):
     assert raw == expect
 
 
-# `wrap` may return an over-width line in two documented cases: an unbreakable
-# word that is longer than the width, and a forced single character when even one
-# character doesn't fit. Neither is reachable from the parameters below: breaking
-# is enabled for both normal and no-wrap words, `Esc` chunks (which are never
-# broken) are at most two cells wide, and no character is wider than the smallest
-# width tested.
+# No line here can exceed the width. No indent is passed, and breaking is
+# enabled for both normal and no-wrap words, leaving `Esc` chunks as the only
+# unbreakable words. The widest character and the only `Esc` chunk are two
+# cells, matching the smallest width tested. The marker is one code point and
+# one cell, and the corpus has no combining marks or other zero-width code
+# points, so replacing a trailing character with it always frees at least the
+# cell it costs.
 @pytest.mark.parametrize("width", [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 15, 20])
 @pytest.mark.parametrize(
     "kwargs",
@@ -2824,6 +2826,87 @@ def test_wrap_never_exceeds_width(text, width, kwargs):
     wrapped = _s(text).wrap(width, break_long_nowrap_words=True, **kwargs)
     for line in wrapped:
         assert line.width <= width, f"{str(line)!r} is wider than {width}"
+
+
+class _LineBudgetExceeded(BaseException):
+    # Not an `Exception`: rendering catches those and turns them into an error
+    # string, which would swallow the cap.
+    pass
+
+
+@pytest.fixture
+def line_budget(monkeypatch):
+    """
+    Cap how many lines may be emitted across all wraps in this test.
+
+    A layout that fails to terminate emits one line per pass, so the cap turns
+    an unbounded allocation into a test failure.
+
+    """
+
+    def install(budget: int, /):
+        flush = yuio.string._TextWrapper._flush_line
+        emitted = 0
+
+        def bounded_flush(self, *args, **kwargs):
+            nonlocal emitted
+            emitted += 1
+            if emitted > budget:
+                raise _LineBudgetExceeded(f"wrap emitted more than {budget} lines")
+            return flush(self, *args, **kwargs)
+
+        monkeypatch.setattr(yuio.string._TextWrapper, "_flush_line", bounded_flush)
+
+    return install
+
+
+def _render_errors(caplog: pytest.LogCaptureFixture) -> list[str]:
+    # `ReprContext` catches rendering errors and returns them as the rendered
+    # string, so a log record is the only other sign that rendering failed.
+    return [
+        record.getMessage()
+        for record in caplog.records
+        if record.levelno >= logging.ERROR
+    ]
+
+
+def test_wrap_lays_out_one_character_per_line_at_a_negative_width(line_budget):
+    line_budget(32)
+
+    wrapped = _s("hello").wrap(-1)
+
+    assert [str(line) for line in wrapped] == ["h", "e", "l", "l", "o"]
+
+
+@pytest.mark.parametrize(
+    ("overflow", "expect"),
+    [
+        pytest.param(False, ["    a", "    b", "    c", "    "], id="no-marker"),
+        pytest.param("", ["    ", "    ", "    ", "    "], id="empty-marker"),
+    ],
+)
+@pytest.mark.parametrize("width", [-1, 0, 1, 2, 3, 4])
+def test_wrap_keeps_indent_and_breaks_after_every_character_when_indent_leaves_no_room(
+    width, overflow, expect, line_budget
+):
+    line_budget(32)
+
+    wrapped = _s("abc").wrap(
+        width, indent="    ", continuation_indent="    ", overflow=overflow
+    )
+
+    assert [str(line) for line in wrapped] == expect
+
+
+@pytest.mark.parametrize("width", [-1, 0, 1])
+def test_wrap_breaks_after_every_character_when_only_continuation_indent_is_too_wide(
+    width, line_budget
+):
+    line_budget(32)
+
+    wrapped = _s("ab").wrap(width, indent="", continuation_indent="    ")
+
+    assert [str(line) for line in wrapped] == ["a", "    b", "    "]
 
 
 @pytest.mark.parametrize(
@@ -5961,6 +6044,29 @@ class TestMd:
         r = yuio.string.Md(*args, **kwargs)
         assert str(r) == expected_str
 
+    @pytest.mark.parametrize("width", [1, 2, 3, 4, 5, 6, 7, 8, 9])
+    @pytest.mark.parametrize(
+        "md",
+        [
+            pytest.param("- z", id="bullet-list"),
+            pytest.param("1. z", id="numbered-list"),
+            pytest.param("> z", id="quote"),
+            pytest.param("> y\n> > z\n", id="nested-quote"),
+            pytest.param("# z", id="heading"),
+            pytest.param("```\nz\n```\n", id="code-block"),
+            pytest.param("z", id="paragraph"),
+            pytest.param("```{note}\nz\n```\n", id="admonition"),
+            pytest.param("> ```{note}\n> z\n> ```\n", id="quoted-admonition"),
+        ],
+    )
+    def test_md_keeps_content_at_any_width(self, md, width, ctx, line_budget, caplog):
+        line_budget(64)
+
+        rendered = str(ctx.str(yuio.string.Md(md, width=width)))
+
+        assert _render_errors(caplog) == []
+        assert "z" in rendered
+
 
 class TestRst:
     _CASES = [
@@ -6053,6 +6159,30 @@ class TestRst:
     def test_rst_str(self, args, kwargs, expected, expected_str):
         r = yuio.string.Rst(*args, **kwargs)
         assert str(r) == expected_str
+
+    @pytest.mark.parametrize("width", [1, 2, 3, 4, 5, 6, 7, 8, 9])
+    @pytest.mark.parametrize(
+        "rst",
+        [
+            pytest.param("- z", id="bullet-list"),
+            pytest.param("1. z", id="numbered-list"),
+            pytest.param("y\n\n   z\n", id="quote"),
+            pytest.param("z\n-", id="heading"),
+            pytest.param(".. code-block:: python\n\n   z\n", id="code-block"),
+            pytest.param("z", id="paragraph"),
+            pytest.param(".. note::\n\n   z\n", id="admonition"),
+            pytest.param(
+                ".. note::\n\n   .. tip::\n\n      z\n", id="nested-admonition"
+            ),
+        ],
+    )
+    def test_rst_keeps_content_at_any_width(self, rst, width, ctx, line_budget, caplog):
+        line_budget(64)
+
+        rendered = str(ctx.str(yuio.string.Rst(rst, width=width)))
+
+        assert _render_errors(caplog) == []
+        assert "z" in rendered
 
 
 class TestHl:
