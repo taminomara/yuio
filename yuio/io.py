@@ -602,6 +602,71 @@ class _IoState:
     bypass_stdout: MessageChannelBase
     display: _Display | None = None
     _prompt_state: _PromptState | None = None
+    _themes_adapted: bool = False
+    _palette_value: yuio.term.TerminalPalette | None = None
+    _palette_known: bool = False
+
+    def _palette(self) -> yuio.term.TerminalPalette | None:
+        with _IO_LOCK:
+            if not self._palette_known:
+                palette = None
+                error: Exception | None = None
+                term = self.stderr_term
+                # Only the controlling terminal answers, and only when it is
+                # where messages go; nothing is asked in CI.
+                if (
+                    term.color_support >= yuio.term.ColorSupport.ANSI
+                    and not yuio.term.detect_ci()
+                ):
+                    tty = yuio.term.get_tty(color_support=self.color)
+                    if tty is not None and yuio.term._same_device(
+                        term.ostream, tty.ostream
+                    ):
+                        try:
+                            palette = yuio.term.query_terminal_palette(tty)
+                        except Exception as e:
+                            error = e
+                # Value before flag: a re-entrant reader gets the cached answer.
+                self._palette_value = palette
+                self._palette_known = True
+                if error is not None:
+                    try:
+                        yuio._logger.warning(
+                            "terminal palette query error", exc_info=error
+                        )
+                    except Exception:
+                        # A failed warning must not raise.
+                        pass
+            return self._palette_value
+
+    def _adapt_themes(self) -> None:
+        with _IO_LOCK:
+            if self._themes_adapted:
+                return
+            # Set first, so a `for_term` that reaches `get_theme()` sees the
+            # base theme instead of re-entering.
+            self._themes_adapted = True
+            try:
+                stderr_theme = self.theme.for_term(self.stderr_term, self._palette())
+                same = yuio.term._same_device(
+                    self.stdout_term.ostream, self.stderr_term.ostream
+                )
+                stdout_theme = (
+                    stderr_theme
+                    if same
+                    else self.theme.for_term(self.stdout_term, None)
+                )
+            except BaseException:
+                self._themes_adapted = False
+                raise
+            for channel in (self.stderr_channel, self.bypass_stderr):
+                channel.term = self.stderr_term
+                channel._theme = stderr_theme
+            for channel in (self.stdout_channel, self.bypass_stdout):
+                channel.term = self.stdout_term
+                channel._theme = stdout_theme
+            if self.display is not None:
+                self.display.reconfigure(self.stderr_term, stderr_theme)
 
 
 def _place_notice(channel: MessageChannelBase, msg: _t.LiteralString, *args) -> None:
@@ -698,17 +763,15 @@ def _configure(
                 interactive=None if interactive is yuio.MISSING else interactive,
             )
             _STATE = state
+            state._adapt_themes()
             return state
 
         if color is not yuio.MISSING and not _same_setting(color, state.color):
             state.color = color
             state.stderr_term, state.stdout_term = _make_terms(color)
-            for channel in (state.stderr_channel, state.bypass_stderr):
-                channel.term = state.stderr_term
-            for channel in (state.stdout_channel, state.bypass_stdout):
-                channel.term = state.stdout_term
-            if state.display is not None:
-                state.display.reconfigure(state.stderr_term, state.theme)
+            state._themes_adapted = False
+            state._palette_known = False
+            state._palette_value = None
         if interactive is not yuio.MISSING and not _same_setting(
             interactive, state.interactive
         ):
@@ -716,14 +779,17 @@ def _configure(
             state._prompt_state = None
         if theme is not None and theme is not state.theme:
             state.theme = theme
-            if state.display is not None:
-                state.display.reconfigure(state.stderr_term, theme)
+            state._themes_adapted = False
+        state._adapt_themes()
         return state
 
 
 def _display() -> _Display:
     with _IO_LOCK:
         state = _state()
+        # The push can build a display re-entrantly through a log handler, so
+        # the absence check comes after it.
+        state._adapt_themes()
         if state.display is None:
             state.display = _Display(state.stderr_term, state.stderr_channel.theme)
         return state.display
@@ -775,9 +841,15 @@ def setup(
     Setup doesn't decide where messages go; to send messages somewhere else,
     make a :class:`MessageChannel` over that stream.
 
+    Every call adapts the theme for the two standard streams through
+    :meth:`yuio.theme.Theme.for_term`, asking the controlling terminal for its
+    colors when the error stream is that terminal. Without a call, the same
+    happens on the first use of :data:`stderr` or :data:`stdout`.
+
     :param theme:
-        theme used for output. If not passed, the theme is not re-configured;
-        the default is :class:`yuio.theme.DefaultTheme`.
+        theme used for output, adapted per destination. If not passed, the
+        theme is not re-configured; the default is
+        :class:`yuio.theme.DefaultTheme`.
     :param color:
         color setting: :data:`None` reads ``NO_COLOR``, ``FORCE_COLOR``,
         ``TERM`` and ``COLORTERM``; :data:`True` is at least ANSI, :data:`False`
@@ -829,10 +901,13 @@ def setup(
 
 def get_theme() -> yuio.theme.Theme:
     """
-    Get the global instance of :class:`~yuio.theme.Theme`
-    that is used with :mod:`yuio.io`.
+    Get the theme Yuio formats with: the one :func:`setup` was configured with,
+    adapted for the standard error stream by
+    :meth:`yuio.theme.Theme.for_term`.
 
-    If global setup wasn't performed, this function implicitly performs it.
+    Widget drivers take it: ``widget.run(yuio.io.get_term(), yuio.io.get_theme())``.
+
+    The first call adapts the theme, which may ask the terminal for its colors.
 
     :returns:
         Instance of :class:`~yuio.theme.Theme` that's used to format messages and tasks.
@@ -1687,7 +1762,12 @@ def _prompt_io(prompt_state: _PromptState) -> _PromptIo:
     if prompt_state is _PromptState.FORCED:
         tty = yuio.term.get_tty(color_support=io_state.color)
         if tty is not None:
-            return _PromptIo(_DisplayChannel(tty, bypass_suspension=True), tty)
+            return _PromptIo(
+                _DisplayChannel(
+                    tty, bypass_suspension=True, theme=_stderr_channel().theme
+                ),
+                tty,
+            )
     return _PromptIo(_bypass_stderr_channel(), io_state.stderr_term)
 
 
@@ -2508,7 +2588,8 @@ class MessageChannelBase:
     :param term:
         terminal that this channel's messages are written through.
     :param theme:
-        theme to format with; if not given, the theme from :func:`get_theme`.
+        theme to format with; if not given, the theme :func:`setup` was
+        configured with, unadapted.
 
     .. autoattribute:: term
 
@@ -2560,7 +2641,9 @@ class MessageChannelBase:
     def theme(self) -> yuio.theme.Theme:
         """
         Theme this channel formats with: its own if it was given one,
-        otherwise the theme from :func:`get_theme`.
+        otherwise the theme :func:`setup` was configured with. That theme is
+        not adapted for this channel's destination; :func:`get_theme` returns
+        the one adapted for the standard error stream.
 
         """
 
@@ -3036,7 +3119,8 @@ class MessageChannel(MessageChannelBase):
         where messages go, a :class:`~yuio.term.Term`. Use :meth:`from_stream`
         to build one over a raw stream.
     :param theme:
-        theme to format with; if not given, the theme from :func:`get_theme`.
+        theme to format with; if not given, the theme :func:`setup` was
+        configured with, unadapted.
     :param multiline:
         sets initial value for
         :attr:`ReprContext.multiline <yuio.string.ReprContext.multiline>`.
@@ -3171,19 +3255,27 @@ class _DisplayChannel(MessageChannel):
 
 
 def _stderr_channel() -> MessageChannelBase:
-    return _state().stderr_channel
+    state = _state()
+    state._adapt_themes()
+    return state.stderr_channel
 
 
 def _stdout_channel() -> MessageChannelBase:
-    return _state().stdout_channel
+    state = _state()
+    state._adapt_themes()
+    return state.stdout_channel
 
 
 def _bypass_stderr_channel() -> MessageChannelBase:
-    return _state().bypass_stderr
+    state = _state()
+    state._adapt_themes()
+    return state.bypass_stderr
 
 
 def _bypass_stdout_channel() -> MessageChannelBase:
-    return _state().bypass_stdout
+    state = _state()
+    state._adapt_themes()
+    return state.bypass_stdout
 
 
 if TYPE_CHECKING:

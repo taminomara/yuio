@@ -17,7 +17,7 @@ def main():
     yuio.io.heading("Custom decorations")
     yuio.io.info("This is an info message")
 
-main.theme = Theme
+main.theme = Theme()
 
 if __name__ == "__main__":
     main.run()

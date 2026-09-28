@@ -2,10 +2,11 @@
 
 Modules: `yuio.theme` (`Theme`/`BaseTheme`/`DefaultTheme`, color-path resolution,
 message decorations) + `yuio.color` (`Color`, `ColorValue`, `ColorSupport`) +
-`yuio.term` (`Lightness`, `TerminalTheme` — adaptive-theme inputs, not in
-`yuio.theme`/`yuio.color`). Covers customizing colors/decorations, adapting to
-terminal background, and the low-level color model consumed via `yuio.io`
-(`<c ...>` tags — see io-output.md for tag syntax itself).
+`yuio.term` (`Lightness`, `TerminalPalette`, `query_terminal_palette` —
+adaptive-theme inputs, not in `yuio.theme`/`yuio.color`). Covers customizing
+colors/decorations, adapting to terminal background, and the low-level color
+model consumed via `yuio.io` (`<c ...>` tags — see io-output.md for tag syntax
+itself).
 
 ## Theme class hierarchy
 
@@ -70,7 +71,7 @@ Adding any key to `colors` makes it usable as an inline `<c key>` tag:
 class Theme(yuio.theme.DefaultTheme):
     colors = {"custom_tag": "bold magenta inverse"}
 
-yuio.io.setup(theme=Theme)  # must be the active theme, see below
+yuio.io.setup(theme=Theme())  # must be the active theme, see below
 yuio.io.info("This is a <c custom_tag>custom color tag!</c>")
 ```
 
@@ -118,7 +119,7 @@ Instance-level `Theme.set_color(path: str, color: str | Color, /)` and
 `Theme.set_msg_decoration_unicode`/`_ascii(name: str, msg_decoration: str, /)`
 mutate a live theme after construction (both args positional-only, path/name
 first). `_set_color_if_not_overridden(path, color, /)` and its
-`_set_msg_decoration_*_if_not_overridden` siblings are the `__init__`-time
+`_set_msg_decoration_*_if_not_overridden` siblings are the `__init__`/`for_term`
 variants: they only set the value if no *subclass* already declared that path
 explicitly, so a subclass's own `colors`/`msg_decorations_*` entries always win
 over dynamically-computed defaults. `Theme.check()` (call from unit tests, not
@@ -132,24 +133,23 @@ at runtime — it's slow) **raises** `RecursiveThemeWarning` on recursive paths
 @yuio.app.app
 def main(): ...
 
-main.theme = Theme          # assign the class (or an already-built instance)
+main.theme = Theme()        # an instance, never the class
 
 # or, outside an App:
-yuio.io.setup(theme=Theme)
+yuio.io.setup(theme=Theme())
 ```
 
-`App.theme` / `yuio.io.setup(theme=)` accept `Theme | Callable[[Term], Theme] |
-None`. Passing the **class** (not `Theme()`) is the documented idiom — yuio
-constructs it with the right `Term` once one is available, and `DefaultTheme`'s
-`__init__` needs that `Term` to compute adaptive colors. Low-level entry point:
-`yuio.theme.load(term: Term, theme_ctor: Callable[[Term], Theme] | None = None,
-/) -> Theme` (both args positional-only; `theme_ctor` defaults to
-`DefaultTheme`). `setup`/`App` route through `load()` whenever you pass a class
-or nothing; `load()` additionally overlays a theme from the `YUIO_THEME_PATH`
-JSON file if that env var is set — inline source comments mark this JSON-based
-loading as beta, so don't build a theme-authoring workflow around it yet.
-**Passing an already-constructed `Theme` instance skips `load()` entirely**,
-which also skips any `YUIO_THEME_PATH` overlay.
+`App.theme` / `yuio.io.setup(theme=)` accept `Theme | None` — an instance only;
+a class or a constructor is a type error, and blows up at runtime. The instance
+you pass is the *base* theme: yuio adapts it per destination through
+`Theme.for_term` (see below) and hands the resulting copies to its channels, so
+`yuio.io.get_theme()` returns the copy adapted for stderr, not the instance you
+passed. Low-level entry point:
+`yuio.theme.load() -> Theme` (no arguments): it builds a `DefaultTheme` and
+overlays a theme from the `YUIO_THEME_PATH` JSON file if that env var is set —
+inline source comments mark this JSON-based loading as beta, so don't build a
+theme-authoring workflow around it yet. **Passing a `Theme` to `setup` skips
+`load()` entirely**, which also skips any `YUIO_THEME_PATH` overlay.
 
 ## Decorations, spinner, progress bar
 
@@ -186,43 +186,54 @@ class Theme(yuio.theme.DefaultTheme):
 (`yuio.color`), not `Color` — among these transforms, `Color` has only `lerp`;
 `Color.darken` raises `AttributeError`. `amount` is clamped to `[0, 1]`.
 
-`yuio.term.TerminalTheme` (frozen/slots dataclass) carries the detected
-terminal palette: `background`, `foreground`, and `black`/`bright_black` through
-`white`/`bright_white` (all `ColorValue`), plus `lightness: Lightness`.
+`yuio.term.TerminalPalette` (frozen/slots dataclass) carries the colors
+a terminal reports: `background`, `foreground`, and `black`/`bright_black`
+through `white`/`bright_white` (all `ColorValue`), plus `lightness: Lightness`.
 `yuio.term.Lightness` members: `UNKNOWN` (first; the default/failure branch —
 most terminals never report background color, so always handle it), `DARK`,
-`LIGHT`. `Term.terminal_theme: TerminalTheme | None` — `None` when detection
-failed; guard before use.
+`LIGHT`. `yuio.term.query_terminal_palette(term, /) -> TerminalPalette | None`
+asks a terminal over OSC queries; it is not cached and errors propagate, so call
+it once and keep the answer. A palette is never an attribute of `Term`.
 
-`DefaultTheme.__init__(self, term: yuio.term.Term)` is where adaptive colors get
-computed; call `super().__init__(term)` first, bail out if `term.terminal_theme`
-is `None`, then use `_set_color_if_not_overridden` so a subclass can still
-force its own value:
+`Theme.for_term(self, term: Term, palette: TerminalPalette | None, /) -> Self`
+is where adaptive colors get computed. It must return a copy, never `self`:
+`super().for_term(term, palette)` gives you one (`Theme.copy()` on its own does
+too). `palette` is `None` whenever the destination didn't report colors, so
+guard before use, then use `_set_color_if_not_overridden` so a subclass can
+still force its own value:
 
 ```python
 class Theme(yuio.theme.DefaultTheme):
-    def __init__(self, term: yuio.term.Term):
-        super().__init__(term)
-        if not term.terminal_theme:
-            return
-        background = term.terminal_theme.background
-        magenta = term.terminal_theme.magenta
-        match term.terminal_theme.lightness:
+    def for_term(self, term, palette, /):
+        theme = super().for_term(term, palette)
+        if palette is None:
+            return theme
+        background = palette.background
+        magenta = palette.magenta
+        match palette.lightness:
             case yuio.term.Lightness.LIGHT:
                 dark_magenta = magenta.match_luminosity(background.darken(0.2))
             case yuio.term.Lightness.DARK:
                 dark_magenta = magenta.match_luminosity(background.lighten(0.2))
             case _:
                 dark_magenta = magenta.match_luminosity(background)
-        self._set_color_if_not_overridden(
+        theme._set_color_if_not_overridden(
             "dark_magenta_bg", yuio.color.Color(back=dark_magenta)
         )
+        return theme
 ```
 
+`yuio.io` runs `for_term` once per `setup()` — inside `setup()`, or on the first
+use of `yuio.io.stderr`/`yuio.io.stdout` when there was no `setup()` — and only
+for its own two channels; a `MessageChannel` of your own never adapts. Only the
+controlling terminal is asked for a palette, and only when stderr *is* that
+terminal, so under `prog 2>log` nothing is queried and every `for_term` gets
+`None`.
+
 `term/<name>` color paths (e.g. `term/bright_blue`, used above for progress-bar
-gradients) mirror the same 18 `TerminalTheme` field names and default to
-`Color.NONE`; `DefaultTheme` fills them in from `terminal_theme` automatically,
-but only when the terminal both supports true color and its theme was detected.
+gradients) mirror the same 18 `TerminalPalette` field names and default to
+`Color.NONE`; `DefaultTheme` fills them in from the `palette` automatically, but
+only when the terminal both supports true color and a palette was reported.
 
 ## The `Color` / `ColorValue` API
 

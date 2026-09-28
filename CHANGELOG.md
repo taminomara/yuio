@@ -14,6 +14,20 @@ and run `poe lint` to replace:
 
 ## [Unreleased]
 
+- 💥 Themes are instances that adapt per destination. `yuio.io.setup(theme=)` and
+  `App.theme` take a `yuio.theme.Theme` instance, not a class or a constructor:
+  `main.theme = MyTheme()`. `DefaultTheme()` takes no arguments;
+  `yuio.theme.load()` takes none either. To read the terminal's colors, override
+  `Theme.for_term(term, palette)` instead of `__init__`: it must return a copy
+  (`super().for_term(...)` gives you one) and may set colors on it with
+  `_set_color_if_not_overridden`. `Theme.copy()` is new.
+  `yuio.term.TerminalTheme` is renamed to `yuio.term.TerminalPalette`, it no
+  longer lives on `Term`, and `yuio.term.query_terminal_palette(term)` asks a
+  terminal for it. Yuio asks the controlling terminal once per `setup`, only
+  when stderr is that terminal, inside `setup()` or on the first use of
+  `yuio.io.stderr`/`stdout`; a channel over any other stream gets no palette,
+  and under `prog 2>log` nothing is queried. `get_theme()` returns the theme
+  adapted for stderr.
 - 💥 `NO_COLOR`, `FORCE_NO_COLOR`, `FORCE_COLOR`, `YUIO_FORCE_FULL_TERM_SUPPORT`
   and `--color` now apply only to the program's own standard streams and to
   `yuio.term.get_tty()`. A terminal you build with
@@ -25,9 +39,9 @@ and run `poe lint` to replace:
   `color=` and `interactive=` and re-applies them on every call, so
   `prog --no-color` prints plain text from the moment `App.run` starts even if
   something was printed at import time. Touching `yuio.io.stderr`, a channel,
-  `get_theme()` or `get_term()` no longer wraps the standard streams or opens
-  the terminal: only `yuio.io.setup()` and `yuio.io.wrap_streams()` wrap them,
-  and only printing through the task display opens the terminal.
+  `get_theme()` or `get_term()` no longer wraps the standard streams: only
+  `yuio.io.setup()` and `yuio.io.wrap_streams()` wrap them. `get_term()` never
+  opens the controlling terminal either.
   `yuio.term.get_interactive_term_from_streams(ostream, istream)` builds a
   terminal over a pair of streams; `get_term_from_stream` takes one stream.
 - 💥 The command-line scan that resolves colors before argument parsing accepts
@@ -455,6 +469,13 @@ the changes that need more than a substitution.
 | removed | `yuio.term.Term.make_dummy()`                                                | `yuio.string.ReprContext.make_dummy()` for formatting, or a `Term` over a stream of your own                                      |
 | removed | `yuio.theme.Theme.separate_headings`                                         | nothing; a theme file setting it is ignored without complaint                                                                     |
 | removed | `yuio.theme.Theme.fallback_width`, and the `fallback_width` theme-file key   | `yuio.io.MessageChannel(dest, width=120)`; a theme file setting it is ignored without complaint                                   |
+| removed | `yuio.term.Term.terminal_theme`                                              | the `palette` argument of `yuio.theme.Theme.for_term`, or `yuio.term.query_terminal_palette(term)` for a terminal of your own     |
+| removed | `yuio.theme.DefaultTheme(term)`, and every other theme taking a `Term`       | `yuio.theme.DefaultTheme()`; override `for_term(term, palette)` to adapt to a destination; see below                              |
+| renamed | `yuio.term.TerminalTheme`                                                    | `yuio.term.TerminalPalette`                                                                                                       |
+| added   | —                                                                            | `yuio.theme.Theme.copy()`, and `yuio.theme.Theme.for_term(term, palette)`, which must return one                                  |
+| changed | `App.theme = MyTheme` / `yuio.io.setup(theme=MyTheme)` taking a class        | they take an instance: `main.theme = MyTheme()`, `yuio.io.setup(theme=MyTheme())`; see below                                      |
+| changed | `yuio.theme.load(term, theme_ctor)`                                          | `yuio.theme.load()`, with no arguments                                                                                            |
+| changed | `yuio.io.get_theme()` returning the instance `setup` was given               | the copy `for_term` made for stderr; keep your own reference if you need the base                                                 |
 | removed | `yuio.exec.exec(..., logger=..., level=...)`                                 | `yuio.exec.exec(..., stdout=..., stderr=...)`, taking per-stream handlers; see below                                              |
 | renamed | `ask(..., default=X)`, the value `enter` accepts                             | `ask(..., default_interactive=X)`; leaving it spelled `default=` silently changes what it does; see below                         |
 | renamed | `ask(..., default_non_interactive=X)`, the unattended value                  | `ask(..., default=X)`                                                                                                             |
@@ -534,6 +555,54 @@ yuio.io.setup(theme=my_theme)  # process-wide policy only
 channel = yuio.io.MessageChannel(term=my_term)
 channel.info("...")  # moves this caller's output, not the whole program's
 ```
+
+**A theme is an instance, and it adapts itself to each destination.**
+
+`App.theme` and `yuio.io.setup(theme=)` used to take a class or a callable,
+because a theme needed the terminal in its constructor. A theme is now built
+before Yuio sees it, and Yuio asks it for a per-destination copy through
+`Theme.for_term(term, palette)` instead.
+
+Before:
+
+```python
+class MyTheme(yuio.theme.DefaultTheme):
+    def __init__(self, term: yuio.term.Term):
+        super().__init__(term)
+        if term.terminal_theme:
+            self._set_color_if_not_overridden(
+                "accent_color", yuio.color.Color(fore=term.terminal_theme.magenta)
+            )
+
+main.theme = MyTheme
+```
+
+After:
+
+```python
+class MyTheme(yuio.theme.DefaultTheme):
+    def for_term(self, term, palette, /):
+        theme = super().for_term(term, palette)
+        if palette is not None:
+            theme._set_color_if_not_overridden(
+                "accent_color", yuio.color.Color(fore=palette.magenta)
+            )
+        return theme
+
+main.theme = MyTheme()
+```
+
+`for_term` must return a copy; `super().for_term(...)` gives you one, and
+`Theme.copy()` makes one on its own. `palette` is a `yuio.term.TerminalPalette`
+— the old `yuio.term.TerminalTheme`, no longer an attribute of `Term` — or
+`None` when the destination reported no colors. Yuio asks the controlling
+terminal for its palette once per `yuio.io.setup()`, and only when the error
+stream is that terminal, so under `prog 2>log` every `for_term` gets `None`;
+`yuio.term.query_terminal_palette(term)` asks a terminal of your own.
+
+`yuio.io.get_theme()` returns the copy adapted for the error stream, not the
+instance you passed to `setup`, so a mutation you make through `get_theme()`
+after setup no longer reaches the base theme.
 
 **A formatting context comes from a channel.**
 

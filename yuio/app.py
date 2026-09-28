@@ -521,7 +521,7 @@ def app(
     allow_abbrev: bool = False,
     subcommand_required: bool = True,
     setup_logging: bool = True,
-    theme: yuio.theme.Theme | _t.Callable[[], yuio.theme.Theme] | None = None,
+    theme: yuio.theme.Theme | None = None,
     version: str | None = None,
     bug_report: yuio.dbg.ReportSettings | bool = False,
     is_dev_mode: bool | None = None,
@@ -539,7 +539,7 @@ def app(
     allow_abbrev: bool = False,
     subcommand_required: bool = True,
     setup_logging: bool = True,
-    theme: yuio.theme.Theme | _t.Callable[[], yuio.theme.Theme] | None = None,
+    theme: yuio.theme.Theme | None = None,
     version: str | None = None,
     bug_report: yuio.dbg.ReportSettings | bool = False,
     is_dev_mode: bool | None = None,
@@ -556,7 +556,7 @@ def app(
     allow_abbrev: bool = False,
     subcommand_required: bool = True,
     setup_logging: bool = True,
-    theme: yuio.theme.Theme | _t.Callable[[], yuio.theme.Theme] | None = None,
+    theme: yuio.theme.Theme | None = None,
     version: str | None = None,
     bug_report: yuio.dbg.ReportSettings | bool = False,
     is_dev_mode: bool | None = None,
@@ -788,7 +788,7 @@ class App(_t.Generic[C]):
         subcommand_required: bool = True,
         allow_abbrev: bool = False,
         setup_logging: bool = True,
-        theme: yuio.theme.Theme | _t.Callable[[], yuio.theme.Theme] | None = None,
+        theme: yuio.theme.Theme | None = None,
         version: str | None = None,
         bug_report: yuio.dbg.ReportSettings | bool = False,
         is_dev_mode: bool | None = None,
@@ -931,10 +931,9 @@ class App(_t.Generic[C]):
 
         """
 
-        self.theme: yuio.theme.Theme | _t.Callable[[], yuio.theme.Theme] | None = theme
+        self.theme: yuio.theme.Theme | None = theme
         """
-        A custom theme that will be passed to :func:`yuio.io.setup`
-        on application startup.
+        A theme instance passed to :func:`yuio.io.setup` on every run.
 
         .. note::
 
@@ -1268,12 +1267,9 @@ class App(_t.Generic[C]):
             sys.exit(0)
 
         color, interactive = _prescan(args)
-        yuio.io.setup(color=color, interactive=interactive, wrap_stdio=True)
-        if self.theme is not None:
-            theme = self.theme
-            if not isinstance(theme, yuio.theme.Theme):
-                theme = theme()
-            yuio.io.setup(theme=theme)
+        yuio.io.setup(
+            theme=self.theme, color=color, interactive=interactive, wrap_stdio=True
+        )
 
         try:
             if self.is_dev_mode is None:

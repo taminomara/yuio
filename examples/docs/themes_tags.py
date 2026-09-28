@@ -11,7 +11,7 @@ class Theme(yuio.theme.DefaultTheme):
 def main():
     yuio.io.info("This is a <c custom_tag>custom color tag!</c>")
 
-main.theme = Theme
+main.theme = Theme()
 
 if __name__ == "__main__":
     main.run()

@@ -18,7 +18,7 @@ and derive if from :class:`yuio.theme.DefaultTheme`:
         ...
 
 If you're using Yuio apps, set :attr:`App.theme <yuio.app.App.theme>`, otherwise
-pass theme to :func:`yuio.io.setup`:
+pass a theme instance to :func:`yuio.io.setup`:
 
 .. tab-set::
 
@@ -32,13 +32,13 @@ pass theme to :func:`yuio.io.setup`:
             def main():
                 ...
 
-            main.theme = Theme
+            main.theme = Theme()
 
     .. tab-item:: Setup
 
         .. code-block:: python
 
-            yuio.io.setup(theme=Theme)
+            yuio.io.setup(theme=Theme())
 
 
 Configure colors
@@ -101,9 +101,11 @@ of Yuio's color namespaces, and see all available color paths in
 Set colors dynamically
 ~~~~~~~~~~~~~~~~~~~~~~
 
-:class:`~yuio.theme.DefaultTheme` receives a :class:`~yuio.term.Term` instance
-in its constructor, allowing you to set colors dynamically depending on the terminal's
-color scheme:
+Override :meth:`Theme.for_term <yuio.theme.Theme.for_term>` to set colors for one
+destination. It gets the :class:`~yuio.term.Term` messages will go to, and
+a :class:`~yuio.term.TerminalPalette` with the colors that terminal reports, or
+:data:`None` when it didn't report any. Return the copy that
+``super().for_term(...)`` gives you:
 
 .. literalinclude:: /../../examples/docs/themes_dynamic_colors.py
     :language: python

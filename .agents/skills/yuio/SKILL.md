@@ -143,7 +143,7 @@ appears in **no** row may still live in its routed reference — see the Off-map
 |---|---|---|---|
 | Print colored/semantic messages, headings, Markdown/RST/highlighted code; wire `-v` → logging | `info`/`warning`/`success`/`error`/`error_with_tb`/`heading`/`hr`/`raw`, `<c …>` tags + backtick spans + `%#r`/`%+r`/t-string flags, `md`/`rst`/`hl`, `MessageChannel` + `yuio.io.stdout`/`yuio.io.stderr`, `Handler`/`Formatter` logging, `enable_internal_logging` · `yuio.io`/`yuio.md`/`yuio.rst`/`yuio.hl` | io-output.md | strings.md, theming.md, io-tasks.md |
 | Build colorized/formatted message value types in an I/O-free model layer | `Format`/`JoinStr`/`And`/`Or`/`Plural`/`Ordinal`/`Link`/`Indent`/`Wrap`/`Stack`/`ColorizedString`, `__rich_repr__`/`__colorized_str__`, `ReprContext`/`make_repr_context`/`colorize`, `Printable`, `line_width`, `NO_WRAP_START/END` · `yuio.string` | strings.md | io-output.md |
-| Customize colors, decorations & spinner/progress glyphs; adapt to light/dark terminal | `DefaultTheme` subclass + `colors={}`, color-path syntax, `tag=` severities, `msg_decorations_*` glyphs, `Color`/`ColorValue` (`darken`/`lighten`/`match_luminosity`/`lerp`), `TerminalTheme`/`Lightness`, `ColorSupport`, `get_term_from_stream` · `yuio.theme`/`yuio.color`/`yuio.term` | theming.md | io-output.md, strings.md |
+| Customize colors, decorations & spinner/progress glyphs; adapt to light/dark terminal | `DefaultTheme` subclass + `colors={}`, color-path syntax, `tag=` severities, `msg_decorations_*` glyphs, `Color`/`ColorValue` (`darken`/`lighten`/`match_luminosity`/`lerp`), `for_term(term, palette)`, `TerminalPalette`/`Lightness`, `ColorSupport`, `get_term_from_stream` · `yuio.theme`/`yuio.color`/`yuio.term` | theming.md | io-output.md, strings.md |
 
 ### Prompts, progress & widgets
 
@@ -185,7 +185,7 @@ re-exports it (or to no module at all). Import from the left column:
 | `ARGS_GROUP` | `yuio.cli` | **not** re-exported by `yuio.app` (the other group singletons are) |
 | `darken`/`lighten`/`match_luminosity` | `ColorValue` (`yuio.color`) | `Color` has only `lerp`; `Color.darken` → `AttributeError` |
 | `as_code(color_support)` | `Color` (`yuio.color`) | requires a `ColorSupport` arg — not zero-arg |
-| `Lightness`, `TerminalTheme` | `yuio.term` | **not** `yuio.theme`/`yuio.color` |
+| `Lightness`, `TerminalPalette`, `query_terminal_palette` | `yuio.term` | **not** `yuio.theme`/`yuio.color` |
 | `NO_WRAP_START`/`NO_WRAP_END` | `yuio.string` | **not** `yuio.color` |
 | `PrettyException` | `yuio` root | **not** `yuio.util` |
 | `DISABLED`/`COLLAPSE`/`MISSING`/`POSITIONAL` | `yuio` root | **not** `yuio.app`/`yuio.cli`/`yuio.complete` |

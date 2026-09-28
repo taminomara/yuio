@@ -630,7 +630,7 @@ class _ImmutableDict(_t.Mapping[K, V], _t.Generic[K, V]):
         if source is None:
             raise TypeError(
                 f"Theme._set_{self.__attr}_if_not_overridden can't be called "
-                "outside of __init__"
+                "outside of __init__ or for_term"
             )
         prev_source = self.__sources.get(key)
         if prev_source is None or issubclass(source, prev_source):

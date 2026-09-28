@@ -10,6 +10,8 @@ import yuio.color
 import yuio.term
 import yuio.theme
 
+from .conftest import make_palette
+
 
 class TestColors:
     def test_colors_immutable(self, theme):
@@ -490,27 +492,7 @@ class TestBrokenTheme:
             theme.check()
 
 
-palette_dark = yuio.term.TerminalPalette(
-    background=yuio.color.ColorValue.from_hex("#00240A"),
-    foreground=yuio.color.ColorValue.from_hex("#FFCFCF"),
-    black=yuio.color.ColorValue.from_hex("#000000"),
-    bright_black=yuio.color.ColorValue.from_hex("#000000"),
-    red=yuio.color.ColorValue.from_hex("#FF0000"),
-    bright_red=yuio.color.ColorValue.from_hex("#FF0000"),
-    green=yuio.color.ColorValue.from_hex("#00FF00"),
-    bright_green=yuio.color.ColorValue.from_hex("#00FF00"),
-    yellow=yuio.color.ColorValue.from_hex("#FFFF00"),
-    bright_yellow=yuio.color.ColorValue.from_hex("#FFFF00"),
-    blue=yuio.color.ColorValue.from_hex("#0000FF"),
-    bright_blue=yuio.color.ColorValue.from_hex("#0000FF"),
-    magenta=yuio.color.ColorValue.from_hex("#FF00FF"),
-    bright_magenta=yuio.color.ColorValue.from_hex("#FF00FF"),
-    cyan=yuio.color.ColorValue.from_hex("#00FFFF"),
-    bright_cyan=yuio.color.ColorValue.from_hex("#00FFFF"),
-    white=yuio.color.ColorValue.from_hex("#FFFFFF"),
-    bright_white=yuio.color.ColorValue.from_hex("#FFFFFF"),
-    lightness=yuio.term.Lightness.DARK,
-)
+palette_dark = make_palette()
 
 palette_light = dataclasses.replace(
     palette_dark,
@@ -519,10 +501,7 @@ palette_light = dataclasses.replace(
     lightness=yuio.term.Lightness.LIGHT,
 )
 
-palette_unknown = dataclasses.replace(
-    palette_dark,
-    lightness=yuio.term.Lightness.UNKNOWN,
-)
+palette_unknown = make_palette(lightness=yuio.term.Lightness.UNKNOWN)
 
 
 class TestDefaultTheme:

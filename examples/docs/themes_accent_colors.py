@@ -19,7 +19,7 @@ def main():
             task.progress(i, 100)
             time.sleep(0.05)
 
-main.theme = Theme
+main.theme = Theme()
 
 if __name__ == "__main__":
     main.run()

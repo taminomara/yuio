@@ -41,9 +41,12 @@ from .conftest import (
     _MockedOStream,
     _TtyStream,
     clean_child_env,
+    make_palette,
     make_term,
     run_isolated_snippet,
 )
+
+_PALETTE = make_palette()
 
 InstallOutput = _t.Callable[..., yuio.io._IoState]
 
@@ -87,10 +90,12 @@ class TestSetup:
         with pytest.raises(TypeError, match=name):
             yuio.io.setup(**{name: True})
 
-    def test_theme(self):
+    def test_theme(self, term):
         theme = yuio.theme.DefaultTheme()
         yuio.io.setup(theme=theme)
-        assert yuio.io.get_theme() is theme
+        assert yuio.io._state().theme is theme
+        assert type(yuio.io.get_theme()) is yuio.theme.DefaultTheme
+        assert yuio.io.get_theme() is not theme
 
     def test_a_theme_given_to_setup_is_not_looked_for_in_the_theme_file(
         self, monkeypatch: pytest.MonkeyPatch
@@ -110,7 +115,7 @@ class TestSetup:
             for w in caught
             if issubclass(w.category, yuio.theme.ThemeWarning)
         ] == []
-        assert yuio.io.get_theme() is mine
+        assert yuio.io._state().theme is mine
 
     def test_a_theme_given_to_setup_is_not_reported_as_unloadable(
         self, monkeypatch: pytest.MonkeyPatch
@@ -128,7 +133,7 @@ class TestSetup:
             yuio.io.info("hello")
 
         assert stderr.getvalue() == "hello\n"
-        assert yuio.io.get_theme() is mine
+        assert yuio.io._state().theme is mine
 
     def test_a_configured_theme_file_that_cannot_be_read_falls_back_silently(
         self, monkeypatch: pytest.MonkeyPatch
@@ -495,6 +500,266 @@ class TestStateSideEffects(_RedirectedStandardStreams):
         yuio.io.setup(wrap_stdio=False)
         assert yuio.io._state().display is not None
         assert self._unwrapped()
+
+
+class TestThemeAdaptation:
+    @pytest.fixture(autouse=True)
+    def redirected(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        term_device: int,
+        fresh_output_layer: None,
+    ):
+        self.stderr = _MockedOStream(device=term_device)
+        self.stdout = _MockedOStream()
+        self.stdin = _MockedIStream(device=term_device)
+        self._monkeypatch = monkeypatch
+        monkeypatch.setattr(yuio.term, "_TTY_SETUP_PERFORMED", True)
+        monkeypatch.setattr(yuio.term, "_TTY_OSTREAM", self.stderr)
+        monkeypatch.setattr(yuio.term, "_TTY_ISTREAM", self.stdin)
+        for name in _COLOR_ENV:
+            monkeypatch.delenv(name, raising=False)
+        # With no flag, `FORCE_COLOR` is what gives the mocked terminals a colour
+        # level; the mocks report `isatty()` as True.
+        monkeypatch.setenv("FORCE_COLOR", "1")
+        self.queries: list[object] = []
+        monkeypatch.setattr(
+            yuio.term,
+            "query_terminal_palette",
+            lambda t: self.queries.append(t) or _PALETTE,
+        )
+
+    def _redirect(self):
+        # Called from the test body: pytest reinstalls capture between setup and call.
+        self._monkeypatch.setattr("sys.stderr", self.stderr)
+        self._monkeypatch.setattr("sys.stdout", self.stdout)
+        self._monkeypatch.setattr("sys.stdin", self.stdin)
+
+    class Marking(yuio.theme.Theme):
+        calls: list[tuple[object, object]] = []
+
+        def for_term(self, term, palette, /):
+            theme = super().for_term(term, palette)
+            self.calls.append((term.ostream, palette))
+            theme.marked = True  # type: ignore
+            return theme
+
+    def test_for_term_runs_once_for_stderr_and_once_for_stdout_on_another_device(self):
+        self._redirect()
+
+        theme = self.Marking()
+        theme.calls.clear()
+        yuio.io.setup(theme=theme, wrap_stdio=False)
+
+        assert [o for o, _ in theme.calls] == [self.stderr, self.stdout]
+        for channel in (yuio.io.stderr, yuio.io.stdout, yuio.io.SuspendOutput().stderr):
+            assert getattr(channel.theme, "marked", False)
+
+    def test_for_term_runs_once_when_both_streams_are_one_device(
+        self, monkeypatch: pytest.MonkeyPatch, term_device: int
+    ):
+        self._redirect()
+
+        monkeypatch.setattr("sys.stdout", _MockedOStream(device=term_device))
+        theme = self.Marking()
+        theme.calls.clear()
+        yuio.io.setup(theme=theme, wrap_stdio=False)
+
+        assert len(theme.calls) == 1
+        assert yuio.io.stdout.theme is yuio.io.stderr.theme
+
+    def test_a_user_channel_never_adapts(self):
+        self._redirect()
+
+        theme = self.Marking()
+        theme.calls.clear()
+        yuio.io.MessageChannel.from_stream(io.StringIO()).info("x")
+
+        assert theme.calls == []
+        assert self.queries == []
+
+    def test_the_palette_is_queried_inside_setup(self):
+        self._redirect()
+
+        yuio.io.setup(color=True, wrap_stdio=False)
+        assert len(self.queries) == 1
+        yuio.io.info("x")
+        assert len(self.queries) == 1
+
+    def test_without_setup_the_palette_is_queried_on_first_use(self):
+        self._redirect()
+
+        yuio.io.get_term()
+        assert self.queries == []
+        yuio.io.stderr
+        assert len(self.queries) == 1
+
+    def test_a_file_channel_triggers_no_query(self):
+        self._redirect()
+
+        yuio.io.MessageChannel.from_stream(io.StringIO()).info("x")
+        assert self.queries == []
+
+    def test_with_stderr_redirected_nothing_is_queried(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        self._redirect()
+
+        monkeypatch.setattr("sys.stderr", _MockedOStream())
+        yuio.io.setup(color=True, wrap_stdio=False)
+        assert self.queries == []
+
+    def test_a_second_pty_gets_no_palette(self):
+        self._redirect()
+
+        # The fixture's stdout is a second terminal-like stream on no device.
+        theme = self.Marking()
+        theme.calls.clear()
+        yuio.io.setup(theme=theme, color=True, wrap_stdio=False)
+
+        assert theme.calls[0] == (self.stderr, _PALETTE)
+        assert theme.calls[1] == (self.stdout, None)
+
+    def test_a_changed_color_re_adapts_and_re_queries(self):
+        self._redirect()
+
+        theme = self.Marking()
+        theme.calls.clear()
+        yuio.io.setup(theme=theme, color=True, wrap_stdio=False)
+        yuio.io.setup(color=yuio.term.ColorSupport.ANSI_256, wrap_stdio=False)
+
+        assert len(theme.calls) == 4
+        assert len(self.queries) == 2
+
+    def test_no_colour_means_no_query(self):
+        self._redirect()
+
+        yuio.io.setup(color=False, wrap_stdio=False)
+        assert self.queries == []
+
+    def test_two_threads_touching_the_channels_both_see_adapted_themes(self):
+        self._redirect()
+
+        class Slow(self.Marking):
+            def for_term(self, term, palette, /):
+                time.sleep(0.05)
+                return super().for_term(term, palette)
+
+        yuio.io._configure(theme=Slow(), color=yuio.MISSING, interactive=yuio.MISSING)
+        yuio.io._state()._themes_adapted = False
+        seen: list[bool] = []
+
+        def touch(name: str):
+            channel = getattr(yuio.io, name)
+            seen.append(getattr(channel.theme, "marked", False))
+
+        threads = [
+            threading.Thread(target=touch, args=(n,)) for n in ("stderr", "stdout")
+        ]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+
+        assert seen == [True, True]
+
+    def test_a_question_that_is_the_first_call_renders_with_the_adapted_theme(self):
+        self._redirect()
+
+        theme = self.Marking()
+        theme.calls.clear()
+        yuio.io._configure(theme=theme, color=yuio.MISSING, interactive=yuio.MISSING)
+        yuio.io._state()._themes_adapted = False
+        yuio.io._state()._prompt_state = yuio.io._PromptState.INPUT_NOT_A_TERMINAL
+
+        assert yuio.io.ask("Q?", default="d") == "d"
+        assert getattr(yuio.io.stderr.theme, "marked", False)
+
+    def test_a_for_term_that_raises_propagates_every_time(self):
+        self._redirect()
+
+        class Broken(yuio.theme.Theme):
+            def for_term(self, term, palette, /):
+                raise RuntimeError("boom from for_term")
+
+        with pytest.raises(RuntimeError, match="boom from for_term"):
+            yuio.io._configure(
+                theme=Broken(), color=yuio.MISSING, interactive=yuio.MISSING
+            )
+
+        with pytest.raises(RuntimeError, match="boom from for_term"):
+            yuio.io.info("x")
+        with pytest.raises(RuntimeError, match="boom from for_term"):
+            yuio.io.info("x")
+        assert yuio.io._state()._themes_adapted is False
+
+    def test_a_for_term_that_asks_for_the_theme_gets_the_base(self):
+        self._redirect()
+
+        seen: list[object] = []
+
+        class Nosy(yuio.theme.Theme):
+            def for_term(self, term, palette, /):
+                seen.append(yuio.io.get_theme())
+                return super().for_term(term, palette)
+
+        theme = Nosy()
+        yuio.io.setup(theme=theme, wrap_stdio=False)
+
+        assert seen
+        assert all(s is theme for s in seen)
+
+    def test_a_display_built_by_a_log_handler_during_the_push_ends_up_adapted(self):
+        self._redirect()
+
+        class Logging(self.Marking):
+            def for_term(self, term, palette, /):
+                yuio._logger.warning("during the push")
+                return super().for_term(term, palette)
+
+        handler = yuio.io.Handler()
+        yuio._logger.addHandler(handler)
+        try:
+            yuio.io._configure(
+                theme=Logging(), color=yuio.MISSING, interactive=yuio.MISSING
+            )
+            yuio.io._state()._themes_adapted = False
+            yuio.io.stderr
+        finally:
+            yuio._logger.removeHandler(handler)
+
+        display = yuio.io._state().display
+        assert display is not None
+        assert getattr(display.theme, "marked", False)
+
+    def test_a_query_that_raises_yields_none_one_warning_and_no_recursion(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        self._redirect()
+
+        def boom(term):
+            raise TimeoutError("no answer")
+
+        monkeypatch.setattr(yuio.term, "query_terminal_palette", boom)
+        records: list[logging.LogRecord] = []
+
+        class Capture(logging.Handler):
+            def emit(self, record: logging.LogRecord):
+                records.append(record)
+
+        handler = yuio.io.Handler()
+        capture = Capture()
+        yuio._logger.addHandler(handler)
+        yuio._logger.addHandler(capture)
+        try:
+            yuio.io.setup(color=True, wrap_stdio=False)
+        finally:
+            yuio._logger.removeHandler(handler)
+            yuio._logger.removeHandler(capture)
+
+        assert yuio.io._state()._palette() is None
+        assert len(records) == 1
+        assert records[0].exc_info is not None
 
 
 class TestReconfigureOrder:
@@ -1213,6 +1478,9 @@ class TestSuspendResumeRedraw:
         destination = install_output(term, enable_bg_updates=True).display
         # Tests drive the updater by hand.
         monkeypatch.setattr(destination, "_ensure_bg_updates", lambda: None)
+        # Settle the themes, which replaces the render context, before a test
+        # instruments it.
+        yuio.io._state()._adapt_themes()
         return destination
 
     def test_suspension_is_detected_when_the_update_is_rate_limited(
@@ -8092,7 +8360,7 @@ class TestMessageChannel:
     def test_a_channel_without_a_theme_uses_the_base_theme(self):
         channel = yuio.io.MessageChannel(yuio.term.Term(io.StringIO()))
 
-        assert channel.theme is yuio.io.get_theme()
+        assert channel.theme is yuio.io._state().theme
 
     def test_an_explicit_theme_is_final(self):
         theme = yuio.theme.Theme()
@@ -9019,6 +9287,9 @@ class TestProgressFollowsDefaultChannel:
         # A default channel, with a frozen clock and a count of its renders.
         def start(term: yuio.term.Term | None = None, **kwargs: _t.Any) -> _Progress:
             destination = install_output(term, **kwargs).display
+            # Settle the themes, which replaces the render context, before the
+            # counter goes on it.
+            yuio.io._state()._adapt_themes()
             clock = _FrozenClock(monkeypatch)
             renders = _count_renders(destination, monkeypatch)
             return _Progress(destination, clock, renders)

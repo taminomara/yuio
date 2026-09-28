@@ -40,7 +40,7 @@ class Theme(yuio.theme.DefaultTheme):
 def main():
     yuio.io.info("This is a <c dark_magenta_bg>dark magenta background!</c>")
 
-main.theme = Theme
+main.theme = Theme()
 
 if __name__ == "__main__":
     main.run()
