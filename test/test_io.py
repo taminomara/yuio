@@ -9571,6 +9571,55 @@ class TestLog:
                 "m2 `%s`", yuio.io.WithBaseColor("arg", base_color="bold")
             )
 
+    def test_a_record_on_a_file_stderr_is_not_held_by_a_pause(
+        self, install_output: InstallOutput
+    ):
+        log = io.StringIO()
+        install_output(yuio.term.InteractiveTerm(log, _MockedIStream()), stderr=log)
+
+        with yuio.io.SuspendOutput():
+            self.logger.info("during the pause")
+            assert "during the pause" in log.getvalue()
+
+    def test_a_record_on_the_task_terminal_is_held_by_a_pause(
+        self, ostream: io.StringIO
+    ):
+        with yuio.io.SuspendOutput():
+            self.logger.info("during the pause")
+            assert "during the pause" not in ostream.getvalue()
+        assert "during the pause" in ostream.getvalue()
+
+    @pytest.mark.usefixtures("fresh_output_layer")
+    def test_a_record_that_is_the_first_call_renders_with_the_adapted_theme(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        stderr = _MockedOStream()
+        monkeypatch.setattr("sys.stderr", stderr)
+        monkeypatch.setattr("sys.stdout", _MockedOStream())
+        monkeypatch.setattr("sys.stdin", io.StringIO())
+        seen: list[object] = []
+
+        class Marking(yuio.theme.Theme):
+            colors = {"log:info": yuio.color.Color.FORE_RED}
+
+            def for_term(self, term, palette, /):
+                theme = super().for_term(term, palette)
+                theme.set_color("log:info", yuio.color.Color.FORE_GREEN)
+                seen.append(theme)
+                return theme
+
+        yuio.io._configure(
+            theme=Marking(),
+            color=yuio.term.ColorSupport.ANSI,
+            interactive=yuio.MISSING,
+        )
+        yuio.io._state()._themes_adapted = False
+
+        self.logger.info("first")
+
+        assert seen, "for_term ran"
+        assert "\x1b[;32m" in stderr.getvalue()
+
 
 class TestLogTask:
     @pytest.fixture

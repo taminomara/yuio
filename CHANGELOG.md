@@ -75,11 +75,11 @@ and run `poe lint` to replace:
   `yuio.io.stdout` when they reach the terminal that tasks are drawn on, writes
   to `sys.stdout` or `sys.stderr` while those streams are wrapped (a `print`, or
   a `yuio.io.MessageChannel` built over a wrapped stream), and records printed
-  by a `yuio.io.Handler`. A `yuio.io.MessageChannel` over any other destination
-  keeps writing during a pause. The standard streams are paused together when
-  they reach the same device: under `prog > /dev/tty` both built-in channels are
-  paused, under `prog > out.txt` only `yuio.io.stderr` is, and under
-  `prog 2>log` neither is.
+  by a `yuio.io.Handler`, which follow `yuio.io.stderr`. A
+  `yuio.io.MessageChannel` over any other destination keeps writing during a
+  pause. The standard streams are paused together when they reach the same
+  device: under `prog > /dev/tty` both built-in channels are paused, under
+  `prog > out.txt` only `yuio.io.stderr` is, and under `prog 2>log` neither is.
 - 💥 `yuio.io.SuspendOutput` is a plain context manager, not a channel. To print
   past a pause, use its `stderr` and `stdout` attributes:
   `with SuspendOutput() as o: o.stderr.info(...)`. `ignore_suspended=` is gone
@@ -237,6 +237,8 @@ and run `poe lint` to replace:
   on all three streams; its error stream used to be inherited. Under
   `prog 2>log --interactive` the child's errors now go to the terminal, not to
   `log`.
+- 💥 Log records printed by `yuio.io.Handler` follow `yuio.io.stderr`: when
+  stderr is a file or pipe, a `SuspendOutput` pause no longer holds them back.
 - ✨ Added `--interactive` and `--no-interactive`, declared on a `yuio.app` root
   app beside `--color`. `yuio.term` reads them by scanning the command line
   before argument parsing, so they apply to output that happens before a parser

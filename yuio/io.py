@@ -3308,8 +3308,7 @@ class SuspendOutput:
     tasks are drawn on, and anything written to :data:`sys.stdout`
     or :data:`sys.stderr` while those streams are wrapped (see :func:`setup`),
     whether by :func:`print` or by a :class:`MessageChannel` over a wrapped
-    stream. Records printed by a :class:`Handler` always go through the
-    display, so a pause holds them even when it doesn't hold :data:`stderr`.
+    stream. Records printed by a :class:`Handler` follow :data:`stderr`.
     Everything else is not paused, for example messages from
     a :class:`MessageChannel` over a log file.
 
@@ -4976,11 +4975,9 @@ class Handler(logging.Handler):
     """
     A handler that redirects all log messages to Yuio.
 
-    Records go through Yuio's task display to stderr, and :class:`SuspendOutput`
-    holds them. If stderr is not the terminal that tasks are drawn on,
-    :data:`stderr` messages don't go through the task display and are not held,
-    so records and messages can interleave, and a pause can let a message out
-    ahead of a record logged before it.
+    Records go through :data:`stderr`, so they follow its terminal, width,
+    theme and pause rule: when stderr is the terminal that tasks are drawn
+    on, :class:`SuspendOutput` holds them; when it is a file, it doesn't.
 
     """
 
@@ -4989,8 +4986,9 @@ class Handler(logging.Handler):
         self.setFormatter(Formatter())
 
     def emit(self, record: LogRecord):
-        display = _display()
-        display.print([self.format(record).rstrip() + "\n"], display.term.ostream)
+        channel = _stderr_channel()
+        msg = yuio.string.ColorizedString(self.format(record).rstrip() + "\n")
+        channel._print(msg, channel.make_repr_context())
 
 
 def _unwrapped(stream: _t.TextIO) -> _t.TextIO:

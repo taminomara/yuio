@@ -392,11 +392,9 @@ routes records through yuio's print pipeline; `yuio.io.Formatter` is its
 `logging.Formatter` (colorizes each field via `log/{field}:{level}`, adds a
 `%(colMessage)s` placeholder).
 
-Records go through the task display, so they land on stderr and a
-`SuspendOutput` holds them. If stderr is not the terminal that tasks are drawn
-on, `yuio.io.stderr` writes to it directly and a pause does not hold it. Records
-and messages sharing one file can then interleave, and a pause can let a
-message out ahead of a record logged before it.
+Records go through `yuio.io.stderr`, so they follow its terminal, width, theme
+and pause rule: when stderr is the terminal that tasks are drawn on, a
+`SuspendOutput` holds them; when it is a file or a pipe, it doesn't.
 
 Set `App(setup_logging=False)` (or `main.setup_logging = False`) to skip this
 wiring entirely — it also removes the `--verbose` flag — and install your own

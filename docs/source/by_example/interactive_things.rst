@@ -541,8 +541,7 @@ display: messages sent through :data:`yuio.io.stderr` or :data:`yuio.io.stdout`
 when they go to the terminal that tasks are drawn on, and anything written to
 :data:`sys.stdout` or :data:`sys.stderr` while those streams are wrapped,
 whether by :func:`print` or by a :class:`yuio.io.MessageChannel` over a wrapped
-stream. Records printed by a :class:`yuio.io.Handler` always go through the
-task display, so a pause holds log records even when it doesn't hold
+stream. Records printed by a :class:`yuio.io.Handler` follow
 :data:`yuio.io.stderr`. Everything else keeps flowing, such as messages from
 a :class:`yuio.io.MessageChannel` over a log file. To print past the pause, use
 the :attr:`~yuio.io.SuspendOutput.stderr` and
