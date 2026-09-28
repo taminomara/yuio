@@ -6345,52 +6345,52 @@ class TestWrap:
 
 
 class TestUnlimitedWidth:
-    def _ctx(self, ostream, istream, width):
+    def _ctx(self, ostream, width):
         return ReprContext(
-            term=yuio.term.Term(ostream, istream), theme=yuio.theme.Theme(), width=width
+            term=yuio.term.Term(ostream), theme=yuio.theme.Theme(), width=width
         )
 
-    def test_a_bare_context_has_no_width(self, ostream, istream):
-        assert self._ctx(ostream, istream, None).width is None
+    def test_a_bare_context_has_no_width(self, ostream):
+        assert self._ctx(ostream, None).width is None
 
-    def test_with_settings_none_means_unlimited(self, ostream, istream):
-        ctx = self._ctx(ostream, istream, 20)
+    def test_with_settings_none_means_unlimited(self, ostream):
+        ctx = self._ctx(ostream, 20)
         with ctx.with_settings(width=None):
             assert ctx.width is None
         assert ctx.width == 20
 
-    def test_with_settings_missing_inherits(self, ostream, istream):
-        ctx = self._ctx(ostream, istream, 20)
+    def test_with_settings_missing_inherits(self, ostream):
+        ctx = self._ctx(ostream, 20)
         with ctx.with_settings(width=yuio.MISSING):
             assert ctx.width == 20
 
-    def test_an_unlimited_wrap_is_one_line(self, ostream, istream):
-        ctx = self._ctx(ostream, istream, None)
+    def test_an_unlimited_wrap_is_one_line(self, ostream):
+        ctx = self._ctx(ostream, None)
         text = "word " * 100
         assert str(ctx.str(yuio.string.Wrap(text.strip()))) == text.strip()
 
-    def test_an_explicit_none_on_wrap_is_unlimited(self, ostream, istream):
-        ctx = self._ctx(ostream, istream, 5)
+    def test_an_explicit_none_on_wrap_is_unlimited(self, ostream):
+        ctx = self._ctx(ostream, 5)
         assert (
             str(ctx.str(yuio.string.Wrap("aaa bbb ccc", width=None))) == "aaa bbb ccc"
         )
 
-    def test_an_unlimited_ruler_is_eighty_wide(self, ostream, istream):
-        ctx = self._ctx(ostream, istream, None)
+    def test_an_unlimited_ruler_is_eighty_wide(self, ostream):
+        ctx = self._ctx(ostream, None)
         assert len(str(ctx.str(yuio.string.Hr(middle="-")))) == 80
 
-    def test_an_explicit_none_on_hr_is_eighty_wide(self, ostream, istream):
-        ctx = self._ctx(ostream, istream, 20)
+    def test_an_explicit_none_on_hr_is_eighty_wide(self, ostream):
+        ctx = self._ctx(ostream, 20)
         assert len(str(ctx.str(yuio.string.Hr(middle="-", width=None)))) == 80
 
-    def test_indent_under_unlimited_width_does_not_wrap(self, ostream, istream):
-        ctx = self._ctx(ostream, istream, None)
+    def test_indent_under_unlimited_width_does_not_wrap(self, ostream):
+        ctx = self._ctx(ostream, None)
         text = "word " * 50
         rendered = str(ctx.str(yuio.string.Indent(text.strip(), indent=2)))
         assert rendered == "  " + text.strip()
 
-    def test_markdown_under_unlimited_width_does_not_wrap(self, ostream, istream):
-        ctx = self._ctx(ostream, istream, None)
+    def test_markdown_under_unlimited_width_does_not_wrap(self, ostream):
+        ctx = self._ctx(ostream, None)
         text = "word " * 50
         rendered = str(ctx.str(yuio.string.Md(text.strip())))
         assert "\n" not in rendered
@@ -6470,9 +6470,9 @@ class TestWithBaseColor:
                 "foo [https://a.com]"
             )
 
-        def test_link_no_colors(self, ostream, istream):
+        def test_link_no_colors(self, ostream):
             ctx = ReprContext(
-                term=yuio.term.Term(ostream, istream),
+                term=yuio.term.Term(ostream),
                 theme=yuio.theme.Theme(),
                 width=80,
             )

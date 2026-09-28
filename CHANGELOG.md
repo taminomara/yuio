@@ -132,9 +132,6 @@ and run `poe lint` to replace:
   changes meaning: it now applies `X` when the run is not interactive and offers
   nothing at the prompt.** Rename it to `default_interactive=X` to keep the
   prompt behavior, or pass both. `yuio.io.wait_for_user` is unaffected.
-- 💥 `yuio.io.get_term()` is gone. Read `yuio.io.stderr.term` for the terminal
-  the module-level message functions write to, `yuio.io.stdout.term` for the
-  standard output channel, and `channel.term` for a channel you built.
 - 💥 The standard streams are wrapped when the output layer is first built, which
   happens on the first message, task, question, or `yuio.io.setup()` call
   (reading `yuio.io.stderr` is enough). Importing `yuio.io` still wraps nothing.
@@ -144,10 +141,20 @@ and run `poe lint` to replace:
   `yuio.io.setup()` to build the layer without wrapping. `yuio.io.orig_stdout`
   and `yuio.io.orig_stderr` return the originals, and
   `yuio.io.restore_streams()` puts them back.
-- 💥 `yuio.term.get_tty()` returns `yuio.term.Term | None`. It used to fall back
-  to a terminal built over `stdin`/`stdout` when `/dev/tty` (or the Windows
-  console) could not be opened; it now returns `None` when either side is
-  unavailable or the two sides are different devices. Check the result before
+- 💥 `yuio.term.Term` now describes only the output side of a terminal
+  (`ostream`, `color_support`, `ostream_is_tty`, `is_unicode`). The input side
+  lives on the new `yuio.term.InteractiveTerm` (`istream`, `istream_is_tty`,
+  `is_same_device`, `is_tty`, `can_run_widgets`), which widgets, prompts,
+  editors and child processes take. `Term.make_dummy` is gone. `ostream_is_tty`
+  and `istream_is_tty` are plain device facts: in CI they are `True` on a real
+  terminal, while tasks and prompts still behave as before because the CI rule
+  is applied where they are drawn. A pair of streams on two different terminals
+  can no longer run widgets. Widget drivers get their terminal from the new
+  `yuio.io.get_term()` instead of `yuio.io.stderr.term`.
+- 💥 `yuio.term.get_tty()` returns `yuio.term.InteractiveTerm | None`. It used to
+  fall back to a terminal built over `stdin`/`stdout` when `/dev/tty` (or the
+  Windows console) could not be opened; it now returns `None` when either side
+  is unavailable or the two sides are different devices. Check the result before
   using it. The new `yuio.term.get_tty_ostream()` and
   `yuio.term.get_tty_istream()` return the two sides on their own, or `None`.
 - 💥 `yuio.term.get_tty_size` takes the stream to measure as a new leading
@@ -421,9 +428,9 @@ the changes that need more than a substitution.
 | removed | `yuio.io.setup(term=t)`                                                      | `yuio.io.MessageChannel(term=t)`                                                                                                  |
 | removed | `yuio.io.SuspendOutput(channel)`                                             | `yuio.io.SuspendOutput()`                                                                                                         |
 | removed | `SuspendOutput().info(...)`, and every other message method on a suspender   | `SuspendOutput().stderr.info(...)`, or `.stdout` for the other stream                                                             |
-| removed | `yuio.io.get_term()`                                                         | `yuio.io.stderr.term`, or `channel.term` for the channel you mean                                                                 |
 | removed | `yuio.io.MessageChannel()` with no destination                               | name the channel you meant, or pass `yuio.io.stderr.term`; the argument is required                                               |
 | removed | `yuio.io.raw(..., heading=True)`, and the same on a channel                  | nothing; a heading is printed like any other message                                                                              |
+| removed | `yuio.term.Term.make_dummy()`                                                | `yuio.string.ReprContext.make_dummy()` for formatting, or a `Term` over a stream of your own                                      |
 | removed | `yuio.theme.Theme.separate_headings`                                         | nothing; a theme file setting it is ignored without complaint                                                                     |
 | removed | `yuio.theme.Theme.fallback_width`, and the `fallback_width` theme-file key   | `yuio.io.MessageChannel(dest, width=120)`; a theme file setting it is ignored without complaint                                   |
 | removed | `yuio.exec.exec(..., logger=..., level=...)`                                 | `yuio.exec.exec(..., stdout=..., stderr=...)`, taking per-stream handlers; see below                                              |
@@ -449,6 +456,8 @@ the changes that need more than a substitution.
 | changed | a channel subclass inheriting a `_print` that wrote through the output layer | `yuio.io.MessageChannel` writes to its destination itself; a class deriving from `yuio.io.MessageChannelBase` implements `_print` |
 | changed | a subclass overriding `term` with a property of its own                      | `term` is a plain attribute the base assigns; a read-only property now fails at construction                                      |
 | changed | a message through an unwritable terminal going to the default destination    | it raises; a notice Yuio places is dropped; a question isn't asked; see below                                                     |
+| changed | `yuio.term.Term.istream`, `istream_is_tty`, `is_tty`, `can_run_widgets`      | `yuio.term.InteractiveTerm`, which carries the input side; `yuio.term.Term` is output-only                                        |
+| changed | `yuio.io.stderr.term` driving a widget                                       | `yuio.io.get_term()`, the terminal Yuio prints to                                                                                 |
 | changed | `yuio.term.get_tty()` falling back to `stdin`/`stdout`                       | it returns `None` where either side is missing, with nothing behind it                                                            |
 | changed | `yuio.term.get_tty_size(fallback)` measuring the controlling terminal        | it takes the stream to measure first; pass the fallback by keyword                                                                |
 | changed | a message taking its width from the process's terminal                       | it measures the destination it is going to, and leaves a file or pipe unwrapped                                                   |

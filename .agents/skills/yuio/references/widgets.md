@@ -44,7 +44,7 @@ class Widget(abc.ABC, typing.Generic[T_co]):
 Every `examples/widgets/*.py` drives a widget the same way, outside any `@app`:
 
 ```python
-term = yuio.io.stderr.term
+term = yuio.io.get_term()
 theme = yuio.io.get_theme()
 result = my_widget.run(term, theme)
 ```

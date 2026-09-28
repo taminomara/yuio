@@ -164,7 +164,7 @@ def term(ostream: io.StringIO, istream: _t.TextIO) -> yuio.term.InteractiveTerm:
 
 @pytest.fixture
 def rc(
-    term: yuio.term.Term, theme: yuio.theme.Theme, width: int, height: int
+    term: yuio.term.InteractiveTerm, theme: yuio.theme.Theme, width: int, height: int
 ) -> yuio.widget.RenderContext:
     rc = yuio.widget.RenderContext(term, theme)
     rc._override_wh = (width, height)
@@ -174,7 +174,7 @@ def rc(
 
 @pytest.fixture
 def ctx(
-    term: yuio.term.Term, theme: yuio.theme.Theme, width: int
+    term: yuio.term.InteractiveTerm, theme: yuio.theme.Theme, width: int
 ) -> yuio.string.ReprContext:
     return yuio.string.ReprContext(
         term=term,
@@ -185,7 +185,7 @@ def ctx(
 
 @pytest.fixture
 def io_mocker_factory(
-    term: yuio.term.Term,
+    term: yuio.term.InteractiveTerm,
     theme: yuio.theme.Theme,
     width: int,
     height: int,
@@ -203,7 +203,7 @@ def io_mocker(io_mocker_factory) -> IOMocker:
 
 @pytest.fixture
 def widget_checker_factory(
-    term: yuio.term.Term,
+    term: yuio.term.InteractiveTerm,
     theme: yuio.theme.Theme,
     width: int,
     height: int,
@@ -264,7 +264,7 @@ def install_output(
     built: list[yuio.io._Output] = []
 
     def install(
-        term: yuio.term.Term | None = None,
+        term: yuio.term.InteractiveTerm | None = None,
         *,
         theme: yuio.theme.Theme | None = theme,
         stdout: _t.TextIO = stdout,
@@ -316,7 +316,7 @@ def _reset_terminal_resolution():
 
 def _install_io_state(
     monkeypatch: pytest.MonkeyPatch,
-    term: yuio.term.Term | None,
+    term: yuio.term.InteractiveTerm | None,
     theme: yuio.theme.Theme | None,
     *,
     stdout: _t.TextIO,
@@ -340,8 +340,8 @@ def _install_io_state(
             enable_bg_updates=enable_bg_updates,
         )
         monkeypatch.setattr("yuio.io._OUTPUT", output)
-        stderr_channel = yuio.io._build_channel(err_term, err_term)
-        stdout_channel = yuio.io._build_channel(out_term, err_term)
+        stderr_channel = yuio.io._make_channel(err_term, err_term.ostream)
+        stdout_channel = yuio.io._make_channel(out_term, err_term.ostream)
         monkeypatch.setattr("yuio.io._STDERR_CHANNEL", stderr_channel)
         monkeypatch.setattr("yuio.io._STDOUT_CHANNEL", stdout_channel)
         monkeypatch.setattr(
@@ -358,7 +358,7 @@ def _install_io_state(
 @pytest.fixture(autouse=True)
 def setup_io(
     request: pytest.FixtureRequest,
-    term: yuio.term.Term,
+    term: yuio.term.InteractiveTerm,
     theme: yuio.theme.Theme,
     enable_bg_updates: bool,
     width: int,
@@ -731,7 +731,7 @@ _ExpectMark.__name__ = """<mark>"""
 class _KeyboardEventStream:
     def __init__(
         self,
-        term: yuio.term.Term,
+        term: yuio.term.InteractiveTerm,
         theme: yuio.theme.Theme,
         events: list[
             tuple[
@@ -853,11 +853,11 @@ class IOMocker:
     """
     A class for mocking contents of input/output streams and keyboard event stream.
 
-    All tests use a separate terminal (an instance of :class:`yuio.term.Term`),
-    that's been initialized with mock streams (specifically, :class:`io.StringIO`
-    as output, and :class:`_MockedIStream` as input). This class can manipulate these
-    streams, as well as :func:`yuio.widget._event_stream`, so that they yield
-    what we expect.
+    All tests use a separate terminal (an instance of
+    :class:`yuio.term.InteractiveTerm`), that's been initialized with mock streams
+    (specifically, :class:`io.StringIO` as output, and :class:`_MockedIStream` as
+    input). This class can manipulate these streams, as well as
+    :func:`yuio.widget._event_stream`, so that they yield what we expect.
 
     See fixtures for more details.
 
@@ -865,7 +865,7 @@ class IOMocker:
 
     def __init__(
         self,
-        term: yuio.term.Term | None = None,
+        term: yuio.term.InteractiveTerm | None = None,
         theme: yuio.theme.Theme | None = None,
         width: int | None = None,
         height: int | None = None,
@@ -1109,7 +1109,7 @@ class IOMocker:
     @contextlib.contextmanager
     def mock(
         self,
-        term: yuio.term.Term | None = None,
+        term: yuio.term.InteractiveTerm | None = None,
         theme: yuio.theme.Theme | None = None,
         width: int | None = None,
         height: int | None = None,
@@ -1220,12 +1220,13 @@ class WidgetChecker(IOMocker, _t.Generic[W]):
 
        _ostream = io.StringIO()
        _istream = _MockedIStream()
-       _term = yuio.term.Term(
+       _term = yuio.term.InteractiveTerm(
            _ostream,
            _istream,
            color_support=yuio.term.ColorSupport.ANSI_TRUE,
            ostream_is_tty=True,
            istream_is_tty=True,
+           is_same_device=True,
        )
        _theme = yuio.theme.Theme()
        test_something(_term, _theme, 20, 5)
@@ -1289,7 +1290,7 @@ class WidgetChecker(IOMocker, _t.Generic[W]):
     @contextlib.contextmanager
     def mock(
         self,
-        term: yuio.term.Term | None = None,
+        term: yuio.term.InteractiveTerm | None = None,
         theme: yuio.theme.Theme | None = None,
         width: int | None = None,
         height: int | None = None,
@@ -1300,7 +1301,7 @@ class WidgetChecker(IOMocker, _t.Generic[W]):
     def check(
         self,
         widget: W,
-        term: yuio.term.Term | None = None,
+        term: yuio.term.InteractiveTerm | None = None,
         theme: yuio.theme.Theme | None = None,
         width: int | None = None,
         height: int | None = None,

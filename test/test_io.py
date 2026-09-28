@@ -27,6 +27,7 @@ import yuio.parse
 import yuio.string
 import yuio.term
 import yuio.theme
+import yuio.util
 import yuio.widget
 from yuio import _t
 
@@ -418,16 +419,16 @@ class TestFirstTouch:
         monkeypatch.setattr("sys.stderr", io.StringIO())
         monkeypatch.setattr("sys.stdin", io.StringIO())
 
-        build_channel = yuio.io._build_channel
+        make_channel = yuio.io._make_channel
         building = threading.Event()
         finish = threading.Event()
 
-        def slow_build_channel(term, task_term):
+        def slow_make_channel(term, task_ostream):
             building.set()
             finish.wait(5)
-            return build_channel(term, task_term)
+            return make_channel(term, task_ostream)
 
-        monkeypatch.setattr("yuio.io._build_channel", slow_build_channel)
+        monkeypatch.setattr("yuio.io._make_channel", slow_make_channel)
 
         def touch():
             assert building.wait(5)
@@ -845,7 +846,7 @@ class TestConversionIsInvariant:
     def test_the_same_value_renders_identically_whatever_was_configured(self):
         value = yuio.string.Hr()
         before = str(value)
-        theme = yuio.theme.DefaultTheme(yuio.term.Term.make_dummy())
+        theme = yuio.theme.DefaultTheme(yuio.string.ReprContext.make_dummy().term)
         yuio.io.setup(theme=theme)
         after = str(value)
 
@@ -1652,7 +1653,7 @@ class TestSeparateDestinations(_SeparateDestinations):
         stderr: io.StringIO,
     ):
         with pytest.raises(ValueError, match=r"closed file"):
-            yuio.io.MessageChannel(yuio.term.Term.make_dummy()).info("meow")
+            yuio.io.MessageChannel(yuio.term.Term(yuio.util.ClosedIO())).info("meow")
 
         _assert_silent(default_ostream, ostream, stdout, stderr)
 
@@ -1667,7 +1668,7 @@ class TestSeparateDestinations(_SeparateDestinations):
         (path := tmp_path / "read-only").touch()
         with open(path, encoding="utf-8") as handle:
             with pytest.raises(io.UnsupportedOperation):
-                yuio.io.MessageChannel(yuio.term.Term(handle, handle)).info("meow")
+                yuio.io.MessageChannel(yuio.term.Term(handle)).info("meow")
 
         _assert_silent(default_ostream, ostream, stdout, stderr)
 
@@ -1683,7 +1684,7 @@ class TestSeparateDestinations(_SeparateDestinations):
             pass
 
         with pytest.raises(ValueError, match=r"closed file"):
-            yuio.io.MessageChannel(yuio.term.Term(handle, handle)).info("meow")
+            yuio.io.MessageChannel(yuio.term.Term(handle)).info("meow")
 
         _assert_silent(default_ostream, ostream, stdout, stderr)
 
@@ -1923,7 +1924,7 @@ class TestAChannelWritesToItsOwnDestination(_SeparateDestinations):
         output = yuio.io._OUTPUT
         other = _MockedOStream()
         channel = yuio.io.MessageChannel(
-            yuio.term.Term(other, _MockedIStream(), ostream_is_tty=True)
+            yuio.term.InteractiveTerm(other, _MockedIStream(), ostream_is_tty=True)
         )
 
         channel.info("meow")
@@ -2424,12 +2425,13 @@ class TestWhichChannelsReachTheTaskTerminal:
         # One open file behind two stream objects, as `prog > log 2>&1` gives.
         err = _MockedOStream(device=merged_ostreams.first.fileno())
         out = _MockedOStream(device=merged_ostreams.first.fileno())
-        task_term = yuio.term.Term(
+        task_term = yuio.term.InteractiveTerm(
             err,
             _MockedIStream(device=merged_ostreams.first.fileno()),
             color_support=yuio.term.ColorSupport.ANSI_TRUE,
             ostream_is_tty=True,
             istream_is_tty=True,
+            is_same_device=True,
             is_unicode=True,
         )
         install_output(task_term, stdout=out, stderr=err)
@@ -2464,11 +2466,39 @@ class TestWhichChannelsReachTheTaskTerminal:
         self, install_output: InstallOutput
     ):
         plain = io.StringIO()
-        install_output(yuio.term.Term(plain, _MockedIStream()))
+        install_output(yuio.term.InteractiveTerm(plain, _MockedIStream()))
 
         with yuio.io.SuspendOutput():
             yuio.io.info("meow")
             assert plain.getvalue() == "meow\n"
+
+
+class TestCiRuleAtTheChannel:
+    def test_in_ci_a_terminal_stream_still_gets_a_plain_channel(
+        self, term: yuio.term.InteractiveTerm, monkeypatch: pytest.MonkeyPatch
+    ):
+        monkeypatch.setenv("GITHUB_ACTIONS", "true")
+        monkeypatch.setattr(yuio.term, "_IN_CI", None)
+
+        assert term.ostream_is_tty is True
+        channel = yuio.io._make_channel(term, term.ostream)
+
+        assert type(channel) is yuio.io.MessageChannel
+
+    def test_outside_ci_the_same_stream_gets_a_display_channel(
+        self, term: yuio.term.InteractiveTerm
+    ):
+        channel = yuio.io._make_channel(term, term.ostream)
+
+        assert isinstance(channel, yuio.io._DisplayChannel)
+
+
+class TestGetTerm:
+    def test_get_term_is_the_default_channels_terminal(self):
+        assert yuio.io.get_term() is yuio.io.stderr.term
+
+    def test_get_term_is_interactive(self):
+        assert isinstance(yuio.io.get_term(), yuio.term.InteractiveTerm)
 
 
 class TestHeadings:
@@ -4072,17 +4102,18 @@ class TestPromptStyleLadder:
     @pytest.fixture
     def term(
         self, request: pytest.FixtureRequest, ostream: io.StringIO, istream: _t.TextIO
-    ) -> yuio.term.Term:
+    ) -> yuio.term.InteractiveTerm:
         # A test that doesn't name a rung gets the top one.
         color_support, ostream_is_tty = getattr(
             request, "param", (yuio.term.ColorSupport.ANSI, True)
         )
-        return yuio.term.Term(
+        return yuio.term.InteractiveTerm(
             ostream,
             istream,
             color_support=color_support,
             ostream_is_tty=ostream_is_tty,
             istream_is_tty=True,
+            is_same_device=True,
             is_unicode=True,
         )
 
@@ -4998,12 +5029,13 @@ class TestABackgroundedForcedPromptStopsOnlyForATerminal(
         default_ostream: io.StringIO,
         default_istream: _t.TextIO,
         istream_is_tty: bool,
-    ) -> yuio.term.Term:
-        return yuio.term.Term(
+    ) -> yuio.term.InteractiveTerm:
+        return yuio.term.InteractiveTerm(
             default_ostream,
             default_istream,
             ostream_is_tty=True,
             istream_is_tty=istream_is_tty,
+            is_same_device=True,
             is_unicode=True,
         )
 
@@ -7818,7 +7850,7 @@ class TestMessageChannel:
             yuio.io.raw("x", ctx=None)  # type: ignore
 
     def test_a_channel_over_a_dummy_term_reports_it(self):
-        term = yuio.term.Term.make_dummy()
+        term = yuio.string.ReprContext.make_dummy().term
 
         assert yuio.io.MessageChannel(term).term is term
 
@@ -7826,7 +7858,7 @@ class TestMessageChannel:
         self, install_output: InstallOutput
     ):
         default_stream = io.StringIO()
-        install_output(yuio.term.Term(default_stream, default_stream))
+        install_output(yuio.term.InteractiveTerm(default_stream, default_stream))
         sink = _EmptyLookingSink()
 
         yuio.io.MessageChannel(sink).info("secret payload")  # type: ignore
@@ -7867,7 +7899,7 @@ class TestMessageChannel:
 
     def test_a_channel_over_a_terminal_reports_it(self):
         ostream = io.StringIO()
-        term = yuio.term.Term(ostream, ostream)
+        term = yuio.term.Term(ostream)
 
         channel = yuio.io.MessageChannel(term)
 
@@ -7886,7 +7918,7 @@ class TestMessageChannel:
         class OwnTermChannel(yuio.io.MessageChannel):
             def __init__(self):
                 super().__init__(yuio.io.stderr.term)
-                self.term = yuio.term.Term(stream, stream)
+                self.term = yuio.term.Term(stream)
 
         OwnTermChannel().info("hello")
 
@@ -7894,7 +7926,7 @@ class TestMessageChannel:
 
     def test_a_channel_re_targeted_after_init_writes_to_the_new_terminal(self):
         stream = io.StringIO()
-        own_term = yuio.term.Term(stream, stream)
+        own_term = yuio.term.Term(stream)
         channel = yuio.io.MessageChannel(yuio.io.stderr.term)
 
         channel.term = own_term
@@ -7909,7 +7941,7 @@ class TestMessageChannel:
         stream = io.StringIO()
         channel = yuio.io.MessageChannel(yuio.io.stderr.term)
 
-        channel.term = yuio.term.Term(stream, stream)
+        channel.term = yuio.term.Term(stream)
         yuio.io.info("elsewhere")
         channel.heading("Title")
 
@@ -7919,10 +7951,10 @@ class TestMessageChannel:
         self, install_output: InstallOutput
     ):
         default_stream = io.StringIO()
-        install_output(yuio.term.Term(default_stream, default_stream))
+        install_output(yuio.term.InteractiveTerm(default_stream, default_stream))
         log_stream = io.StringIO()
 
-        channel = yuio.io.MessageChannel(yuio.term.Term(log_stream, log_stream))
+        channel = yuio.io.MessageChannel(yuio.term.Term(log_stream))
         channel.info("to the log")
         channel.term = yuio.io.stderr.term
 
@@ -7935,10 +7967,10 @@ class TestMessageChannel:
         self, install_output: InstallOutput
     ):
         default_stream = io.StringIO()
-        install_output(yuio.term.Term(default_stream, default_stream))
+        install_output(yuio.term.InteractiveTerm(default_stream, default_stream))
         log_stream = io.StringIO()
 
-        channel = yuio.io.MessageChannel(yuio.term.Term(log_stream, log_stream))
+        channel = yuio.io.MessageChannel(yuio.term.Term(log_stream))
         channel.term = yuio.io.stderr.term
 
         yuio.io.info("from the default channel")
@@ -7948,9 +7980,7 @@ class TestMessageChannel:
 
     def test_a_channel_width_formats_a_message_without_redirecting_it(self):
         channel_stream = io.StringIO()
-        channel = yuio.io.MessageChannel(
-            yuio.term.Term(channel_stream, channel_stream), width=7
-        )
+        channel = yuio.io.MessageChannel(yuio.term.Term(channel_stream), width=7)
 
         channel.info("aaa bbb ccc")
 
@@ -7958,7 +7988,7 @@ class TestMessageChannel:
 
     def test_a_channel_over_a_non_terminal_does_not_wrap(self):
         stream = io.StringIO()
-        channel = yuio.io.MessageChannel(yuio.term.Term(stream, stream))
+        channel = yuio.io.MessageChannel(yuio.term.Term(stream))
         text = ("word " * 40).strip()
 
         channel.info(text)
@@ -7973,9 +8003,7 @@ class TestMessageChannel:
             lambda stream=None, /, fallback=(80, 24): os.terminal_size(fallback),
         )
         stream = io.StringIO()
-        channel = yuio.io.MessageChannel(
-            yuio.term.Term(stream, stream, ostream_is_tty=True)
-        )
+        channel = yuio.io.MessageChannel(yuio.term.Term(stream, ostream_is_tty=True))
         text = ("word " * 20).strip()  # 99 columns
 
         channel.info(text)
@@ -7987,7 +8015,7 @@ class TestMessageChannel:
     def test_an_explicit_none_width_on_a_terminal_channel_is_unlimited(self):
         stream = io.StringIO()
         channel = yuio.io.MessageChannel(
-            yuio.term.Term(stream, stream, ostream_is_tty=True), width=None
+            yuio.term.Term(stream, ostream_is_tty=True), width=None
         )
         text = ("word " * 40).strip()
 
@@ -8000,9 +8028,7 @@ class TestMessageChannel:
         default_rc._override_wh = (7, 5)
         default_rc.prepare()
         stream = io.StringIO()
-        channel = yuio.io.MessageChannel(
-            yuio.term.Term(stream, stream, ostream_is_tty=True)
-        )
+        channel = yuio.io.MessageChannel(yuio.term.Term(stream, ostream_is_tty=True))
 
         channel.info("aaa bbb ccc")
 
@@ -8018,9 +8044,9 @@ class TestMessageChannel:
 
     def test_a_channel_reports_the_term_it_was_re_targeted_to(self):
         first_stream = io.StringIO()
-        first_term = yuio.term.Term(first_stream, first_stream)
+        first_term = yuio.term.Term(first_stream)
         second_stream = io.StringIO()
-        second_term = yuio.term.Term(second_stream, second_stream)
+        second_term = yuio.term.Term(second_stream)
         channel = yuio.io.MessageChannel(first_term)
         channel.info("first")
 
@@ -8077,7 +8103,7 @@ class TestMessageChannel:
         )
 
         ostream = io.StringIO()
-        new_term = yuio.term.Term(ostream, ostream, is_unicode=True)
+        new_term = yuio.term.Term(ostream, is_unicode=True)
 
         with io_mocker.mock():
             yuio.io.info("Foo.")
@@ -8272,7 +8298,7 @@ class TestSuspendOutput:
         self, install_output: InstallOutput
     ):
         plain = io.StringIO()
-        install_output(yuio.term.Term(plain, _MockedIStream()))
+        install_output(yuio.term.InteractiveTerm(plain, _MockedIStream()))
 
         assert yuio.io.SuspendOutput().stderr is yuio.io.stderr
 
@@ -8285,7 +8311,7 @@ class TestSuspendOutput:
         # Block buffering, so output that isn't flushed stays off disk.
         with open(log_path, "w", encoding="utf-8") as log:
             destination = install_output(
-                yuio.term.Term(log, _MockedIStream(), ostream_is_tty=True),
+                yuio.term.InteractiveTerm(log, _MockedIStream(), ostream_is_tty=True),
                 stdout=log,
                 stderr=log,
             )
@@ -8335,7 +8361,7 @@ class TestSuspendOutput:
     ):
         stream = _StreamThatFailsItsFirstWrite()
         destination = install_output(
-            yuio.term.Term(stream, _MockedIStream(), ostream_is_tty=True),
+            yuio.term.InteractiveTerm(stream, _MockedIStream(), ostream_is_tty=True),
             stdout=stream,
             stderr=stream,
         )
@@ -8867,13 +8893,14 @@ class TestProgressFollowsDefaultChannel:
         progress: _t.Callable[..., _Progress],
     ):
         # Only this one gate condition fails; every other holds.
-        cannot_draw = yuio.term.Term(
+        cannot_draw = yuio.term.InteractiveTerm(
             stderr,
             istream,
             **{
                 "color_support": yuio.term.ColorSupport.ANSI_TRUE,
                 "ostream_is_tty": True,
                 "istream_is_tty": True,
+                "is_same_device": True,
                 "is_unicode": True,
                 **term_kwargs,
             },

@@ -1570,7 +1570,9 @@ class TestHelpWidthOffATerminal:
 
     def test_help_to_a_pipe_wraps_at_eighty(self, install_output):
         stdout = io.StringIO()
-        install_output(yuio.term.Term(stdout, _MockedIStream()), stdout=stdout)
+        install_output(
+            yuio.term.InteractiveTerm(stdout, _MockedIStream()), stdout=stdout
+        )
 
         @app
         def main(long_option: str = "x"):
@@ -1591,7 +1593,9 @@ class TestHelpWidthOffATerminal:
 
     def test_a_usage_hint_on_a_parse_error_wraps_at_eighty(self, install_output):
         stderr = io.StringIO()
-        install_output(yuio.term.Term(stderr, _MockedIStream()), stderr=stderr)
+        install_output(
+            yuio.term.InteractiveTerm(stderr, _MockedIStream()), stderr=stderr
+        )
 
         @app
         def main(cfg: LongHelpConfig):

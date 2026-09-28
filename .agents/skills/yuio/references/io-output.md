@@ -282,6 +282,9 @@ and holds the write during a pause.
 yuio.term.get_term_from_stream(ostream, istream=None, /, *, allow_env_overrides=False) -> Term
 ```
 
+`yuio.io.get_term() -> InteractiveTerm` is the terminal Yuio prints to, for
+widget drivers.
+
 `raw()` on a channel goes `make_repr_context` → `_get_indent` → apply
 `wrap`/`Indent` → `_print`. To redirect a channel's output (e.g. into a rolling
 pane, as `LogTask` does — see `io-tasks.md`), override the protected hooks —
@@ -326,16 +329,14 @@ ansi-true`), taking priority over env vars, which take priority over
 TTY-detected support. Output to a non-terminal is not wrapped; a terminal is
 measured (80 if it cannot be); pass `width=` on the channel to pin one,
 `width=None` to disable wrapping.
-`yuio.term.detect_ci() -> bool` scans known CI env vars. It is not a TTY test,
-but yuio uses it to override TTY detection, so a detected CI run behaves as if
-no terminal were attached. Call it yourself as a gate for behavior that should
-differ under CI. yuio itself uses it in five places:
+`yuio.term.detect_ci() -> bool` scans known CI env vars. It is not a TTY test;
+the tty flags on a `Term` stay plain device facts under CI, and yuio applies the
+CI rule where behavior is decided instead. Call it yourself as a gate for
+behavior that should differ under CI. yuio itself uses it in five places:
 
-- `yuio.term.get_term_from_stream` clears **both** `ostream_is_tty` and
-  `istream_is_tty` on every `Term` it builds (`term.py:639-640`), so under CI
-  no terminal reports as one: `Term.is_tty` and `can_run_widgets` go false,
-  progress stops animating (`_should_draw_interactive_tasks` needs
-  `ostream_is_tty`), and a question never stops itself to wait for `fg`;
+- the default channels and the task display: `yuio.io._make_channel` hands out a
+  plain channel and `_should_draw_interactive_tasks` returns false under CI, so
+  progress doesn't animate;
 - color detection short-circuits to `detect_ci_color_support()`
   (`term.py:1023`), which reads only the vendor markers: true color for GitHub
   Actions, 3-bit for the other known vendors, none for a bare `CI`;

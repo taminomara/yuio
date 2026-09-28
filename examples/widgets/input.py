@@ -2,7 +2,7 @@ import yuio.io
 import yuio.widget
 
 if __name__ == "__main__":
-    term = yuio.io.stderr.term
+    term = yuio.io.get_term()
     theme = yuio.io.get_theme()
 
     widget = yuio.widget.Input(

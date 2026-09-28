@@ -305,7 +305,7 @@ def _terminal() -> Report:
 
     report.items.append("Term")
 
-    term = yuio.io.stderr.term
+    term = yuio.io.get_term()
     report.items.append(("color support", repr(term.color_support)))
     report.items.append(("ostream", repr(term.ostream)))
     report.items.append(("ostream is tty", repr(term.ostream_is_tty)))

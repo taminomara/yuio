@@ -152,6 +152,7 @@ from yuio.color import Color as _Color
 from yuio.string import ColorizedString as _ColorizedString
 from yuio.string import Esc as _Esc
 from yuio.string import line_width as _line_width
+from yuio.term import InteractiveTerm as _InteractiveTerm
 from yuio.term import Term as _Term
 from yuio.theme import Theme as _Theme
 from yuio.util import _UNPRINTABLE_RE, _UNPRINTABLE_RE_WITHOUT_NL, _UNPRINTABLE_TRANS
@@ -614,7 +615,7 @@ class RenderContext:
         Therefore, drawing widgets in a frame will not affect current drawing state.
 
         ..
-            >>> term = _Term(sys.stdout, sys.stdin)
+            >>> term = _InteractiveTerm(sys.stdout, sys.stdin)
             >>> theme = _Theme()
             >>> rc = RenderContext(term, theme)
             >>> rc._override_wh = (20, 5)
@@ -865,7 +866,7 @@ class RenderContext:
         use :meth:`yuio.string.ColorizedString.wrap` and :meth:`~RenderContext.write_text`.
 
         ..
-            >>> term = _Term(sys.stdout, sys.stdin)
+            >>> term = _InteractiveTerm(sys.stdout, sys.stdin)
             >>> theme = _Theme()
             >>> rc = RenderContext(term, theme)
             >>> rc._override_wh = (20, 5)
@@ -1030,7 +1031,7 @@ class RenderContext:
         and back to its original horizontal position.
 
         ..
-            >>> term = _Term(sys.stdout, sys.stdin)
+            >>> term = _InteractiveTerm(sys.stdout, sys.stdin)
             >>> theme = _Theme()
             >>> rc = RenderContext(term, theme)
             >>> rc._override_wh = (20, 5)
@@ -1488,7 +1489,7 @@ class Widget(abc.ABC, _t.Generic[T_co]):
         raise NotImplementedError()
 
     @_t.final
-    def run(self, term: _Term, theme: _Theme, /) -> T_co:
+    def run(self, term: _InteractiveTerm, theme: _Theme, /) -> T_co:
         """
         Read user input and run the widget.
 

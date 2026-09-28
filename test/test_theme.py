@@ -526,7 +526,7 @@ terminal_theme_unknown = dataclasses.replace(
 
 class TestDefaultTheme:
     def test_no_color_overrides(self):
-        term = yuio.term.Term(None, None)  # type: ignore
+        term = yuio.term.Term(None)  # type: ignore
         theme = yuio.theme.DefaultTheme(term)
         assert (
             theme.get_color("low_priority_color_a") == yuio.color.Color.FORE_NORMAL_DIM
@@ -537,7 +537,6 @@ class TestDefaultTheme:
 
     def test_no_color_overrides_unknown_lightness(self):
         term = yuio.term.Term(
-            None,  # type: ignore
             None,  # type: ignore
             color_support=yuio.term.ColorSupport.ANSI_TRUE,
             terminal_theme=terminal_theme_unknown,
@@ -559,7 +558,6 @@ class TestDefaultTheme:
     def test_dark_theme(self):
         term = yuio.term.Term(
             None,  # type: ignore
-            None,  # type: ignore
             color_support=yuio.term.ColorSupport.ANSI_TRUE,
             terminal_theme=terminal_theme_dark,
         )
@@ -580,7 +578,6 @@ class TestDefaultTheme:
     def test_light_theme(self):
         term = yuio.term.Term(
             None,  # type: ignore
-            None,  # type: ignore
             color_support=yuio.term.ColorSupport.ANSI_TRUE,
             terminal_theme=terminal_theme_light,
         )
@@ -600,10 +597,7 @@ class TestDefaultTheme:
 
     def test_check(self):
         theme = yuio.theme.DefaultTheme(
-            yuio.term.Term(
-                None,  # type: ignore
-                None,  # type: ignore
-            )
+            yuio.term.Term(None)  # type: ignore
         )
 
         theme.check()

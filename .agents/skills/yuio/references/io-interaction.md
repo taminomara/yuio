@@ -121,8 +121,9 @@ level = yuio.io.ask[Level](
 
 ### Widget dispatch is parser-driven, not `ask`-driven
 
-This table applies only when `ctx.term.can_run_widgets` is true — ANSI color
-support and a real TTY (`yuio.term.Term.can_run_widgets`). Otherwise `ask` takes
+This table applies only when the terminal the prompt reads from can run widgets
+— ANSI color support and a real TTY
+(`yuio.term.InteractiveTerm.can_run_widgets`). Otherwise `ask` takes
 the raw-input branch: it never calls `parser.widget()`, shows no widget at all,
 reads a line (via `_getpass` instead of `_read` for secret parsers) and then
 calls `parser.parse(answer)`. For a fixed-choice parser, the plain prompt lists

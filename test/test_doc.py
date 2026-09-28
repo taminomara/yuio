@@ -108,10 +108,8 @@ class TestFormatterTextRegions:
     def test_text_with_url_no_colors(self, term, theme, file_regression):
         term_no_colors = yuio.term.Term(
             term.ostream,
-            term.istream,
             color_support=yuio.term.ColorSupport.NONE,
             ostream_is_tty=False,
-            istream_is_tty=False,
         )
         ctx = yuio.string.ReprContext(term=term_no_colors, theme=theme, width=20)
         formatter = yuio.doc.Formatter(ctx)
