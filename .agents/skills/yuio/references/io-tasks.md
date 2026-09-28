@@ -125,29 +125,33 @@ choosing between updating the widget vs. printing a plain message).
 ## SuspendOutput
 
 ```python
-class SuspendOutput(MessageChannelBase):
+class SuspendOutput:
     def __init__(self): ...
+    stderr: MessageChannelBase   # property
+    stdout: MessageChannelBase   # property
     def resume(self): ...
 ```
 
-`SuspendOutput()` pauses everything that goes through the output layer:
-`yuio.io.stderr`/`yuio.io.stdout` when they write to the terminal that tasks
-are drawn on, anything written to `sys.stdout`/`sys.stderr` while those streams
-are wrapped (a `print()`, or a `MessageChannel` built over a wrapped stream),
-and records printed by a `yuio.io.Handler`. Everything else keeps flowing; a
+`SuspendOutput()` is a plain context manager, not a channel. It pauses
+everything that goes through the output layer: `yuio.io.stderr`/
+`yuio.io.stdout` when they write to the terminal that tasks are drawn on,
+anything written to `sys.stdout`/`sys.stderr` while those streams are wrapped
+(a `print()`, or a `MessageChannel` built over a wrapped stream), and records
+printed by a `yuio.io.Handler`. Everything else keeps flowing; a
 `MessageChannel` over a log file writes straight through the pause. The pause
 lasts until `resume()` runs (called automatically on `__exit__`, or earlier if
-you call it yourself, e.g. before handing off to an interactive subprocess). To
-write through the suspension, use the module-level `yuio.io.orig_stdout()` /
-`yuio.io.orig_stderr()` functions (not methods on the class). The instance is
-itself a channel that prints through the default channel with
-`ignore_suspended=True`, so calls on it bypass the suspension:
+you call it yourself, e.g. before handing off to an interactive subprocess);
+`resume()` is idempotent. Its `stderr`/`stdout` properties are the default
+channels' twins that print past the pause:
 
 ```python
 with yuio.io.SuspendOutput() as out:
     print("queued until output resumes, if sys.stdout is wrapped")
-    out.info("printed immediately, bypassing suspension")
+    out.stderr.info("printed immediately, bypassing suspension")
 ```
+
+`yuio.io.orig_stdout()`/`yuio.io.orig_stderr()` reach the unwrapped standard
+streams, which a pause also never holds.
 
 ## Custom task widgets
 
@@ -312,10 +316,9 @@ iteration/wait calls themselves need `await`/`async for`.
 - `Handler` contract (printf-style `handler("%s", line)`), `as_line_handler`,
   default `stderr` routing to `logging.getLogger("yuio.exec")` at DEBUG —
   `exec.md`.
-- `MessageChannel` override hooks (`_print`/`_make_ctx`/`_get_indent`) for
-  building a custom channel like `LogTask.channel` (`_LogTaskChannel`) —
-  `io-output.md`. `SuspendOutput` overrides `_print` to print through the
-  default channel, and defaults `ignore_suspended` to `True`.
+- `MessageChannel` override hooks (`_print`/`make_repr_context`/`_get_indent`)
+  for building a custom channel like `LogTask.channel` (`_LogTaskChannel`) —
+  `io-output.md`.
 - `task/...`/`task/log` color paths and `msg_decorations_unicode`/
   `msg_decorations_ascii` decoration syntax — `theming.md`.
 - Full `Widget[T]` contract beyond `layout()`/`draw()` — `event(KeyboardEvent)

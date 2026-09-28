@@ -580,6 +580,8 @@ _IO_LOCK = threading.RLock()
 _OUTPUT: _Output | None = None
 _STDERR_CHANNEL: MessageChannelBase | None = None
 _STDOUT_CHANNEL: MessageChannelBase | None = None
+_BYPASS_STDERR_CHANNEL: MessageChannelBase | None = None
+_BYPASS_STDOUT_CHANNEL: MessageChannelBase | None = None
 _STREAMS_WRAPPED: bool = False
 _ORIG_STDERR: _t.TextIO | None = None
 _ORIG_STDOUT: _t.TextIO | None = None
@@ -606,6 +608,7 @@ def _build_output(
     wrap_stdio: bool = True,
 ) -> _Output:
     global _OUTPUT, _STDERR_CHANNEL, _STDOUT_CHANNEL
+    global _BYPASS_STDERR_CHANNEL, _BYPASS_STDOUT_CHANNEL
 
     if _OUTPUT is None:
         with _IO_LOCK:
@@ -631,6 +634,8 @@ def _build_output(
                 output = _Output(err_term, theme_in_force)
                 _STDERR_CHANNEL = _build_channel(err_term, err_term)
                 _STDOUT_CHANNEL = _build_channel(out_term, err_term)
+                _BYPASS_STDERR_CHANNEL = _bypass_twin(_STDERR_CHANNEL)
+                _BYPASS_STDOUT_CHANNEL = _bypass_twin(_STDOUT_CHANNEL)
                 # Assigned last: other threads check `_OUTPUT` without the lock.
                 _OUTPUT = output
                 if wrap_stdio:
@@ -649,6 +654,13 @@ def _build_channel(
     if term.ostream_is_tty and yuio.term._same_device(term.ostream, task_term.ostream):
         return _DisplayChannel(term)
     return MessageChannel(term)
+
+
+def _bypass_twin(channel: MessageChannelBase) -> MessageChannelBase:
+    # Only a display channel can be paused, so only it needs a bypassing twin.
+    if isinstance(channel, _DisplayChannel):
+        return _DisplayChannel(channel.term, bypass_suspension=True)
+    return channel
 
 
 class UserIoError(yuio.PrettyException, IOError):
@@ -1595,7 +1607,7 @@ def _skip_reason(state: _PromptState) -> str:
 def _question_channel() -> MessageChannelBase:
     # Channel for the prompt, the read, and the notices around a question.
     # `--interactive` moves it to the tty when there is one; otherwise it stays
-    # on stderr. Ignores suspension: a queued prompt can't be answered.
+    # on stderr. Bypasses a pause: a queued prompt can't be answered.
     if _prompt_state() is _PromptState.FORCED:
         tty = yuio.term.get_tty()
         if tty is not None:
@@ -3071,6 +3083,18 @@ def _stdout_channel() -> MessageChannelBase:
     return _STDOUT_CHANNEL
 
 
+def _bypass_stderr_channel() -> MessageChannelBase:
+    _build_output()
+    assert _BYPASS_STDERR_CHANNEL is not None
+    return _BYPASS_STDERR_CHANNEL
+
+
+def _bypass_stdout_channel() -> MessageChannelBase:
+    _build_output()
+    assert _BYPASS_STDOUT_CHANNEL is not None
+    return _BYPASS_STDOUT_CHANNEL
+
+
 if TYPE_CHECKING:
     # A module-level `__getattr__` would make type checkers accept any
     # attribute name.
@@ -3089,34 +3113,30 @@ else:
         return [*globals(), "stderr", "stdout"]
 
 
-class SuspendOutput(MessageChannelBase):
+class SuspendOutput:
     """
     A context manager for pausing output.
 
     This is handy for when you need to take control over the output stream.
     For example, the :func:`ask` function uses this class internally.
 
-    Only output that goes through Yuio's output layer is paused: messages sent
+    Only output that goes through Yuio's task display is paused: messages sent
     through :data:`stderr` or :data:`stdout` when they go to the terminal that
     tasks are drawn on, and anything written to :data:`sys.stdout`
     or :data:`sys.stderr` while those streams are wrapped (see :func:`setup`),
     whether by :func:`print` or by a :class:`MessageChannel` over a wrapped
-    stream. To write past the pause, use :func:`orig_stderr`
-    and :func:`orig_stdout`. Records printed by a :class:`Handler` always go
-    through the output layer, so a pause holds them even when it doesn't hold
-    :data:`stderr`. Everything else is not paused, for example messages from
+    stream. Records printed by a :class:`Handler` always go through the
+    display, so a pause holds them even when it doesn't hold :data:`stderr`.
+    Everything else is not paused, for example messages from
     a :class:`MessageChannel` over a log file.
 
-    Each instance of this class is a :class:`MessageChannelBase` that prints
-    through the default channel, so its messages go wherever that channel's do,
-    regardless of its own :attr:`~MessageChannelBase.term`. Calls to its
-    printing methods bypass the pause:
+    To print past the pause, use :attr:`stderr` and :attr:`stdout`:
 
     .. code-block:: python
 
-        with SuspendOutput() as out:
+        with SuspendOutput() as o:
             print("Suspended")  # [1]_
-            out.info("Not suspended")  # [2]_
+            o.stderr.info("Not suspended")  # [2]_
 
     .. code-annotations::
 
@@ -3132,12 +3152,26 @@ class SuspendOutput(MessageChannelBase):
     """
 
     def __init__(self):
-        channel = _stderr_channel()
-        super().__init__(channel.term)
-        self._channel: MessageChannelBase = channel
-
         self._resumed = False
         _output().suspend()
+
+    @property
+    def stderr(self) -> MessageChannelBase:
+        """
+        The :data:`stderr` channel, printing past the pause.
+
+        """
+
+        return _bypass_stderr_channel()
+
+    @property
+    def stdout(self) -> MessageChannelBase:
+        """
+        The :data:`stdout` channel, printing past the pause.
+
+        """
+
+        return _bypass_stdout_channel()
 
     def resume(self):
         """
@@ -3145,18 +3179,12 @@ class SuspendOutput(MessageChannelBase):
 
         """
 
-        if not self._resumed:
-            _output().resume()
-            self._resumed = True
+        with _IO_LOCK:
+            if not self._resumed:
+                self._resumed = True
+                _output().resume()
 
-    def _print(
-        self,
-        msg: yuio.string.ColorizedString,
-        ctx: yuio.string.ReprContext,
-    ) -> None:
-        self._channel._print(msg, ctx)
-
-    def __enter__(self):
+    def __enter__(self) -> SuspendOutput:
         return self
 
     def __exit__(self, exc_type, exc_val, exc_tb):

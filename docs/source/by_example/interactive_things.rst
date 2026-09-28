@@ -544,9 +544,10 @@ whether by :func:`print` or by a :class:`yuio.io.MessageChannel` over a wrapped
 stream. Records printed by a :class:`yuio.io.Handler` always go through the
 output layer, so a pause holds log records even when it doesn't hold
 :data:`yuio.io.stderr`. Everything else keeps flowing, such as messages from
-a :class:`yuio.io.MessageChannel` over a log file. To bypass the pause, use
-:func:`yuio.io.orig_stderr`, :func:`yuio.io.orig_stdout`, and methods on the
-:class:`yuio.io.SuspendOutput` class.
+a :class:`yuio.io.MessageChannel` over a log file. To print past the pause, use
+the :attr:`~yuio.io.SuspendOutput.stderr` and
+:attr:`~yuio.io.SuspendOutput.stdout` attributes of
+the :class:`yuio.io.SuspendOutput` instance.
 
 Here's a more comprehensive example:
 

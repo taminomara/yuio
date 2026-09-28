@@ -238,6 +238,8 @@ def fresh_output_layer(monkeypatch: pytest.MonkeyPatch, restore_wrapped_streams:
     monkeypatch.setattr("yuio.io._OUTPUT", None)
     monkeypatch.setattr("yuio.io._STDERR_CHANNEL", None)
     monkeypatch.setattr("yuio.io._STDOUT_CHANNEL", None)
+    monkeypatch.setattr("yuio.io._BYPASS_STDERR_CHANNEL", None)
+    monkeypatch.setattr("yuio.io._BYPASS_STDOUT_CHANNEL", None)
 
 
 @pytest.fixture
@@ -337,11 +339,15 @@ def _install_io_state(
             enable_bg_updates=enable_bg_updates,
         )
         monkeypatch.setattr("yuio.io._OUTPUT", output)
+        stderr_channel = yuio.io._build_channel(err_term, err_term)
+        stdout_channel = yuio.io._build_channel(out_term, err_term)
+        monkeypatch.setattr("yuio.io._STDERR_CHANNEL", stderr_channel)
+        monkeypatch.setattr("yuio.io._STDOUT_CHANNEL", stdout_channel)
         monkeypatch.setattr(
-            "yuio.io._STDERR_CHANNEL", yuio.io._build_channel(err_term, err_term)
+            "yuio.io._BYPASS_STDERR_CHANNEL", yuio.io._bypass_twin(stderr_channel)
         )
         monkeypatch.setattr(
-            "yuio.io._STDOUT_CHANNEL", yuio.io._build_channel(out_term, err_term)
+            "yuio.io._BYPASS_STDOUT_CHANNEL", yuio.io._bypass_twin(stdout_channel)
         )
     finally:
         yuio.io._ORIG_STDOUT, yuio.io._ORIG_STDERR = prev
@@ -385,6 +391,8 @@ def setup_io(
     assert yuio.io._OUTPUT is None, "previous test didn't clean up"
     assert yuio.io._STDERR_CHANNEL is None, "previous test didn't clean up"
     assert yuio.io._STDOUT_CHANNEL is None, "previous test didn't clean up"
+    assert yuio.io._BYPASS_STDERR_CHANNEL is None, "previous test didn't clean up"
+    assert yuio.io._BYPASS_STDOUT_CHANNEL is None, "previous test didn't clean up"
     assert yuio.io._ORIG_STDERR is None, "previous test didn't clean up"
     assert yuio.io._ORIG_STDOUT is None, "previous test didn't clean up"
 

@@ -258,7 +258,7 @@ def test_resolve_handler_message_channel_base():
     from yuio.io import LogTask, SuspendOutput
 
     with SuspendOutput() as suspender:
-        assert yuio.exec._resolve_handler(suspender) == suspender.info
+        assert yuio.exec._resolve_handler(suspender.stderr) == suspender.stderr.info
     with LogTask("t") as task:
         assert yuio.exec._resolve_handler(task.channel) == task.channel.info
 

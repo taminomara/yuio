@@ -22,6 +22,8 @@ if sys.version_info >= (3, 14):
         assert yuio.io._OUTPUT is None, "previous test didn't clean up"
         assert yuio.io._STDERR_CHANNEL is None, "previous test didn't clean up"
         assert yuio.io._STDOUT_CHANNEL is None, "previous test didn't clean up"
+        assert yuio.io._BYPASS_STDERR_CHANNEL is None, "previous test didn't clean up"
+        assert yuio.io._BYPASS_STDOUT_CHANNEL is None, "previous test didn't clean up"
 
         yuio.term._TTY_OSTREAM = None
         yuio.term._TTY_ISTREAM = None

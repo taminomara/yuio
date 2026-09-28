@@ -8220,21 +8220,41 @@ class TestSuspendOutput:
                 yuio.io.MessageChannel(yuio.io.stderr.term)
             ).resume()
 
-    def test_the_suspenders_own_messages_go_through_the_default_channel(
+    def test_the_suspenders_own_messages_bypass_the_pause(
         self, ostream: io.StringIO, stdout: io.StringIO, stderr: io.StringIO
     ):
-        with yuio.io.SuspendOutput() as suspended:
+        with yuio.io.SuspendOutput() as o:
             yuio.io.info("held")
-            suspended.info("bypassing")
+            o.stderr.info("bypassing")
 
             assert "bypassing" in ostream.getvalue()
             assert "held" not in ostream.getvalue()
             assert stdout.getvalue() == ""
             assert stderr.getvalue() == ""
 
-    def test_the_suspender_reports_the_default_channels_destination(self):
-        with yuio.io.SuspendOutput() as suspended:
-            assert suspended.term is yuio.io.stderr.term
+    def test_the_bypass_channels_share_the_default_channels_terminals(self):
+        with yuio.io.SuspendOutput() as o:
+            assert o.stderr.term is yuio.io.stderr.term
+            assert o.stdout.term is yuio.io.stdout.term
+
+    def test_the_suspender_is_not_a_channel(self):
+        assert not issubclass(yuio.io.SuspendOutput, yuio.io.MessageChannelBase)
+        with yuio.io.SuspendOutput() as o:
+            assert not hasattr(o, "info")
+
+    def test_resume_twice_releases_the_pause_once(self):
+        o = yuio.io.SuspendOutput()
+        o.resume()
+        o.resume()
+        assert yuio.io._output()._suspended == 0
+
+    def test_a_bypass_channel_over_a_plain_destination_is_the_default_channel(
+        self, install_output: InstallOutput
+    ):
+        plain = io.StringIO()
+        install_output(yuio.term.Term(plain, _MockedIStream()))
+
+        assert yuio.io.SuspendOutput().stderr is yuio.io.stderr
 
     def test_replayed_output_reaches_the_file_it_was_written_to(
         self,
@@ -8428,7 +8448,7 @@ class TestSuspendOutput:
             ),
         ],
     )
-    def test_ignore(self, io_mocker: IOMocker, meth, args, expected):
+    def test_bypass(self, io_mocker: IOMocker, meth, args, expected):
         io_mocker.expect_screen(
             [
                 "Foo.                ",
@@ -8455,7 +8475,7 @@ class TestSuspendOutput:
             with yuio.io.SuspendOutput() as o:
                 io_mocker.mark()
                 getattr(yuio.io, meth)(*args)
-                getattr(o, meth)(*args)
+                getattr(o.stderr, meth)(*args)
                 io_mocker.mark()
 
     def test_task(self, io_mocker: IOMocker):
@@ -8563,26 +8583,6 @@ class TestSuspendOutput:
                 task.done()
                 io_mocker.mark()
 
-    @pytest.mark.usefixtures("fresh_output_layer")
-    def test_a_channel_over_a_wrapped_stderr_cannot_bypass_a_suspension(
-        self, theme: yuio.theme.Theme, monkeypatch: pytest.MonkeyPatch
-    ):
-        # Reassigned in the test body: pytest reinstalls capture between setup and call.
-        stdout, stderr = _MockedOStream(), _MockedOStream()
-        monkeypatch.setattr("sys.stdout", stdout)
-        monkeypatch.setattr("sys.stderr", stderr)
-        yuio.io.setup(theme=theme)
-
-        # A wrapped stream can't carry a bypass, so the pause holds these lines.
-        channel = yuio.io.MessageChannel(yuio.term.get_term_from_stream(sys.stderr))
-
-        with yuio.io.SuspendOutput():
-            channel.info("meow")
-
-            assert "meow" not in stderr.getvalue()
-
-        assert "meow" in stderr.getvalue()
-
 
 def _wrap_the_standard_streams(
     theme: yuio.theme.Theme,
@@ -8615,6 +8615,16 @@ class TestWrappedStreamsResolveToTheirDestination:
             assert "meow" not in stderr.getvalue()
 
         assert "meow" in stderr.getvalue()
+
+    def test_the_bypass_channel_writes_past_the_pause(
+        self, theme: yuio.theme.Theme, monkeypatch: pytest.MonkeyPatch
+    ):
+        _, stderr = _wrap_the_standard_streams(theme, monkeypatch)
+
+        with yuio.io.SuspendOutput() as o:
+            o.stderr.info("meow")
+
+            assert "meow" in stderr.getvalue()
 
     def test_a_message_over_wrapped_stdout_is_held_by_a_suspension(
         self, theme: yuio.theme.Theme, monkeypatch: pytest.MonkeyPatch, term_device: int

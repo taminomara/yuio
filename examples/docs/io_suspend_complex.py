@@ -12,7 +12,7 @@ def main():
         # inside of this context manager.
         with yuio.io.SuspendOutput() as o:
             # But you can manually bypass output suspension.
-            o.info("Running `git status`:")
+            o.stderr.info("Running `git status`:")
 
             subprocess.check_call(["git", "status"])
 

@@ -54,34 +54,30 @@ any other routing (a file, a pane, a test buffer) construct your own
 ```python
 def raw(
     msg: yuio.string.Colorable, /, *,
-    ignore_suspended: bool = yuio.MISSING, tag: str | None = None,
+    tag: str | None = None,
     exc_info: ExcInfo | bool | None = None,
     add_newline: bool = False, wrap: bool = False,
-    ctx: yuio.string.ReprContext | None = None,
 )
 ```
 
 This is `MessageChannelBase.raw()`, the method every channel uses. The
 module-level `yuio.io.raw()` that `info`/`warning`/etc. delegate to takes the
-same parameters with a concrete `False` for `ignore_suspended`, and forwards
-them to `yuio.io.stderr.raw()`.
+same parameters and forwards them to `yuio.io.stderr.raw()`.
 
-**A message call has no destination arguments.** There are no
-`term=`/`to_stdout=`/`to_stderr=` arguments and no per-call `theme=`/
-`multiline=`/`highlighted=`/`max_depth=`/`width=`; set those on the channel.
-`ctx=` only affects formatting; the channel decides where the message goes.
+**A message call has no destination arguments and no context.** There are no
+`term=`/`to_stdout=`/`to_stderr=` arguments, no `ctx=`, and no per-call
+`theme=`/`multiline=`/`highlighted=`/`max_depth=`/`width=`; set those on the
+channel, which formats for its own destination.
 
 - `tag`: looks up decoration by path `{tag}` and color by path `msg/text:{tag}`
   (see `theming.md`). Pass a custom `tag="<name>"` to select a
   `msg/text:<name>` color defined in a `Theme` subclass instead of inline
   `<c>` tags per call.
-- `ignore_suspended=True` forces the message past a `yuio.io.SuspendOutput()`
-  block. This only matters for channels a pause holds: `yuio.io.stderr`/
-  `yuio.io.stdout` when they write to the terminal that tasks are drawn on. A
-  channel over its own stream is never held, so the flag does nothing there. A
-  channel over a wrapped standard stream *is* held, and the flag does not lift
-  that; build it over `yuio.io.orig_stderr()`/`orig_stdout()` to write past the
-  pause. See `io-tasks.md`.
+- To print past a pause use `SuspendOutput().stderr` (or `.stdout`) — a channel
+  has no bypass of its own. A pause only holds `yuio.io.stderr`/`yuio.io.stdout`
+  when they write to the terminal that tasks are drawn on, plus any channel over
+  a wrapped standard stream; a channel over its own stream is never held. See
+  `io-tasks.md`.
 - `wrap=True` word-wraps the message to the resolved width; `wrap=False` (the
   `raw()` default, overridden to `True` by `info`/`warning`/etc.) leaves it
   unwrapped. **Idiom:** pass `wrap=False` to `info()` for fixed-width
@@ -230,7 +226,6 @@ an empty syntax name falls back silently.
 class MessageChannel(MessageChannelBase):
     def __init__(
         self, term: yuio.term.Term | typing.TextIO, *,
-        ignore_suspended: bool = False,
         theme: yuio.theme.Theme | None = None,
         multiline: bool | None = None, highlighted: bool | None = None,
         max_depth: int | None = None, width: int | None = None,
@@ -243,16 +238,14 @@ class MessageChannel(MessageChannelBase):
 color env vars do not apply to it and a channel over a file stays plain. Pass a
 `Term` built with `allow_env_overrides=True` to honor them. Every other argument
 is keyword-only. The formatting ones (`theme`, `multiline`, `highlighted`,
-`max_depth`, `width`) apply to every message the channel renders; a per-call
-`ctx=` supplies a whole context instead. `ignore_suspended` is the default for
-the per-call flag of the same name. `channel.enabled = False` mutes it (nothing
-prints, `_is_enabled()` override hook). `channel.term` is where it writes;
-assign to it to retarget.
+`max_depth`, `width`) apply to every message the channel renders.
+`channel.enabled = False` mutes it (nothing prints, `_is_enabled()` override
+hook). `channel.term` is where it writes; assign to it to retarget.
 
 **Annotate with `MessageChannelBase`**, the common interface.
-`yuio.io.stdout`/`stderr`, `LogTask.channel` and `SuspendOutput` are declared as
-it, and `yuio.exec` handlers accept it. `MessageChannel` is the concrete class
-you construct.
+`yuio.io.stdout`/`stderr`, `LogTask.channel` and `SuspendOutput().stderr`/
+`.stdout` are declared as it, and `yuio.exec` handlers accept it.
+`MessageChannel` is the concrete class you construct.
 
 Construct a dedicated channel to print structured program output to a file or
 `stdout`:
@@ -289,24 +282,21 @@ and holds the write during a pause.
 yuio.term.get_term_from_stream(ostream, istream=None, /, *, allow_env_overrides=False) -> Term
 ```
 
-`raw()` on a channel resolves `ignore_suspended` against the channel's own
-default → `_make_ctx` → `_get_indent` → apply `wrap`/`Indent` → `_print`. To
-redirect a channel's output (e.g. into a rolling pane, as `LogTask` does — see
-`io-tasks.md`), override the protected hooks — **override, never call
-directly**:
+`raw()` on a channel goes `make_repr_context` → `_get_indent` → apply
+`wrap`/`Indent` → `_print`. To redirect a channel's output (e.g. into a rolling
+pane, as `LogTask` does — see `io-tasks.md`), override the protected hooks —
+**override, never call directly**:
 
 ```python
-def _print(self, msg: ColorizedString, ctx: ReprContext, *,
-           ignore_suspended: bool) -> None: ...
-def _make_ctx(self, ctx: ReprContext | None, /) -> ReprContext: ...
+def _print(self, msg: ColorizedString, ctx: ReprContext) -> None: ...
 def _get_indent(self, tag: str | None, ctx) -> tuple[AnyString, AnyString]: ...
 ```
 
+`make_repr_context` is the override point for how a channel formats (see below).
 `_print` is where a channel writes to its destination.
 `MessageChannelBase._print` raises `NotImplementedError`: derive from
-`MessageChannelBase` and implement it (as `SuspendOutput` and `LogTask.channel`
-do), or derive from `MessageChannel` to inherit the direct write to
-`term.ostream`.
+`MessageChannelBase` and implement it (as `LogTask.channel` does), or derive
+from `MessageChannel` to inherit the direct write to `term.ostream`.
 
 `channel.make_repr_context() -> ReprContext` is public (call it directly, not
 an override hook). It builds a `ReprContext` for the channel's destination with
@@ -427,7 +417,7 @@ root.
   `theming.md`.
 - `LogTask`, `task.channel`, rolling log panes built on `MessageChannel`
   override hooks — `io-tasks.md`.
-- `SuspendOutput`, `orig_stdout()`/`orig_stderr()`, `ignore_suspended`
-  semantics — `io-tasks.md`.
+- `SuspendOutput`, its `stderr`/`stdout` bypass channels,
+  `orig_stdout()`/`orig_stderr()` — `io-tasks.md`.
 - `AppError`/`ParsingError` message formatting with `<c>` tags and backticks —
   `app-cli.md`.

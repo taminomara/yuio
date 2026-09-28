@@ -50,9 +50,13 @@ and run `poe lint` to replace:
   they reach the same device: under `prog > /dev/tty` both built-in channels are
   paused, under `prog > out.txt` only `yuio.io.stderr` is, and under
   `prog 2>log` neither is.
-- 💥 `yuio.io.SuspendOutput` is now a `yuio.io.MessageChannelBase` instance, not
-  a `yuio.io.MessageChannel` one. **An `isinstance(x, yuio.io.MessageChannel)`
-  check silently stops matching it.** Check against the base class instead.
+- 💥 `yuio.io.SuspendOutput` is a plain context manager, not a channel. To print
+  past a pause, use its `stderr` and `stdout` attributes:
+  `with SuspendOutput() as o: o.stderr.info(...)`. `ignore_suspended=` is gone
+  from `MessageChannel`, the message methods and `yuio.io.raw()`, and message
+  methods no longer accept `ctx=`; a channel formats for its own destination.
+  Subclasses that narrowed their context override `make_repr_context` instead of
+  the removed `_make_ctx` hook, and `_print` takes `(msg, ctx)` only.
   `yuio.io.stdout` and `yuio.io.stderr` are `MessageChannel` instances but are
   declared as `MessageChannelBase`, so annotate with the base.
 - 💥 `yuio.io.MessageChannel` takes its destination as a single required first
@@ -65,9 +69,9 @@ and run `poe lint` to replace:
   queried through `yuio.term.get_term_from_stream` with its defaults, so
   `--color` and the color environment variables don't apply to it; pass a `Term`
   built with `allow_env_overrides=True` to honor them. The remaining arguments
-  (`ignore_suspended`, `theme`, `multiline`, `highlighted`, `max_depth`,
-  `width`) are keyword-only, and the signature now exists at runtime, so a
-  misspelled or removed argument raises `TypeError`.
+  (`theme`, `multiline`, `highlighted`, `max_depth`, `width`) are keyword-only,
+  and the signature now exists at runtime, so a misspelled or removed argument
+  raises `TypeError`.
 - 💥 `yuio.io.MessageChannel` writes to its destination directly, under its own
   lock. Two channels over one file can interleave with each other. A write to
   the channel's own destination is not sequenced against the task display, and
@@ -75,10 +79,9 @@ and run `poe lint` to replace:
   `yuio.io.orig_stderr()`, or over `sys.stderr` under
   `yuio.io.setup(wrap_stdio=False)`, lands on top of a running task's display. A
   channel over a wrapped standard stream still hides tasks and waits out a
-  pause; `ignore_suspended=True` doesn't lift that pause, so build the channel
-  over `yuio.io.orig_stderr()` to write past it. `yuio.io.stderr` and
-  `yuio.io.stdout` go through the output layer only when they reach the terminal
-  that tasks are drawn on.
+  pause; build the channel over `yuio.io.orig_stderr()` to write past it.
+  `yuio.io.stderr` and `yuio.io.stdout` go through the output layer only when
+  they reach the terminal that tasks are drawn on.
 - 💥 `yuio.io.wrap_streams` wraps only the standard streams that reach the
   terminal that tasks are drawn on. A `sys.stdout` that is a terminal on another
   device is left alone, and a `print` to it goes straight out.
@@ -87,10 +90,9 @@ and run `poe lint` to replace:
   `yuio.io.orig_stderr()` for that.
 - 💥 Message functions and channel message methods no longer take destination
   arguments (`term=`, `to_stdout=`, `to_stderr=`) or formatting overrides
-  (`theme=`, `multiline=`, `highlighted=`, `max_depth=`, `width=`). Set them on
-  the channel instead:
-  `yuio.io.MessageChannel(open("run.log", "w"), width=120).info(...)`. A `ctx=`
-  supplies formatting only; the channel decides where the message goes.
+  (`theme=`, `multiline=`, `highlighted=`, `max_depth=`, `width=`), nor a
+  `ctx=`. Set them on the channel instead:
+  `yuio.io.MessageChannel(open("run.log", "w"), width=120).info(...)`.
 - 💥 `yuio.io.make_repr_context` is gone; use
   `yuio.io.MessageChannelBase.make_repr_context`.
   `yuio.io.stderr.make_repr_context()` replaces the no-argument call, and
@@ -170,18 +172,16 @@ and run `poe lint` to replace:
   output that goes to a terminal the default channel doesn't point at.
 - 💥 `_repr_ctx_kwargs` lives on `yuio.io.MessageChannel` rather than on
   `yuio.io.MessageChannelBase`, and no longer holds `ignore_suspended` or
-  `term`. The `_update_kwargs` hook is gone. `ignore_suspended` is a
-  keyword-only argument of `yuio.io.MessageChannelBase`, stored in
-  `_ignore_suspended`. A channel with no formatting settings, such as
-  `yuio.io.SuspendOutput`, has no `_repr_ctx_kwargs`.
+  `term`. The `_update_kwargs` hook is gone. A channel deriving from the base
+  directly, such as `yuio.io.LogTask.channel`, has no `_repr_ctx_kwargs`.
 - 💥 `yuio.io.MessageChannelBase.term` is a plain attribute set by the base
   constructor from its first argument. A subclass deriving from the base
   directly passes the terminal its `_print` writes to; a subclass with a `term`
   property of its own clashes with the attribute, and a read-only property fails
   at construction. Pass the terminal to the base or assign to `self.term`.
   Assigning to `term` retargets a `yuio.io.MessageChannel`; for
-  `yuio.io.SuspendOutput` and `yuio.io.LogTask.channel`, which print through the
-  default channel, it only changes which terminal messages are sized for.
+  `yuio.io.LogTask.channel`, which prints through the default channel, it only
+  changes which terminal messages are sized for.
 - 💥 `yuio.parse.Union.options` returns `None` when any of its parsers can't
   enumerate its values, instead of returning the ones that can. A
   `yuio.parse.Set` over such a union, like `set[Literal["a", "b"] | str]`, now
@@ -260,7 +260,7 @@ and run `poe lint` to replace:
 - 🔧 Refactored message channels to own the message-rendering pipeline, which
   lives on `yuio.io.MessageChannelBase`. Module-level `yuio.io.info` / `warning`
   / ... / `raw` are now thin proxies over a default channel singleton. New
-  override hooks `yuio.io.MessageChannelBase._print`, `_make_ctx`, and
+  override hooks `yuio.io.MessageChannelBase._print`, `make_repr_context`, and
   `_get_indent` let custom channels redirect output or customize per-message
   rendering.
 - 🔧 Added `yuio.io.Task._make_widget` extension hook for plumbing extra widget
