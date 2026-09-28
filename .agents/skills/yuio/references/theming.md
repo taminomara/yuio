@@ -223,12 +223,12 @@ class Theme(yuio.theme.DefaultTheme):
         return theme
 ```
 
-`yuio.io` runs `for_term` once per `setup()` — inside `setup()`, or on the first
-use of `yuio.io.stderr`/`yuio.io.stdout` when there was no `setup()` — and only
-for its own two channels; a `MessageChannel` of your own never adapts. Only the
-controlling terminal is asked for a palette, and only when stderr *is* that
-terminal, so under `prog 2>log` nothing is queried and every `for_term` gets
-`None`.
+`yuio.io` runs `for_term` when the theme or the color setting changes — inside
+`setup()`, or on the first use of `yuio.io.stderr`/`yuio.io.stdout` when there
+was no `setup()` — and only for its own two channels; a `MessageChannel` of your
+own never adapts. Only the controlling terminal is asked for a palette, and only
+when stderr *is* that terminal, so under `prog 2>log` nothing is queried and
+every `for_term` gets `None`.
 
 `term/<name>` color paths (e.g. `term/bright_blue`, used above for progress-bar
 gradients) mirror the same 18 `TerminalPalette` field names and default to

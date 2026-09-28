@@ -679,10 +679,12 @@ def _place_notice(channel: MessageChannelBase, msg: _t.LiteralString, *args) -> 
 
 def _make_terms(
     color: yuio.term.ColorSupport | bool | None,
+    stderr_stream: _t.TextIO,
+    stdout_stream: _t.TextIO,
 ) -> tuple[yuio.term.InteractiveTerm, yuio.term.InteractiveTerm]:
     istream = sys.stdin
     terms: list[yuio.term.InteractiveTerm] = []
-    for ostream in (orig_stderr(), orig_stdout()):
+    for ostream in (stderr_stream, stdout_stream):
         support = yuio.term._resolve_term_support(color, ostream)
         terms.append(
             yuio.term.get_interactive_term_from_streams(
@@ -710,7 +712,7 @@ def _build_state(
     color: yuio.term.ColorSupport | bool | None,
     interactive: bool | None,
 ) -> _IoState:
-    stderr_term, stdout_term = _make_terms(color)
+    stderr_term, stdout_term = _make_terms(color, orig_stderr(), orig_stdout())
     stderr_channel = _make_channel(stderr_term, stderr_term.ostream)
     stdout_channel = _make_channel(stdout_term, stderr_term.ostream)
     return _IoState(
@@ -768,7 +770,11 @@ def _configure(
 
         if color is not yuio.MISSING and not _same_setting(color, state.color):
             state.color = color
-            state.stderr_term, state.stdout_term = _make_terms(color)
+            # Over the streams captured when the state was built, not whatever
+            # `sys.stderr` and `sys.stdout` hold now.
+            state.stderr_term, state.stdout_term = _make_terms(
+                color, state.stderr_term.ostream, state.stdout_term.ostream
+            )
             state._themes_adapted = False
             state._palette_known = False
             state._palette_value = None
@@ -841,10 +847,11 @@ def setup(
     Setup doesn't decide where messages go; to send messages somewhere else,
     make a :class:`MessageChannel` over that stream.
 
-    Every call adapts the theme for the two standard streams through
-    :meth:`yuio.theme.Theme.for_term`, asking the controlling terminal for its
-    colors when the error stream is that terminal. Without a call, the same
-    happens on the first use of :data:`stderr` or :data:`stdout`.
+    When the theme or the color setting changes, the theme is adapted for the
+    two standard streams through :meth:`yuio.theme.Theme.for_term`, asking the
+    controlling terminal for its colors when the error stream is that terminal.
+    Without a call, the same happens on the first use of :data:`stderr` or
+    :data:`stdout`.
 
     :param theme:
         theme used for output, adapted per destination. If not passed, the

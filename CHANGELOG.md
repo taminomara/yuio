@@ -23,11 +23,12 @@ and run `poe lint` to replace:
   `_set_color_if_not_overridden`. `Theme.copy()` is new.
   `yuio.term.TerminalTheme` is renamed to `yuio.term.TerminalPalette`, it no
   longer lives on `Term`, and `yuio.term.query_terminal_palette(term)` asks a
-  terminal for it. Yuio asks the controlling terminal once per `setup`, only
-  when stderr is that terminal, inside `setup()` or on the first use of
-  `yuio.io.stderr`/`stdout`; a channel over any other stream gets no palette,
-  and under `prog 2>log` nothing is queried. `get_theme()` returns the theme
-  adapted for stderr.
+  terminal for it. Yuio adapts the theme when the theme or the color setting
+  changes — inside `setup()`, or on the first use of `yuio.io.stderr`/`stdout` —
+  and asks the controlling terminal for its colors when the color setting
+  changes and stderr is that terminal; a channel over any other stream gets no
+  palette, and under `prog 2>log` nothing is queried. `get_theme()` returns the
+  theme adapted for stderr.
 - 💥 `NO_COLOR`, `FORCE_NO_COLOR`, `FORCE_COLOR`, `YUIO_FORCE_FULL_TERM_SUPPORT`
   and `--color` now apply only to the program's own standard streams and to
   `yuio.term.get_tty()`. A terminal you build with
@@ -180,9 +181,11 @@ and run `poe lint` to replace:
   editors and child processes take. `Term.make_dummy` is gone. `ostream_is_tty`
   and `istream_is_tty` are plain device facts: in CI they are `True` on a real
   terminal, while tasks and prompts still behave as before because the CI rule
-  is applied where they are drawn. A pair of streams on two different terminals
-  can no longer run widgets. Widget drivers get their terminal from the new
-  `yuio.io.get_term()` instead of `yuio.io.stderr.term`.
+  is applied where they are drawn, except under `--interactive`, where a prompt
+  on a real terminal inside CI now runs as a widget and stops for `fg` like one
+  outside CI. A pair of streams on two different terminals can no longer run
+  widgets. Widget drivers get their terminal from the new `yuio.io.get_term()`
+  instead of `yuio.io.stderr.term`.
 - 💥 `yuio.term.get_tty()` returns `yuio.term.InteractiveTerm | None`. It used to
   fall back to a terminal built over `stdin`/`stdout` when `/dev/tty` (or the
   Windows console) could not be opened; it now returns `None` when either side
@@ -246,14 +249,14 @@ and run `poe lint` to replace:
   section is collected one guarded group at a time, so an io layer that can't be
   built costs one line instead of the whole section.
 - ✨ Added `--interactive` and `--no-interactive`, declared on a `yuio.app` root
-  app beside `--color`. `yuio.term` reads them by scanning the command line
-  before argument parsing, so they apply to output that happens before a parser
-  exists. The scan stops at `--` and never consumes the token after a flag;
-  `--interactive` also takes a joined value (`true`, `false`, `1`, `0`, `y`,
-  `n`, `yes`, `no`), and `--no-interactive` takes none. `--no-interactive` asks
-  nothing: every question takes its `default` or raises. `--interactive` asks
-  even when the run would be judged non-interactive, and moves the question (its
-  prompt, the record of the answer, and parse errors) to the terminal from
+  app beside `--color`. `yuio.app.App.run` pre-scans its `args` for them and
+  passes them to `yuio.io.setup`, so they apply to output that happens before a
+  parser exists. The scan stops at `--` and never consumes the token after a
+  flag; `--interactive` also takes a joined value (`true`, `false`, `1`, `0`,
+  `y`, `n`, `yes`, `no`), and `--no-interactive` takes none. `--no-interactive`
+  asks nothing: every question takes its `default` or raises. `--interactive`
+  asks even when the run would be judged non-interactive, and moves the question
+  (its prompt, the record of the answer, and parse errors) to the terminal from
   `yuio.term.get_tty`. Other messages stay where they were sent. When
   `yuio.term.get_tty` returns `None`, the question stays on the default
   channel's destination: under `prog 2>log --interactive` in a container with no
@@ -493,7 +496,7 @@ the changes that need more than a substitution.
 | added   | —                                                                            | `yuio.io.interactive()`, the one answer every question consults                                                                   |
 | added   | —                                                                            | `--interactive` / `--no-interactive`, overriding that answer; see below                                                           |
 | added   | —                                                                            | `yuio.term.get_tty_ostream()` and `yuio.term.get_tty_istream()`, the two sides on their own                                       |
-| changed | a channel's destination given as one of several mutually exclusive arguments | one argument accepting either a stream or a `yuio.term.Term`                                                                      |
+| changed | a channel's destination given as one of several mutually exclusive arguments | one required `yuio.term.Term`; a raw stream raises `TypeError`, use `yuio.io.MessageChannel.from_stream(stream)`                  |
 | changed | a question always reaching the terminal                                      | asked only where `yuio.io.interactive()` holds, on the default channel's destination unless `--interactive` moves it; see below   |
 | changed | `prog < answers.txt` still prompting on `/dev/tty`                           | the question is skipped, `default` applies, and a line says so                                                                    |
 | changed | `prog 2>log` still asking its questions on the terminal                      | the question is skipped too; pass `--interactive` to ask anyway; see below                                                        |

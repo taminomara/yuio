@@ -350,19 +350,29 @@ class TestSetupKnobs(_RedirectedStandardStreams):
             yuio.term.ColorSupport.ANSI_256
         )
 
-    def test_a_later_setup_re_resolves_over_the_same_streams(self):
+    def test_a_later_setup_re_resolves_over_the_same_streams(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
         self._redirect()
 
         yuio.io.setup(wrap_stdio=False)
         before = yuio.io.stderr
         kinds = type(yuio.io.stderr), type(yuio.io.stdout)
 
+        new_stderr, new_stdout = io.StringIO(), io.StringIO()
+        monkeypatch.setattr("sys.stderr", new_stderr)
+        monkeypatch.setattr("sys.stdout", new_stdout)
         yuio.io.setup(color=True, wrap_stdio=False)
 
         assert yuio.io.stderr is before
         assert yuio.io.get_term().ostream is self.stderr
+        assert yuio.io._state().stdout_term.ostream is self.stdout
         assert yuio.io.get_term().color_support is yuio.term.ColorSupport.ANSI
         assert (type(yuio.io.stderr), type(yuio.io.stdout)) == kinds
+
+        yuio.io.info("x")
+        assert "x" in self.stderr.getvalue()
+        assert new_stderr.getvalue() == ""
 
     def test_none_means_autodetect_again(self):
         self._redirect()
@@ -645,8 +655,19 @@ class TestThemeAdaptation:
                 time.sleep(0.05)
                 return super().for_term(term, palette)
 
-        yuio.io._configure(theme=Slow(), color=yuio.MISSING, interactive=yuio.MISSING)
-        yuio.io._state()._themes_adapted = False
+        state = yuio.io._configure(
+            theme=Slow(), color=yuio.MISSING, interactive=yuio.MISSING
+        )
+        state._themes_adapted = False
+        # Undo the push as well, so a thread that returns early reads the
+        # unmarked base theme.
+        for channel in (
+            state.stderr_channel,
+            state.stdout_channel,
+            state.bypass_stderr,
+            state.bypass_stdout,
+        ):
+            channel._theme = None
         seen: list[bool] = []
 
         def touch(name: str):
