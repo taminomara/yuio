@@ -20,9 +20,9 @@ def main(
         else:
             # Otherwise, print to output.
             output_stream = closer.enter_context(open(output, "w", encoding="utf-8"))
-            # A `MessageChannel` over a file. Colors are off unless the user
-            # asks for them with `--color` or an environment variable.
-            ch = yuio.io.MessageChannel(
+            # A `MessageChannel` over a file. Colors are off unless we pass
+            # `color_support=`.
+            ch = yuio.io.MessageChannel.from_stream(
                 output_stream,
                 # We can also override formatting width and other options.
                 width=120,

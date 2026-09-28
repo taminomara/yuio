@@ -2453,12 +2453,6 @@ def shell(
                 pass
 
 
-def _as_term(term: yuio.term.Term | _t.TextIO) -> yuio.term.Term:
-    if isinstance(term, yuio.term.Term):
-        return term
-    return yuio.term.get_term_from_stream(term)
-
-
 class MessageChannelBase:
     """
     Common interface of all message channels. It formats a message and passes
@@ -2470,8 +2464,12 @@ class MessageChannelBase:
 
     :param term:
         terminal that this channel's messages are written through.
+    :param theme:
+        theme to format with; if not given, the theme from :func:`get_theme`.
 
     .. autoattribute:: term
+
+    .. autoattribute:: theme
 
     .. automethod:: make_repr_context
 
@@ -2503,9 +2501,28 @@ class MessageChannelBase:
 
     """
 
-    def __init__(self, term: yuio.term.Term):
+    _theme: yuio.theme.Theme | None
+
+    def __init__(self, term: yuio.term.Term, *, theme: yuio.theme.Theme | None = None):
+        if not isinstance(term, yuio.term.Term):
+            raise TypeError(
+                f"expected a Term, got {type(term).__name__}; "
+                f"use MessageChannel.from_stream to make a channel over a stream"
+            )
         self.enabled = True
         self.term = term
+        self._theme = theme
+
+    @property
+    def theme(self) -> yuio.theme.Theme:
+        """
+        Theme this channel formats with: its own if it was given one,
+        otherwise the theme from :func:`get_theme`.
+
+        """
+
+        theme = self._theme
+        return theme if theme is not None else _output().theme
 
     def _is_enabled(self):
         """
@@ -2940,7 +2957,7 @@ class MessageChannelBase:
 
         return yuio.string.ReprContext(
             term=self.term,
-            theme=_output().theme,
+            theme=self.theme,
             width=self._default_width(),
         )
 
@@ -2973,15 +2990,10 @@ class MessageChannel(MessageChannelBase):
     is wrapped (see :func:`setup`).
 
     :param term:
-        where messages go: either an output stream, or a fully described
-        :class:`~yuio.term.Term`. A stream is queried for its capabilities via
-        :func:`~yuio.term.get_term_from_stream`. :flag:`--color` and the color
-        environment variables don't apply to it, so a channel over a file stays
-        plain. Build the :class:`~yuio.term.Term` yourself with
-        ``allow_env_overrides=True`` to honor them.
+        where messages go, a :class:`~yuio.term.Term`. Use :meth:`from_stream`
+        to build one over a raw stream.
     :param theme:
-        theme used to format messages. If not given, theme from
-        :func:`get_theme` is used.
+        theme to format with; if not given, the theme from :func:`get_theme`.
     :param multiline:
         sets initial value for
         :attr:`ReprContext.multiline <yuio.string.ReprContext.multiline>`.
@@ -3021,7 +3033,7 @@ class MessageChannel(MessageChannelBase):
 
     def __init__(
         self,
-        term: yuio.term.Term | _t.TextIO,
+        term: yuio.term.Term,
         *,
         theme: yuio.theme.Theme | None = None,
         multiline: bool | None = None,
@@ -3029,10 +3041,9 @@ class MessageChannel(MessageChannelBase):
         max_depth: int | None = None,
         width: int | None | yuio.Missing = yuio.MISSING,
     ):
-        super().__init__(_as_term(term))
+        super().__init__(term, theme=theme)
 
         self._repr_ctx_kwargs = {
-            "theme": theme,
             "multiline": multiline,
             "highlighted": highlighted,
             "max_depth": max_depth,
@@ -3040,6 +3051,28 @@ class MessageChannel(MessageChannelBase):
         }
         # Reentrant: a destination's write may call back into this channel.
         self._write_lock = threading.RLock()
+
+    @classmethod
+    def from_stream(
+        cls,
+        ostream: _t.TextIO,
+        /,
+        *,
+        color_support: yuio.term.ColorSupport | bool = yuio.term.ColorSupport.NONE,
+        **kwargs: _t.Any,
+    ) -> _t.Self:
+        """
+        Make a channel over an output stream. The stream is plain unless
+        `color_support` says otherwise; see
+        :func:`yuio.term.get_term_from_stream`. Keyword arguments are those of
+        the constructor.
+
+        """
+
+        return cls(
+            yuio.term.get_term_from_stream(ostream, color_support=color_support),
+            **kwargs,
+        )
 
     def make_repr_context(self) -> yuio.string.ReprContext:
         """
@@ -3051,11 +3084,9 @@ class MessageChannel(MessageChannelBase):
         """
 
         kwargs = dict(self._repr_ctx_kwargs)
-        if kwargs["theme"] is None:
-            kwargs["theme"] = _output().theme
         if kwargs["width"] is yuio.MISSING:
             kwargs["width"] = self._default_width()
-        return yuio.string.ReprContext(term=self.term, **kwargs)
+        return yuio.string.ReprContext(term=self.term, theme=self.theme, **kwargs)
 
     def _print(
         self,
@@ -3075,7 +3106,7 @@ class _DisplayChannel(MessageChannel):
 
     def __init__(
         self,
-        term: yuio.term.Term | _t.TextIO,
+        term: yuio.term.Term,
         *,
         bypass_suspension: bool = False,
         **kwargs: _t.Any,

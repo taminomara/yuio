@@ -96,12 +96,18 @@ Case 4: dedicated option for output file
 ----------------------------------------
 
 If our program has a distinct option for specifying output, we need to set up
-:class:`~yuio.io.MessageChannel` in order to format output.
+a :class:`~yuio.io.MessageChannel` over the file in order to format output.
+:meth:`~yuio.io.MessageChannel.from_stream` builds one over any output stream.
 
 Here's how we can do this:
 
 .. literalinclude:: /../../examples/cookbook/print_to_file.py
     :language: python
+
+The file is plain: neither :flag:`--color` nor the color environment variables
+reach it, because they describe the program's own terminals. Pass
+``color_support=True`` to :meth:`~yuio.io.MessageChannel.from_stream` to color
+it anyway.
 
 A channel over a file writes only to that file: it renders the message, takes
 its own lock, and writes it out whole. The write is not sequenced against Yuio's

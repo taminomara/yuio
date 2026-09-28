@@ -47,7 +47,8 @@ setting its own.
 
 `yuio.io.stdout` is the built-in channel over the standard output stream. For
 any other routing (a file, a pane, a test buffer) construct your own
-`MessageChannel(...)` — see "MessageChannel" below.
+`MessageChannel(term)` or `MessageChannel.from_stream(stream)` — see
+"MessageChannel" below.
 
 ### `raw()` — the primitive every print function delegates to
 
@@ -225,20 +226,27 @@ an empty syntax name falls back silently.
 ```python
 class MessageChannel(MessageChannelBase):
     def __init__(
-        self, term: yuio.term.Term | typing.TextIO, *,
+        self, term: yuio.term.Term, *,
         theme: yuio.theme.Theme | None = None,
         multiline: bool | None = None, highlighted: bool | None = None,
         max_depth: int | None = None, width: int | None = None,
     ): ...
+
+    @classmethod
+    def from_stream(
+        cls, ostream: typing.TextIO, /, *,
+        color_support: yuio.term.ColorSupport | bool = yuio.term.ColorSupport.NONE,
+        **kwargs,  # the constructor's keyword arguments
+    ) -> Self: ...
 ```
 
-**The destination is required and comes first**: an output stream or a
-`yuio.term.Term`, positionally or as `term=`. A stream is passed through
-`yuio.term.get_term_from_stream(...)` with its defaults, so `--color` and the
-color env vars do not apply to it and a channel over a file stays plain. Pass a
-`Term` built with `allow_env_overrides=True` to honor them. Every other argument
-is keyword-only. The formatting ones (`theme`, `multiline`, `highlighted`,
-`max_depth`, `width`) apply to every message the channel renders.
+**The destination is required and comes first**: a `yuio.term.Term`,
+positionally or as `term=`; a raw stream raises `TypeError`. `from_stream`
+builds the `Term` for you through `yuio.term.get_term_from_stream(...)`, so
+`--color` and the color env vars do not apply to it and a channel over a file
+stays plain. Pass `color_support=` to `from_stream` to color it anyway. Every
+other argument is keyword-only. The formatting ones (`theme`, `multiline`,
+`highlighted`, `max_depth`, `width`) apply to every message the channel renders.
 `channel.enabled = False` mutes it (nothing prints, `_is_enabled()` override
 hook). `channel.term` is where it writes; assign to it to retarget.
 
@@ -258,8 +266,8 @@ with contextlib.ExitStack() as closer:
         ch = yuio.io.stdout
     else:
         stream = closer.enter_context(open(output_path, "w", encoding="utf-8"))
-        ch = yuio.io.MessageChannel(
-            stream,    # color support auto-disabled for a file
+        ch = yuio.io.MessageChannel.from_stream(
+            stream,    # plain unless `color_support=` says otherwise
             width=120,
         )
 
@@ -279,7 +287,8 @@ and holds the write during a pause.
 `get_term_from_stream` lives in **`yuio.term`**, not `yuio.io`:
 
 ```python
-yuio.term.get_term_from_stream(ostream, istream=None, /, *, allow_env_overrides=False) -> Term
+yuio.term.get_term_from_stream(ostream, /, *, color_support=ColorSupport.NONE, is_unicode=None) -> Term
+yuio.term.get_interactive_term_from_streams(ostream, istream, /, *, color_support=ColorSupport.NONE, is_unicode=None) -> InteractiveTerm
 ```
 
 `yuio.io.get_term() -> InteractiveTerm` is the terminal Yuio prints to, for

@@ -1889,7 +1889,7 @@ class TestAChannelWritesToItsOwnDestination(_SeparateDestinations):
         path = tmp_path / "run.log"
 
         with open(path, "w") as file:
-            yuio.io.MessageChannel(file).info("meow")
+            yuio.io.MessageChannel.from_stream(file).info("meow")
 
         assert path.read_text() == "meow\n"
         assert reached == []
@@ -1902,7 +1902,7 @@ class TestAChannelWritesToItsOwnDestination(_SeparateDestinations):
         with io.TextIOWrapper(
             open(path, "wb", buffering=0), encoding="utf-8", write_through=True
         ) as file:
-            channel = yuio.io.MessageChannel(file, width=1000)
+            channel = yuio.io.MessageChannel.from_stream(file, width=1000)
             barrier = threading.Barrier(8)
 
             def write(n: int):
@@ -2790,7 +2790,7 @@ class TestColorOnDestinations:
     def test_forced_color_does_not_reach_a_caller_built_terminal(
         self, monkeypatch: pytest.MonkeyPatch
     ):
-        monkeypatch.setattr("yuio.term._EXPLICIT_COLOR_SUPPORT", True)
+        monkeypatch.setenv("FORCE_COLOR", "1")
         stream = io.StringIO()
         channel = yuio.io.MessageChannel(term=yuio.term.get_term_from_stream(stream))
 
@@ -2801,11 +2801,9 @@ class TestColorOnDestinations:
     def test_forced_color_reaches_a_non_terminal_that_opted_in(
         self, monkeypatch: pytest.MonkeyPatch
     ):
-        monkeypatch.setattr("yuio.term._EXPLICIT_COLOR_SUPPORT", True)
+        monkeypatch.setenv("FORCE_COLOR", "1")
         stream = io.StringIO()
-        channel = yuio.io.MessageChannel(
-            term=yuio.term.get_term_from_stream(stream, allow_env_overrides=True)
-        )
+        channel = yuio.io.MessageChannel.from_stream(stream, color_support=True)
 
         channel.info("meow")
 
@@ -2815,9 +2813,9 @@ class TestColorOnDestinations:
     def test_forced_color_does_not_reach_a_channel_built_over_a_stream(
         self, monkeypatch: pytest.MonkeyPatch
     ):
-        monkeypatch.setattr("yuio.term._EXPLICIT_COLOR_SUPPORT", True)
+        monkeypatch.setenv("FORCE_COLOR", "1")
         stream = io.StringIO()
-        channel = yuio.io.MessageChannel(stream)
+        channel = yuio.io.MessageChannel.from_stream(stream)
 
         channel.info("meow")
 
@@ -2830,7 +2828,7 @@ class TestColorOnDestinations:
         monkeypatch: pytest.MonkeyPatch,
     ):
         redirected_stdout = io.StringIO()
-        monkeypatch.setattr("yuio.term._EXPLICIT_COLOR_SUPPORT", True)
+        monkeypatch.setenv("FORCE_COLOR", "1")
         install_output(term, stdout=redirected_stdout)
 
         yuio.io.stdout.info("meow")
@@ -5611,7 +5609,7 @@ class TestInterrogationIsBoundToTheTerminal:
             import yuio.io
 
             with open("app.log", "w") as handle:
-                channel = yuio.io.MessageChannel(handle)
+                channel = yuio.io.MessageChannel.from_stream(handle)
                 channel.info("only ever printed to a file")
             with open("app.log") as handle:
                 print("logged:", handle.read().strip(), file=sys.stderr, flush=True)
@@ -7854,6 +7852,45 @@ class TestMessageChannel:
 
         assert yuio.io.MessageChannel(term).term is term
 
+    def test_a_channel_over_a_raw_stream_raises(self):
+        with pytest.raises(TypeError):
+            yuio.io.MessageChannel(io.StringIO())  # type: ignore
+
+    def test_from_stream_builds_a_plain_terminal(self):
+        stream = io.StringIO()
+
+        channel = yuio.io.MessageChannel.from_stream(stream)
+
+        assert channel.term.ostream is stream
+        assert channel.term.color_support is yuio.term.ColorSupport.NONE
+
+    def test_true_on_from_stream_is_plain_ansi(self, monkeypatch: pytest.MonkeyPatch):
+        monkeypatch.setenv("COLORTERM", "truecolor")
+
+        channel = yuio.io.MessageChannel.from_stream(io.StringIO(), color_support=True)
+
+        assert channel.term.color_support is yuio.term.ColorSupport.ANSI
+
+    def test_from_stream_forwards_the_constructor_settings(self):
+        stream = io.StringIO()
+
+        yuio.io.MessageChannel.from_stream(stream, width=7).info("aaa bbb ccc")
+
+        assert stream.getvalue() == "aaa bbb\nccc\n"
+
+    def test_a_channel_without_a_theme_uses_the_base_theme(self):
+        channel = yuio.io.MessageChannel(yuio.term.Term(io.StringIO()))
+
+        assert channel.theme is yuio.io.get_theme()
+
+    def test_an_explicit_theme_is_final(self):
+        theme = yuio.theme.Theme()
+
+        channel = yuio.io.MessageChannel(yuio.term.Term(io.StringIO()), theme=theme)
+
+        assert channel.theme is theme
+        assert channel.make_repr_context().theme is theme
+
     def test_a_channel_over_an_empty_looking_sink_writes_to_it(
         self, install_output: InstallOutput
     ):
@@ -7861,7 +7898,7 @@ class TestMessageChannel:
         install_output(yuio.term.InteractiveTerm(default_stream, default_stream))
         sink = _EmptyLookingSink()
 
-        yuio.io.MessageChannel(sink).info("secret payload")  # type: ignore
+        yuio.io.MessageChannel.from_stream(sink).info("secret payload")  # type: ignore
 
         assert "".join(sink.lines) == "secret payload\n"
         assert default_stream.getvalue() == ""
@@ -7869,7 +7906,9 @@ class TestMessageChannel:
     def test_a_channel_over_a_codecs_writer_writes_to_it(self, tmp_path: pathlib.Path):
         path = tmp_path / "run.log"
         with open(path, "wb") as raw:
-            channel = yuio.io.MessageChannel(codecs.getwriter("utf-8")(raw))  # type: ignore
+            channel = yuio.io.MessageChannel.from_stream(
+                codecs.getwriter("utf-8")(raw)  # type: ignore
+            )
 
             channel.info("wörld")
 
@@ -7884,13 +7923,13 @@ class TestMessageChannel:
                 raw, codecs.getreader("utf-8"), codecs.getwriter("utf-8")
             )
 
-            yuio.io.MessageChannel(stream).info("wörld")  # type: ignore
+            yuio.io.MessageChannel.from_stream(stream).info("wörld")  # type: ignore
 
         assert path.read_bytes() == "wörld\n".encode()
 
     def test_a_channel_over_a_spooled_temporary_file_writes_to_it(self):
         with tempfile.SpooledTemporaryFile(mode="w+") as stream:
-            channel = yuio.io.MessageChannel(stream)  # type: ignore
+            channel = yuio.io.MessageChannel.from_stream(stream)  # type: ignore
 
             channel.info("hello")
 
@@ -7904,13 +7943,6 @@ class TestMessageChannel:
         channel = yuio.io.MessageChannel(term)
 
         assert channel.term is term
-
-    def test_a_channel_over_a_stream_reports_a_terminal_writing_through_it(self):
-        stream = io.StringIO()
-
-        channel = yuio.io.MessageChannel(stream)
-
-        assert channel.term.ostream is stream
 
     def test_a_channel_that_sets_a_term_in_init_writes_to_it(self):
         stream = io.StringIO()
@@ -8037,7 +8069,7 @@ class TestMessageChannel:
     def test_a_channel_over_a_stream_makes_a_context_over_a_terminal(self):
         stream = io.StringIO()
 
-        ctx = yuio.io.MessageChannel(stream, width=120).make_repr_context()
+        ctx = yuio.io.MessageChannel.from_stream(stream, width=120).make_repr_context()
 
         assert isinstance(ctx.term, yuio.term.Term)
         assert ctx.term.ostream is stream
