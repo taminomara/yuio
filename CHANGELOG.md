@@ -406,12 +406,14 @@ the changes that need more than a substitution.
 | removed | `info(..., to_stdout=True)`, and the same on every other message function    | `yuio.io.stdout.info(...)`                                                                                                        |
 | removed | `info(..., to_stderr=True)`                                                  | `yuio.io.info(...)`, or `yuio.io.stderr.info(...)`                                                                                |
 | removed | `info(..., term=t)`                                                          | `yuio.io.MessageChannel(term=t).info(...)`                                                                                        |
-| removed | `info(..., width=)`, `theme=`, `multiline=`, `highlighted=`, `max_depth=`    | name them on the channel, or pass a `ctx=`                                                                                        |
+| removed | `info(..., width=)`, `theme=`, `multiline=`, `highlighted=`, `max_depth=`    | set the formatting on the channel, or override `make_repr_context` in a subclass                                                  |
+| removed | `info(..., ignore_suspended=True)`, and the same on `raw()` and a channel    | `yuio.io.SuspendOutput().stderr.info(...)`                                                                                        |
 | removed | `MessageChannel(to_stdout=True)` / `(to_stderr=True)`                        | `yuio.io.stdout` / `yuio.io.stderr`, which are `MessageChannel` instances declared as `MessageChannelBase`; see below             |
 | removed | `yuio.io.make_repr_context(...)`                                             | `channel.make_repr_context()`                                                                                                     |
-| removed | a `ctx=` used to name a destination                                          | `ctx=` supplies formatting only; the channel decides where                                                                        |
+| removed | a `ctx=` on a message call                                                   | set the formatting on the channel, or override `make_repr_context` in a subclass                                                  |
 | removed | `yuio.io.setup(term=t)`                                                      | `yuio.io.MessageChannel(term=t)`                                                                                                  |
 | removed | `yuio.io.SuspendOutput(channel)`                                             | `yuio.io.SuspendOutput()`                                                                                                         |
+| removed | `SuspendOutput().info(...)`, and every other message method on a suspender   | `SuspendOutput().stderr.info(...)`, or `.stdout` for the other stream                                                             |
 | removed | `yuio.io.get_term()`                                                         | `yuio.io.stderr.term`, or `channel.term` for the channel you mean                                                                 |
 | removed | `yuio.io.MessageChannel()` with no destination                               | name the channel you meant, or pass `yuio.io.stderr.term`; the argument is required                                               |
 | removed | `yuio.io.raw(..., heading=True)`, and the same on a channel                  | nothing; a heading is printed like any other message                                                                              |
@@ -442,7 +444,7 @@ the changes that need more than a substitution.
 | changed | `yuio.term.get_tty()` falling back to `stdin`/`stdout`                       | it returns `None` where either side is missing, with nothing behind it                                                            |
 | changed | `yuio.term.get_tty_size(fallback)` measuring the controlling terminal        | it takes the stream to measure first; pass the fallback by keyword                                                                |
 | changed | a message taking its width from the process's terminal                       | it measures the destination it is going to                                                                                        |
-| changed | `yuio.io.SuspendOutput` deriving from `yuio.io.MessageChannel`               | it derives from `yuio.io.MessageChannelBase`, so an `isinstance` on `MessageChannel` silently stops matching; see below           |
+| changed | `yuio.io.SuspendOutput` deriving from `yuio.io.MessageChannel`               | it is not a channel at all; print past a pause through `SuspendOutput().stderr` / `.stdout`                                       |
 | changed | `yuio.exec.exec` returning the subprocess's stdout                           | it returns a `yuio.exec.ExecResult`; read `result.stdout`; see below                                                              |
 | changed | `yuio.git.Repo.git` returning stdout as `bytes`                              | it returns `yuio.exec.ExecResult[bytes]`; read `result.stdout`; see below                                                         |
 | changed | `yuio.parse.Union.options()` returning the values it could enumerate         | `None`, unless every parser in the union can enumerate its own                                                                    |
@@ -511,10 +513,9 @@ channel.** This changes a working program without raising anything.
 
 `MessageChannelBase` is the type every channel satisfies and the type Yuio
 declares its own channels as; `MessageChannel` is the concrete class you
-construct over a stream or a terminal. `yuio.io.SuspendOutput` now derives from
-the base. `yuio.io.stdout` and `yuio.io.stderr` are `MessageChannel` instances
-declared as the base, so a runtime check still matches them, but a name
-annotated `MessageChannel` no longer accepts them.
+construct over a stream or a terminal. `yuio.io.stdout` and `yuio.io.stderr` are
+`MessageChannel` instances declared as the base, so a runtime check still
+matches them, but a name annotated `MessageChannel` no longer accepts them.
 
 Before:
 
