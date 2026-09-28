@@ -33,7 +33,7 @@ class BlockProgressTheme(yuio.theme.DefaultTheme):
 
 
 if __name__ == "__main__":
-    yuio.io.setup(theme=BlockProgressTheme(yuio.io.get_term()))
+    yuio.io.setup(theme=BlockProgressTheme())
 
     yuio.io.heading("Theme with custom colors and decorations")
 

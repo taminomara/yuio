@@ -24,8 +24,6 @@ if sys.version_info >= (3, 14):
         yuio.term._TTY_OSTREAM = None
         yuio.term._TTY_ISTREAM = None
         yuio.term._TTY_SETUP_PERFORMED = True
-        yuio.term._TERMINAL_THEME = None
-        yuio.term._TERMINAL_THEME_PERFORMED = True
 
         state = _install_io_state(
             _sybil_monkeypatch,

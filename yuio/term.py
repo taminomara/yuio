@@ -39,11 +39,13 @@ However, you can get a :class:`Term` object by using :func:`get_term_from_stream
 .. autoclass:: InteractiveTerm
    :members:
 
-.. autoclass:: TerminalTheme
+.. autoclass:: TerminalPalette
    :members:
 
 .. autoclass:: Lightness
    :members:
+
+.. autofunction:: query_terminal_palette
 
 
 Utilities
@@ -99,7 +101,7 @@ __all__ = [
     "InteractiveTerm",
     "Lightness",
     "Term",
-    "TerminalTheme",
+    "TerminalPalette",
     "detect_ci",
     "detect_ci_color_support",
     "get_interactive_term_from_streams",
@@ -108,6 +110,7 @@ __all__ = [
     "get_tty_istream",
     "get_tty_ostream",
     "get_tty_size",
+    "query_terminal_palette",
     "stream_is_unicode",
 ]
 
@@ -120,9 +123,6 @@ _LOCK = threading.RLock()
 _TTY_SETUP_PERFORMED: bool = False
 _TTY_OSTREAM: _t.TextIO | None = None
 _TTY_ISTREAM: _t.TextIO | None = None
-
-_TERMINAL_THEME_PERFORMED: bool = False
-_TERMINAL_THEME: TerminalTheme | None = None
 
 _VT_PROCESSING_PERFORMED: bool = False
 _VT_PROCESSING: bool = False
@@ -163,9 +163,9 @@ class Lightness(enum.Enum):
 
 
 @dataclass(frozen=True, slots=True)
-class TerminalTheme:
+class TerminalPalette:
     """
-    Colors and theme of the attached terminal.
+    Colors of a terminal, as it reports them over OSC queries.
 
     """
 
@@ -315,12 +315,6 @@ class Term:
 
     Note that output being connected to a TTY doesn't mean that it's interactive:
     this process can be in background, or in a continuous integration run.
-
-    """
-
-    terminal_theme: TerminalTheme | None = dataclasses.field(default=None, kw_only=True)
-    """
-    Terminal's default foreground, background, and text colors.
 
     """
 
@@ -626,14 +620,10 @@ def get_term_from_stream(
 
     if os.name == "nt":
         _enable_vt_processing()
-    ostream_is_tty = _ostream_is_tty(ostream)
-    if ostream_is_tty:
-        _prepare_terminal_theme()
     return Term(
         ostream,
         color_support=_as_color_support(color_support),
-        ostream_is_tty=ostream_is_tty,
-        terminal_theme=_TERMINAL_THEME,
+        ostream_is_tty=_ostream_is_tty(ostream),
         is_unicode=stream_is_unicode(ostream) if is_unicode is None else is_unicode,
     )
 
@@ -661,7 +651,6 @@ def get_interactive_term_from_streams(
         istream,
         color_support=term.color_support,
         ostream_is_tty=term.ostream_is_tty,
-        terminal_theme=term.terminal_theme,
         is_unicode=term.is_unicode,
         istream_is_tty=_istream_is_tty(istream),
         is_same_device=_same_device(ostream, istream),
@@ -729,51 +718,32 @@ def _prepare_tty() -> None:
                 _TTY_SETUP_PERFORMED = True
 
 
-def _prepare_terminal_theme() -> None:
-    global _TERMINAL_THEME_PERFORMED, _TERMINAL_THEME
+def query_terminal_palette(term: InteractiveTerm, /) -> TerminalPalette | None:
+    """
+    Ask a terminal for its colors.
 
-    _prepare_tty()
+    Returns :data:`None` when the device cannot answer: the two ends are not
+    one terminal, OSC queries are disabled with ``YUIO_DISABLE_OSC_QUERIES``,
+    Windows without VT processing, either end is not in the foreground, or
+    the process's standard input is not a terminal, which is a sign of a
+    pipeline where several processes could share the terminal.
 
-    if not _TERMINAL_THEME_PERFORMED:
-        error: Exception | None = None
-        with _LOCK:
-            if not _TERMINAL_THEME_PERFORMED:
-                try:
-                    _TERMINAL_THEME = _interrogate_terminal()
-                except Exception as e:
-                    error = e
-                _TERMINAL_THEME_PERFORMED = True
-        if error is not None:
-            # Logging may re-enter this function, so log with `_LOCK` released.
-            try:
-                yuio._logger.warning("terminal interrogation error", exc_info=error)
-            except Exception:
-                # A failed warning must not raise.
-                pass
+    This writes escape sequences to the terminal and waits for the reply, so
+    ask once and keep the answer; :mod:`yuio.io` does this for the terminal
+    it prints to. Nothing is cached here, and errors propagate.
 
+    """
 
-def _interrogate_terminal() -> TerminalTheme | None:
-    if _TTY_OSTREAM is None or _TTY_ISTREAM is None:
+    if not term.is_tty:
         return None
     if os.name == "nt" and not _enable_vt_processing():
         # Without VT processing, Windows prints the query as text.
         return None
-    if _resolve_term_support(None, _TTY_OSTREAM).color_support < ColorSupport.ANSI:
-        return None
-    if not _is_foreground(_TTY_OSTREAM) or not _is_foreground(_TTY_ISTREAM):
-        # We're not a foreground process, we won't be able to fetch colors.
-        return None
-    if detect_ci():
-        # We're in CI, we won't be able to fetch colors.
+    if not _is_foreground(term.ostream) or not _is_foreground(term.istream):
         return None
     if not _stream_is_tty(__stdin):
-        # We don't want to query colors if our stdin is redirected: this is a sign
-        # that this program runs in some sort of a pipeline, and multiple instances
-        # of it might run at the same time. If this happens, several processes/threads
-        # can interact with the same TTY, leading to garbled output.
         return None
-
-    return _query_standard_colors(_TTY_OSTREAM, _TTY_ISTREAM)
+    return _query_standard_colors(term.ostream, term.istream)
 
 
 def _find_tty():
@@ -818,7 +788,7 @@ def _find_tty():
 
 def _query_standard_colors(
     ostream: _t.TextIO, istream: _t.TextIO
-) -> TerminalTheme | None:
+) -> TerminalPalette | None:
     if "YUIO_DISABLE_OSC_QUERIES" in os.environ:
         return None
 
@@ -891,7 +861,7 @@ def _query_standard_colors(
             return None
 
     # return colors
-    return TerminalTheme(
+    return TerminalPalette(
         background=background,
         foreground=foreground,
         black=colors[0],

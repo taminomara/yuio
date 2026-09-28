@@ -1,7 +1,7 @@
 import ast
 import contextlib
+import dataclasses
 import io
-import logging
 import os
 import pathlib
 import re
@@ -216,7 +216,7 @@ def mock_term_io(
         yuio.term._flush_input_buffer = old_flush_input_buffer
 
 
-term_colors = yuio.term.TerminalTheme(
+palette_for_tests = yuio.term.TerminalPalette(
     background=yuio.color.ColorValue.from_hex("#000000"),
     foreground=yuio.color.ColorValue.from_hex("#BFBFBF"),
     black=yuio.color.ColorValue.from_hex("#000000"),
@@ -778,42 +778,9 @@ class TestCiDetectionReadsValues:
         assert yuio.term.detect_ci_color_support() is yuio.color.ColorSupport.ANSI
 
 
-class _TerminalResolvingHandler(logging.Handler):
-    # Stands in for `yuio.io.Handler`, which takes `_LOCK` to place a record.
-    def __init__(self):
-        super().__init__()
-        self.records: list[logging.LogRecord] = []
-        self.met_a_held_lock = False
-
-    def emit(self, record: logging.LogRecord):
-        self.records.append(record)
-        if yuio.term._LOCK.acquire(timeout=1):
-            yuio.term._LOCK.release()
-        else:
-            self.met_a_held_lock = True
-
-
-class _BrokenDestinationHandler(logging.Handler):
-    def emit(self, record: logging.LogRecord):
-        raise RuntimeError("destination is broken")
-
-
-@pytest.mark.no_io_setup
-class TestInterrogationFailure:
-    @pytest.fixture(autouse=True)
-    def a_terminal_that_never_answers(self, monkeypatch: pytest.MonkeyPatch):
-        # Enough of a terminal to reach `_query_term`, which then times out.
-        def refuse_to_answer(*_, **__):
-            raise TimeoutError()
-
-        ostream, istream = io.StringIO(), io.StringIO()
-        monkeypatch.setattr(yuio.term, "_TTY_SETUP_PERFORMED", True)
-        monkeypatch.setattr(yuio.term, "_TTY_OSTREAM", ostream)
-        monkeypatch.setattr(yuio.term, "_TTY_ISTREAM", istream)
-        monkeypatch.delenv("NO_COLOR", raising=False)
-        monkeypatch.delenv("FORCE_NO_COLOR", raising=False)
-        monkeypatch.setenv("COLORTERM", "truecolor")
-        monkeypatch.setattr(yuio.term, "detect_ci", lambda: False)
+class TestQueryTerminalPalette:
+    @pytest.fixture
+    def answering_terminal(self, monkeypatch):
         monkeypatch.setattr(yuio.term, "_is_foreground", lambda *_, **__: True)
         monkeypatch.setattr(yuio.term, "_stream_is_tty", lambda *_, **__: True)
         monkeypatch.setattr(yuio.term, "_enable_vt_processing", lambda *_, **__: True)
@@ -821,34 +788,43 @@ class TestInterrogationFailure:
             yuio.term, "_enter_raw_mode", lambda *_, **__: contextlib.nullcontext()
         )
         monkeypatch.setattr(yuio.term, "_flush_input_buffer", lambda *_, **__: None)
-        monkeypatch.setattr(yuio.term, "_read_keycode", refuse_to_answer)
         monkeypatch.delenv("YUIO_DISABLE_OSC_QUERIES", raising=False)
+        return yuio.term.InteractiveTerm(
+            io.StringIO(),
+            io.StringIO(),
+            ostream_is_tty=True,
+            istream_is_tty=True,
+            is_same_device=True,
+        )
 
-    @contextlib.contextmanager
-    def attached(self, handler: logging.Handler):
-        yuio._logger.addHandler(handler)
-        try:
-            yield
-        finally:
-            yuio._logger.removeHandler(handler)
+    def test_a_split_terminal_is_not_asked(self, answering_terminal, monkeypatch):
+        called = []
+        monkeypatch.setattr(
+            yuio.term, "_query_standard_colors", lambda *a: called.append(a)
+        )
+        split = dataclasses.replace(answering_terminal, is_same_device=False)
+        assert yuio.term.query_terminal_palette(split) is None
+        assert called == []
 
-    def test_the_failure_is_logged_with_the_lock_released(self):
-        handler = _TerminalResolvingHandler()
-        with self.attached(handler):
-            yuio.term._prepare_terminal_theme()
+    def test_a_query_error_propagates(self, answering_terminal, monkeypatch):
+        def refuse(*_, **__):
+            raise TimeoutError()
 
-        assert len(handler.records) == 1
-        assert handler.records[0].exc_info is not None
-        assert handler.met_a_held_lock is False
-        assert yuio.term._TERMINAL_THEME is None
-        assert yuio.term._TERMINAL_THEME_PERFORMED is True
+        monkeypatch.setattr(yuio.term, "_read_keycode", refuse)
+        with pytest.raises(TimeoutError):
+            yuio.term.query_terminal_palette(answering_terminal)
 
-    def test_a_report_that_cannot_be_placed_is_dropped(self):
-        with self.attached(_BrokenDestinationHandler()):
-            yuio.term._prepare_terminal_theme()
+    def test_nothing_is_cached(self, answering_terminal, monkeypatch):
+        answers = iter([None, palette_for_tests])
+        monkeypatch.setattr(
+            yuio.term, "_query_standard_colors", lambda *_: next(answers)
+        )
+        assert yuio.term.query_terminal_palette(answering_terminal) is None
+        assert yuio.term.query_terminal_palette(answering_terminal) is palette_for_tests
 
-        assert yuio.term._TERMINAL_THEME is None
-        assert yuio.term._TERMINAL_THEME_PERFORMED is True
+    def test_the_old_name_is_gone(self):
+        assert not hasattr(yuio.term, "TerminalTheme")
+        assert not hasattr(yuio.term.Term(io.StringIO()), "terminal_theme")
 
 
 @pytest.mark.no_io_setup
@@ -965,6 +941,5 @@ class TestPublicationOrder:
         # Guards against the search silently finding nothing.
         assert checked == {
             "_prepare_tty",
-            "_prepare_terminal_theme",
             "_enable_vt_processing",
         }

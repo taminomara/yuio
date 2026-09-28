@@ -307,8 +307,6 @@ def _reset_terminal_resolution():
     yuio.term._TTY_SETUP_PERFORMED = False
     yuio.term._TTY_OSTREAM = None
     yuio.term._TTY_ISTREAM = None
-    yuio.term._TERMINAL_THEME_PERFORMED = False
-    yuio.term._TERMINAL_THEME = None
     yuio.term._VT_PROCESSING_PERFORMED = False
     yuio.term._VT_PROCESSING = False
     yuio.term._IN_CI = None
@@ -347,7 +345,7 @@ def _install_io_state(
         stdout_term=out_term,
         color=color if tty_color is yuio.MISSING else tty_color,
         interactive=interactive,
-        theme=theme if theme is not None else yuio.theme.load(err_term),
+        theme=theme if theme is not None else yuio.theme.load(),
         stderr_channel=stderr_channel,
         stdout_channel=stdout_channel,
         bypass_stderr=yuio.io._bypass_twin(stderr_channel),
@@ -379,11 +377,9 @@ def setup_io(
         return
 
     assert yuio.term._TTY_SETUP_PERFORMED is False, "previous test didn't clean up"
-    assert yuio.term._TERMINAL_THEME_PERFORMED is False, "previous test didn't clean up"
     assert yuio.term._VT_PROCESSING_PERFORMED is False, "previous test didn't clean up"
     assert yuio.term._TTY_OSTREAM is None, "previous test didn't clean up"
     assert yuio.term._TTY_ISTREAM is None, "previous test didn't clean up"
-    assert yuio.term._TERMINAL_THEME is None, "previous test didn't clean up"
     assert yuio.io._STATE is None, "previous test didn't clean up"
 
     # A `MonkeyPatch` of its own, so the shared `monkeypatch` fixture is not a
@@ -408,8 +404,6 @@ def setup_io(
         yuio.term._TTY_OSTREAM = term.ostream
         yuio.term._TTY_ISTREAM = term.istream
         yuio.term._TTY_SETUP_PERFORMED = True
-        yuio.term._TERMINAL_THEME = None
-        yuio.term._TERMINAL_THEME_PERFORMED = True
 
         state = _install_io_state(
             mp,

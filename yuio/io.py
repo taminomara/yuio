@@ -630,15 +630,13 @@ def _make_terms(
     return terms[0], terms[1]
 
 
-def _load_theme(
-    theme: yuio.theme.Theme | None, term: yuio.term.InteractiveTerm
-) -> yuio.theme.Theme:
+def _load_theme(theme: yuio.theme.Theme | None) -> yuio.theme.Theme:
     if theme is not None:
         return theme
     try:
-        return yuio.theme.load(term)
+        return yuio.theme.load()
     except Exception:
-        return yuio.theme.DefaultTheme(term)
+        return yuio.theme.DefaultTheme()
 
 
 def _build_state(
@@ -655,7 +653,7 @@ def _build_state(
         stdout_term=stdout_term,
         color=color,
         interactive=interactive,
-        theme=_load_theme(theme, stderr_term),
+        theme=_load_theme(theme),
         stderr_channel=stderr_channel,
         stdout_channel=stdout_channel,
         bypass_stderr=_bypass_twin(stderr_channel),

@@ -1,4 +1,5 @@
 import dataclasses
+import io
 import pathlib
 import textwrap
 import warnings
@@ -489,7 +490,7 @@ class TestBrokenTheme:
             theme.check()
 
 
-terminal_theme_dark = yuio.term.TerminalTheme(
+palette_dark = yuio.term.TerminalPalette(
     background=yuio.color.ColorValue.from_hex("#00240A"),
     foreground=yuio.color.ColorValue.from_hex("#FFCFCF"),
     black=yuio.color.ColorValue.from_hex("#000000"),
@@ -511,23 +512,25 @@ terminal_theme_dark = yuio.term.TerminalTheme(
     lightness=yuio.term.Lightness.DARK,
 )
 
-terminal_theme_light = dataclasses.replace(
-    terminal_theme_dark,
+palette_light = dataclasses.replace(
+    palette_dark,
     background=yuio.color.ColorValue.from_hex("#FFCFCF"),
     foreground=yuio.color.ColorValue.from_hex("#00240A"),
     lightness=yuio.term.Lightness.LIGHT,
 )
 
-terminal_theme_unknown = dataclasses.replace(
-    terminal_theme_dark,
+palette_unknown = dataclasses.replace(
+    palette_dark,
     lightness=yuio.term.Lightness.UNKNOWN,
 )
 
 
 class TestDefaultTheme:
+    def _term(self, **kwargs):
+        return yuio.term.Term(io.StringIO(), **kwargs)
+
     def test_no_color_overrides(self):
-        term = yuio.term.Term(None)  # type: ignore
-        theme = yuio.theme.DefaultTheme(term)
+        theme = yuio.theme.DefaultTheme().for_term(self._term(), None)
         assert (
             theme.get_color("low_priority_color_a") == yuio.color.Color.FORE_NORMAL_DIM
         )
@@ -536,12 +539,9 @@ class TestDefaultTheme:
         )
 
     def test_no_color_overrides_unknown_lightness(self):
-        term = yuio.term.Term(
-            None,  # type: ignore
-            color_support=yuio.term.ColorSupport.ANSI_TRUE,
-            terminal_theme=terminal_theme_unknown,
+        theme = yuio.theme.DefaultTheme().for_term(
+            self._term(color_support=yuio.term.ColorSupport.ANSI_TRUE), palette_unknown
         )
-        theme = yuio.theme.DefaultTheme(term)
         assert (
             theme.get_color("low_priority_color_a") == yuio.color.Color.FORE_NORMAL_DIM
         )
@@ -556,12 +556,9 @@ class TestDefaultTheme:
         ) == yuio.color.Color.fore_from_hex("#FF00FF")
 
     def test_dark_theme(self):
-        term = yuio.term.Term(
-            None,  # type: ignore
-            color_support=yuio.term.ColorSupport.ANSI_TRUE,
-            terminal_theme=terminal_theme_dark,
+        theme = yuio.theme.DefaultTheme().for_term(
+            self._term(color_support=yuio.term.ColorSupport.ANSI_TRUE), palette_dark
         )
-        theme = yuio.theme.DefaultTheme(term)
         assert theme.get_color(
             "low_priority_color_a"
         ) == yuio.color.Color.fore_from_hex("#655151")
@@ -576,12 +573,9 @@ class TestDefaultTheme:
         ) == yuio.color.Color.fore_from_hex("#FF00FF")
 
     def test_light_theme(self):
-        term = yuio.term.Term(
-            None,  # type: ignore
-            color_support=yuio.term.ColorSupport.ANSI_TRUE,
-            terminal_theme=terminal_theme_light,
+        theme = yuio.theme.DefaultTheme().for_term(
+            self._term(color_support=yuio.term.ColorSupport.ANSI_TRUE), palette_light
         )
-        theme = yuio.theme.DefaultTheme(term)
         assert theme.get_color(
             "low_priority_color_a"
         ) == yuio.color.Color.fore_from_hex("#00B231")
@@ -595,12 +589,95 @@ class TestDefaultTheme:
             "task/progressbar/done/end"
         ) == yuio.color.Color.fore_from_hex("#FF00FF")
 
-    def test_check(self):
-        theme = yuio.theme.DefaultTheme(
-            yuio.term.Term(None)  # type: ignore
+    def test_no_true_color_means_no_term_colors(self):
+        theme = yuio.theme.DefaultTheme().for_term(
+            self._term(color_support=yuio.term.ColorSupport.ANSI_256), palette_dark
         )
+        assert theme.get_color("term/red") == yuio.color.Color.NONE
 
-        theme.check()
+    def test_check(self):
+        yuio.theme.DefaultTheme().check()
+
+
+class TestCopyAndForTerm:
+    def test_for_term_never_returns_the_theme_it_was_called_on(self):
+        base = yuio.theme.Theme()
+        assert base.for_term(yuio.term.Term(io.StringIO()), None) is not base
+        default = yuio.theme.DefaultTheme()
+        assert default.for_term(yuio.term.Term(io.StringIO()), None) is not default
+
+    def test_a_copy_keeps_its_type(self):
+        class MyTheme(yuio.theme.DefaultTheme):
+            pass
+
+        assert type(MyTheme().copy()) is MyTheme
+
+    def test_a_mutation_on_the_copy_is_invisible_on_the_source(self):
+        source = yuio.theme.DefaultTheme()
+        assert source.get_color("code") != yuio.color.Color.FORE_RED
+        copy = source.copy()
+
+        copy.set_color("code", yuio.color.Color.FORE_RED)
+
+        assert copy.get_color("code") == yuio.color.Color.FORE_RED
+        assert source.get_color("code") != yuio.color.Color.FORE_RED
+
+    def test_a_mutation_on_the_source_is_invisible_on_the_copy(self):
+        source = yuio.theme.DefaultTheme()
+        copy = source.copy()
+        assert copy.get_color("code") != yuio.color.Color.FORE_RED
+
+        source.set_color("code", yuio.color.Color.FORE_RED)
+
+        assert copy.get_color("code") != yuio.color.Color.FORE_RED
+
+    def test_a_copy_shares_its_sources_cache_until_a_mutation(self):
+        source = yuio.theme.DefaultTheme()
+        source.get_color("code")
+        copy = source.copy()
+        assert copy._Theme__color_cache is source._Theme__color_cache  # type: ignore
+
+        copy.set_color("code", yuio.color.Color.FORE_RED)
+
+        assert copy._Theme__color_cache is not source._Theme__color_cache  # type: ignore
+        assert source.get_color("code") != yuio.color.Color.FORE_RED
+
+    def test_for_term_in_a_subclass_records_the_subclass(self):
+        class Base(yuio.theme.DefaultTheme):
+            def for_term(self, term, palette, /):
+                theme = super().for_term(term, palette)
+                theme._set_color_if_not_overridden("code", yuio.color.Color.FORE_RED)
+                return theme
+
+        class Child(Base):
+            colors = {"code": yuio.color.Color.FORE_BLUE}
+
+        theme = Child().for_term(yuio.term.Term(io.StringIO()), None)
+
+        # `Base.for_term` may not override what `Child` declared.
+        assert theme.get_color("code") == yuio.color.Color.FORE_BLUE
+
+    def test_for_term_in_a_child_may_override_its_own_declaration(self):
+        class Child(yuio.theme.DefaultTheme):
+            colors = {"code": yuio.color.Color.FORE_BLUE}
+
+            def for_term(self, term, palette, /):
+                theme = super().for_term(term, palette)
+                theme._set_color_if_not_overridden("code", yuio.color.Color.FORE_RED)
+                return theme
+
+        theme = Child().for_term(yuio.term.Term(io.StringIO()), None)
+
+        assert theme.get_color("code") == yuio.color.Color.FORE_RED
+
+    def test_set_color_after_for_term_records_the_instances_class(self):
+        class Child(yuio.theme.DefaultTheme):
+            pass
+
+        theme = Child().for_term(yuio.term.Term(io.StringIO()), None)
+        theme.set_color("code", yuio.color.Color.FORE_RED)
+
+        assert theme.colors._ImmutableDict__sources["code"] is Child  # type: ignore
 
 
 class TestLoad:
@@ -661,9 +738,9 @@ class TestLoad:
             )
         )
 
-    def test_ok(self, term, monkeypatch):
+    def test_ok(self, monkeypatch):
         monkeypatch.setenv("YUIO_THEME_PATH", str(self.ok))
-        theme = yuio.theme.load(term)
+        theme = yuio.theme.load()
 
         assert theme.progress_bar_width == 25
         assert theme.spinner_update_rate_ms == 100
@@ -678,9 +755,9 @@ class TestLoad:
         )
         assert theme.msg_decorations_unicode["heading/1"] == "=> "
 
-    def test_include(self, term, monkeypatch):
+    def test_include(self, monkeypatch):
         monkeypatch.setenv("YUIO_THEME_PATH", str(self.include))
-        theme = yuio.theme.load(term)
+        theme = yuio.theme.load()
 
         assert theme.progress_bar_width == 25
         assert theme.spinner_update_rate_ms == 100
@@ -695,24 +772,24 @@ class TestLoad:
         )
         assert theme.msg_decorations_unicode["heading/1"] == "=> "
 
-    def test_invalid(self, term, monkeypatch):
+    def test_invalid(self, monkeypatch):
         monkeypatch.setenv("YUIO_THEME_PATH", str(self.invalid))
         with pytest.warns(yuio.theme.ThemeWarning):
-            theme = yuio.theme.load(term)
+            theme = yuio.theme.load()
         assert theme.progress_bar_width == 15
 
-    def test_broken(self, term, monkeypatch):
+    def test_broken(self, monkeypatch):
         monkeypatch.setenv("YUIO_THEME_PATH", str(self.invalid))
         with pytest.warns(yuio.theme.ThemeWarning):
-            theme = yuio.theme.load(term)
+            theme = yuio.theme.load()
         assert theme.progress_bar_width == 15
 
-    def test_a_stale_fallback_width_key_is_ignored(self, term, monkeypatch, tmp_path):
+    def test_a_stale_fallback_width_key_is_ignored(self, monkeypatch, tmp_path):
         stale = tmp_path / "stale.json"
         stale.write_text('{"fallback_width": 100, "progress_bar_width": 3}')
         monkeypatch.setenv("YUIO_THEME_PATH", str(stale))
 
-        theme = yuio.theme.load(term)
+        theme = yuio.theme.load()
 
         assert theme.progress_bar_width == 3
         assert not hasattr(theme, "fallback_width")

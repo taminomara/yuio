@@ -16,6 +16,10 @@ in a :class:`Theme` object:
 
 .. autoclass:: Theme
 
+    .. automethod:: copy
+
+    .. automethod:: for_term
+
     .. autoattribute:: progress_bar_width
 
     .. autoattribute:: spinner_update_rate_ms
@@ -748,6 +752,23 @@ class _ThemeMeta(type):
 
             setattr(cls, "__init__", _wrapped_init)
 
+        # Patch `for_term` so that colors set inside it record this class, and
+        # so the copy it returns records the caller's class next.
+        if for_term := cls.__dict__.get("for_term", None):
+
+            @functools.wraps(for_term)
+            def _wrapped_for_term(self, *args, **kwargs):
+                prev_expected_source = self._Theme__expected_source
+                self._Theme__expected_source = cls
+                try:
+                    result = for_term(self, *args, **kwargs)
+                finally:
+                    self._Theme__expected_source = prev_expected_source
+                result._Theme__expected_source = prev_expected_source
+                return result
+
+            setattr(cls, "for_term", _wrapped_for_term)
+
         return cls
 
     def _collect_data(cls, attr):
@@ -860,19 +881,70 @@ class Theme(metaclass=_ThemeMeta):
 
     __expected_source: type[Theme] | None = None
     """
-    When running an ``__init__`` function, this variable will be set to the class
-    that implemented it, regardless of type of `self`.
+    When running an ``__init__`` or a ``for_term`` function, this variable will be set
+    to the class that implemented it, regardless of type of `self`.
 
     That is, inside ``DefaultTheme.__init__``, ``__expected_source`` is set
-    to ``DefaultTheme``, in ``MyTheme.__init__`` it is ``MyTheme``, etc.
+    to ``DefaultTheme``, in ``MyTheme.for_term`` it is ``MyTheme``, etc.
 
     This is possible because ``_ThemeMeta`` wraps any implementation
-    of ``__init__`` into a wrapper that sets this variable.
+    of ``__init__`` and ``for_term`` into a wrapper that sets this variable.
 
     """
 
     def __init__(self):
         self.__color_cache: dict[str, yuio.color.Color | None] = {}
+
+    def copy(self) -> _t.Self:
+        """
+        Return a theme with its own copies of the color and decoration tables.
+
+        """
+
+        # The color cache and the color tree are shared: the tables are equal
+        # at this point, and every mutator replaces the cache instead of
+        # clearing it, so a mutation on either side leaves the other intact.
+        theme = object.__new__(type(self))
+        namespace = vars(theme)
+        namespace.update(vars(self))
+        for attr in _ThemeMeta._managed_attrs:
+            namespace[f"_Theme__{attr}"] = getattr(self, attr).copy()
+        return theme
+
+    def for_term(
+        self,
+        term: yuio.term.Term,
+        palette: yuio.term.TerminalPalette | None,
+        /,
+    ) -> _t.Self:
+        """
+        Return the theme to use for one destination.
+
+        Always returns a copy, never the theme it was called on, so an override
+        can mutate the result freely. The base implementation returns
+        :meth:`copy`; :class:`DefaultTheme` derives colors from the terminal's
+        palette here. Override it to adapt your own colors:
+
+        .. code-block:: python
+
+            class MyTheme(yuio.theme.DefaultTheme):
+                def for_term(self, term, palette, /):
+                    theme = super().for_term(term, palette)
+                    if palette is not None:
+                        theme._set_color_if_not_overridden(
+                            "accent", yuio.color.Color(fore=palette.magenta)
+                        )
+                    return theme
+
+        :param term:
+            destination the theme is for.
+        :param palette:
+            colors the terminal reported, if it is the controlling terminal
+            and it answered; see :func:`yuio.term.query_terminal_palette`.
+
+        """
+
+        return self.copy()
 
     def _set_msg_decoration_unicode_if_not_overridden(
         self,
@@ -884,9 +956,9 @@ class Theme(metaclass=_ThemeMeta):
         Set Unicode message decoration by name, but only if it wasn't overridden
         in a subclass.
 
-        This method should be called from ``__init__`` implementations
-        to dynamically set message decorations. It will only set the decoration
-        if it was not overridden by any child class.
+        This method should be called from ``__init__`` or ``for_term``
+        implementations to dynamically set message decorations. It will only set
+        the decoration if it was not overridden by any child class.
 
         """
 
@@ -925,9 +997,9 @@ class Theme(metaclass=_ThemeMeta):
         Set ASCII message decoration by name, but only if it wasn't overridden
         in a subclass.
 
-        This method should be called from ``__init__`` implementations
-        to dynamically set message decorations. It will only set the decoration
-        if it was not overridden by any child class.
+        This method should be called from ``__init__`` or ``for_term``
+        implementations to dynamically set message decorations. It will only set
+        the decoration if it was not overridden by any child class.
 
         """
 
@@ -976,9 +1048,9 @@ class Theme(metaclass=_ThemeMeta):
         """
         Set color by path, but only if the color was not overridden in a subclass.
 
-        This method should be called from ``__init__`` implementations
-        to dynamically set colors. It will only set the color if it was not overridden
-        by any child class.
+        This method should be called from ``__init__`` or ``for_term``
+        implementations to dynamically set colors. It will only set the color
+        if it was not overridden by any child class.
 
         """
 
@@ -988,7 +1060,7 @@ class Theme(metaclass=_ThemeMeta):
             color,
             self.__expected_source,
         )
-        self.__color_cache.clear()
+        self.__color_cache = {}
         self.__dict__.pop("_Theme__color_tree", None)  # type: ignore
 
     def set_color(
@@ -1008,7 +1080,7 @@ class Theme(metaclass=_ThemeMeta):
             color,
             self.__expected_source or type(self),
         )
-        self.__color_cache.clear()
+        self.__color_cache = {}
         self.__dict__.pop("_Theme__color_tree", None)  # type: ignore
 
     @dataclass(kw_only=True, slots=True)
@@ -1183,7 +1255,7 @@ class Theme(metaclass=_ThemeMeta):
         if err_path is None:
             return
 
-        self.__color_cache.clear()
+        self.__color_cache = {}
         recursive_path = []
         get_color_inner = self.__get_color
 
@@ -1695,70 +1767,72 @@ class DefaultTheme(BaseTheme):
 
     """
 
-    def __init__(self, term: yuio.term.Term):
-        super().__init__()
+    def for_term(
+        self,
+        term: yuio.term.Term,
+        palette: yuio.term.TerminalPalette | None,
+        /,
+    ) -> _t.Self:
+        theme = super().for_term(term, palette)
 
-        if (colors := term.terminal_theme) is None:
-            return
+        if palette is None:
+            return theme
 
         # Gradients look bad in other modes.
         if term.supports_colors_true:
             for name in _COLOR_NAMES:
-                self._set_color_if_not_overridden(
-                    f"term/{name}", yuio.color.Color(fore=getattr(colors, name))
+                theme._set_color_if_not_overridden(
+                    f"term/{name}", yuio.color.Color(fore=getattr(palette, name))
                 )
 
-        if colors.lightness == yuio.term.Lightness.UNKNOWN:
-            return
+        if palette.lightness == yuio.term.Lightness.UNKNOWN:
+            return theme
 
-        background = colors.background
-        foreground = colors.foreground
+        background = palette.background
+        foreground = palette.foreground
 
-        if colors.lightness is colors.lightness.DARK:
-            self._set_color_if_not_overridden(
+        if palette.lightness is yuio.term.Lightness.DARK:
+            theme._set_color_if_not_overridden(
                 "low_priority_color_a",
                 yuio.color.Color(
                     fore=foreground.match_luminosity(background.lighten(0.30))
                 ),
             )
-            self._set_color_if_not_overridden(
+            theme._set_color_if_not_overridden(
                 "low_priority_color_b",
                 yuio.color.Color(
                     fore=foreground.match_luminosity(background.lighten(0.25))
                 ),
             )
         else:
-            self._set_color_if_not_overridden(
+            theme._set_color_if_not_overridden(
                 "low_priority_color_a",
                 yuio.color.Color(
                     fore=foreground.match_luminosity(background.darken(0.30))
                 ),
             )
-            self._set_color_if_not_overridden(
+            theme._set_color_if_not_overridden(
                 "low_priority_color_b",
                 yuio.color.Color(
                     fore=foreground.match_luminosity(background.darken(0.25))
                 ),
             )
 
+        return theme
 
-def load(
-    term: yuio.term.Term,
-    theme_ctor: _t.Callable[[yuio.term.Term], Theme] | None = None,
-    /,
-) -> Theme:
+
+def load() -> Theme:
     """
-    Loads a default theme.
+    Load the base theme: a :class:`DefaultTheme`, or the theme described by
+    the file at ``YUIO_THEME_PATH``. Adapt it to a destination with
+    :meth:`Theme.for_term`.
 
     """
 
     # NOTE: loading themes from json is beta, don't use it yet.
 
-    if theme_ctor is None:
-        theme_ctor = DefaultTheme
-
     if not (path := os.environ.get("YUIO_THEME_PATH")):
-        return theme_ctor(term)
+        return DefaultTheme()
 
     import yuio.config
     import yuio.parse
@@ -1809,7 +1883,7 @@ def load(
     for partial in reversed(loaded_partials):
         theme_data.update(partial)
 
-    theme = theme_ctor(term)
+    theme = DefaultTheme()
 
     if theme_data.progress_bar_width is not None:
         theme.progress_bar_width = theme_data.progress_bar_width

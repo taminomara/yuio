@@ -311,7 +311,7 @@ def _terminal() -> Report:
     report.items.append(("ostream is tty", repr(term.ostream_is_tty)))
     report.items.append(("istream", repr(term.istream)))
     report.items.append(("istream is tty", repr(term.istream_is_tty)))
-    report.items.append(("has terminal theme", repr(term.terminal_theme is not None)))
+    report.items.append(("has terminal palette", "unknown"))
 
     report.items.append("TTY")
 

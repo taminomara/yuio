@@ -5,16 +5,21 @@ import yuio.term
 import yuio.theme
 
 class Theme(yuio.theme.DefaultTheme):
-    def __init__(self, term: yuio.term.Term):
-        super().__init__(term)
+    def for_term(
+        self,
+        term: yuio.term.Term,
+        palette: yuio.term.TerminalPalette | None,
+        /,
+    ):
+        theme = super().for_term(term, palette)
 
-        if not term.terminal_theme:
-            return
+        if palette is None:
+            return theme
 
-        background = term.terminal_theme.background
-        magenta = term.terminal_theme.magenta
+        background = palette.background
+        magenta = palette.magenta
 
-        match term.terminal_theme.lightness:
+        match palette.lightness:
             case yuio.term.Lightness.LIGHT:
                 # Slightly darker than background.
                 dark_magenta = magenta.match_luminosity(background.darken(0.2))
@@ -25,9 +30,11 @@ class Theme(yuio.theme.DefaultTheme):
                 # As dark as background.
                 dark_magenta = magenta.match_luminosity(background)
 
-        self._set_color_if_not_overridden(
+        theme._set_color_if_not_overridden(
             "dark_magenta_bg", yuio.color.Color(back=dark_magenta)
         )
+
+        return theme
 
 @yuio.app.app
 def main():

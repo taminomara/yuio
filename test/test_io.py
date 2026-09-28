@@ -87,8 +87,8 @@ class TestSetup:
         with pytest.raises(TypeError, match=name):
             yuio.io.setup(**{name: True})
 
-    def test_theme(self, term):
-        theme = yuio.theme.DefaultTheme(term)
+    def test_theme(self):
+        theme = yuio.theme.DefaultTheme()
         yuio.io.setup(theme=theme)
         assert yuio.io.get_theme() is theme
 
@@ -1042,7 +1042,7 @@ class TestConversionIsInvariant:
     def test_the_same_value_renders_identically_whatever_was_configured(self):
         value = yuio.string.Hr()
         before = str(value)
-        theme = yuio.theme.DefaultTheme(yuio.string.ReprContext.make_dummy().term)
+        theme = yuio.theme.DefaultTheme()
         yuio.io.setup(theme=theme)
         after = str(value)
 
@@ -3045,13 +3045,12 @@ class TestColorOnDestinations:
     def test_the_process_theme_keeps_defined_colors_without_a_probe(
         self, install_output: InstallOutput
     ):
-        assert yuio.term._TERMINAL_THEME is None
         install_output(theme=None)
 
         theme = yuio.io.get_theme()
 
         assert isinstance(theme, yuio.theme.DefaultTheme)
-        # A probed terminal theme derives this colour from the terminal's colours.
+        # A probed terminal palette derives this colour from the terminal's colours.
         assert (
             theme.get_color("low_priority_color_a") == yuio.color.Color.FORE_NORMAL_DIM
         )

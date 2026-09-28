@@ -100,7 +100,7 @@ class CustomTheme(yuio.theme.DefaultTheme):
 if __name__ == "__main__":
     env_list = ["3.14t", "3.14", "3.13", "3.12", "type", "lint"]
 
-    yuio.io.setup(theme=CustomTheme(yuio.io.get_term()))
+    yuio.io.setup(theme=CustomTheme())
 
     with CustomTask() as task:
         for env in env_list:

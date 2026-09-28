@@ -521,9 +521,7 @@ def app(
     allow_abbrev: bool = False,
     subcommand_required: bool = True,
     setup_logging: bool = True,
-    theme: (
-        yuio.theme.Theme | _t.Callable[[yuio.term.Term], yuio.theme.Theme] | None
-    ) = None,
+    theme: yuio.theme.Theme | _t.Callable[[], yuio.theme.Theme] | None = None,
     version: str | None = None,
     bug_report: yuio.dbg.ReportSettings | bool = False,
     is_dev_mode: bool | None = None,
@@ -541,9 +539,7 @@ def app(
     allow_abbrev: bool = False,
     subcommand_required: bool = True,
     setup_logging: bool = True,
-    theme: (
-        yuio.theme.Theme | _t.Callable[[yuio.term.Term], yuio.theme.Theme] | None
-    ) = None,
+    theme: yuio.theme.Theme | _t.Callable[[], yuio.theme.Theme] | None = None,
     version: str | None = None,
     bug_report: yuio.dbg.ReportSettings | bool = False,
     is_dev_mode: bool | None = None,
@@ -560,9 +556,7 @@ def app(
     allow_abbrev: bool = False,
     subcommand_required: bool = True,
     setup_logging: bool = True,
-    theme: (
-        yuio.theme.Theme | _t.Callable[[yuio.term.Term], yuio.theme.Theme] | None
-    ) = None,
+    theme: yuio.theme.Theme | _t.Callable[[], yuio.theme.Theme] | None = None,
     version: str | None = None,
     bug_report: yuio.dbg.ReportSettings | bool = False,
     is_dev_mode: bool | None = None,
@@ -794,9 +788,7 @@ class App(_t.Generic[C]):
         subcommand_required: bool = True,
         allow_abbrev: bool = False,
         setup_logging: bool = True,
-        theme: (
-            yuio.theme.Theme | _t.Callable[[yuio.term.Term], yuio.theme.Theme] | None
-        ) = None,
+        theme: yuio.theme.Theme | _t.Callable[[], yuio.theme.Theme] | None = None,
         version: str | None = None,
         bug_report: yuio.dbg.ReportSettings | bool = False,
         is_dev_mode: bool | None = None,
@@ -939,9 +931,7 @@ class App(_t.Generic[C]):
 
         """
 
-        self.theme: (
-            yuio.theme.Theme | _t.Callable[[yuio.term.Term], yuio.theme.Theme] | None
-        ) = theme
+        self.theme: yuio.theme.Theme | _t.Callable[[], yuio.theme.Theme] | None = theme
         """
         A custom theme that will be passed to :func:`yuio.io.setup`
         on application startup.
@@ -1282,9 +1272,7 @@ class App(_t.Generic[C]):
         if self.theme is not None:
             theme = self.theme
             if not isinstance(theme, yuio.theme.Theme):
-                # Built after the colors are applied, so a theme that adapts to
-                # the terminal sees the final one.
-                theme = yuio.theme.load(yuio.io.get_term(), theme)
+                theme = theme()
             yuio.io.setup(theme=theme)
 
         try:
