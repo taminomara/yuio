@@ -647,7 +647,7 @@ def _build_channel(
 ) -> MessageChannelBase:
     # Only writes to the task terminal go through `_Output`.
     if term.ostream_is_tty and yuio.term._same_device(term.ostream, task_term.ostream):
-        return _TtyChannel(term)
+        return _DisplayChannel(term)
     return MessageChannel(term)
 
 
@@ -737,39 +737,6 @@ def get_theme() -> yuio.theme.Theme:
     """
 
     return _output().theme
-
-
-def _make_repr_context(
-    *,
-    term: yuio.term.Term | None = None,
-    theme: yuio.theme.Theme | None = None,
-    multiline: bool | None = None,
-    highlighted: bool | None = None,
-    max_depth: int | None = None,
-    width: int | None = None,
-) -> yuio.string.ReprContext:
-    # Unset `term` and `theme` come from the global output; unset `width` follows
-    # the rule on `MessageChannelBase.make_repr_context`.
-
-    output = _output()
-
-    if theme is None:
-        theme = output.theme
-    if term is None:
-        term = output.term
-    if width is None and (term.ostream_is_tty or term.supports_colors):
-        width = yuio.term.get_tty_size(
-            term.ostream, fallback=(theme.fallback_width, 24)
-        ).columns
-
-    return yuio.string.ReprContext(
-        term=term,
-        theme=theme,
-        multiline=multiline,
-        highlighted=highlighted,
-        max_depth=max_depth,
-        width=width,
-    )
 
 
 def wrap_streams():
@@ -1267,12 +1234,10 @@ def raw(
     msg: yuio.string.Colorable,
     /,
     *,
-    ignore_suspended: bool = False,
     tag: str | None = None,
     exc_info: ExcInfo | bool | None = None,
     add_newline: bool = False,
     wrap: bool = False,
-    ctx: yuio.string.ReprContext | None = None,
 ):
     """
     Print any :class:`~yuio.string.ToColorable`.
@@ -1282,10 +1247,6 @@ def raw(
 
     :param msg:
         message to print.
-    :param ignore_suspended:
-        whether to ignore :class:`SuspendOutput` context. This only matters
-        when stderr is the terminal that tasks are drawn on; if stderr is
-        redirected, a pause doesn't hold messages in the first place.
     :param tag:
         tag that will be used to add color and decoration to the message.
 
@@ -1301,20 +1262,15 @@ def raw(
         adds newline after the message.
     :param wrap:
         whether to wrap message before printing it.
-    :param ctx:
-        :class:`~yuio.string.ReprContext` that should be used for formatting
-        the message. It doesn't affect where the message goes.
 
     """
 
     _stderr_channel().raw(
         msg,
-        ignore_suspended=ignore_suspended,
         tag=tag,
         exc_info=exc_info,
         add_newline=add_newline,
         wrap=wrap,
-        ctx=ctx,
     )
 
 
@@ -1643,8 +1599,8 @@ def _question_channel() -> MessageChannelBase:
     if _prompt_state() is _PromptState.FORCED:
         tty = yuio.term.get_tty()
         if tty is not None:
-            return _TtyChannel(tty, ignore_suspended=True)
-    return _TtyChannel(_output().term, ignore_suspended=True)
+            return _DisplayChannel(tty, bypass_suspension=True)
+    return _DisplayChannel(_output().term, bypass_suspension=True)
 
 
 def _describe_value(parser: yuio.parse.Parser[_t.Any], value: _t.Any) -> str:
@@ -2476,10 +2432,6 @@ class MessageChannelBase:
 
     :param term:
         terminal that this channel's messages are written through.
-    :param ignore_suspended:
-        print messages even while output is suspended
-        by :class:`SuspendOutput`. The base class only stores this flag and
-        passes it to :meth:`_print`.
 
     .. autoattribute:: term
 
@@ -2487,11 +2439,11 @@ class MessageChannelBase:
 
     .. dropdown:: Protected members
 
-        .. autoattribute:: _ignore_suspended
-
         .. automethod:: _is_enabled
 
         .. automethod:: _print
+
+        .. automethod:: _get_indent
 
     """
 
@@ -2513,18 +2465,9 @@ class MessageChannelBase:
 
     """
 
-    _ignore_suspended: bool
-    """
-    Default for the `ignore_suspended` argument of the message methods:
-    whether messages are printed while output is suspended
-    by :class:`SuspendOutput`. :meth:`_print` acts on it.
-
-    """
-
-    def __init__(self, term: yuio.term.Term, *, ignore_suspended: bool = False):
+    def __init__(self, term: yuio.term.Term):
         self.enabled = True
         self.term = term
-        self._ignore_suspended = ignore_suspended
 
     def _is_enabled(self):
         """
@@ -2846,12 +2789,10 @@ class MessageChannelBase:
         msg: yuio.string.Colorable,
         /,
         *,
-        ignore_suspended: bool | yuio.Missing = yuio.MISSING,
         tag: str | None = None,
         exc_info: ExcInfo | bool | None = None,
         add_newline: bool = False,
         wrap: bool = False,
-        ctx: yuio.string.ReprContext | None = None,
     ):
         """
         Print a :func:`raw` message.
@@ -2861,10 +2802,7 @@ class MessageChannelBase:
         if not self._is_enabled():
             return
 
-        if ignore_suspended is yuio.MISSING:
-            ignore_suspended = self._ignore_suspended
-
-        ctx = self._make_ctx(ctx)
+        ctx = self.make_repr_context()
 
         indent, continuation_indent = self._get_indent(tag, ctx)
 
@@ -2907,14 +2845,12 @@ class MessageChannelBase:
                 tb, theme=ctx.theme, syntax=syntax_name
             ).indent()
 
-        self._print(msg, ctx, ignore_suspended=ignore_suspended)
+        self._print(msg, ctx)
 
     def _print(
         self,
         msg: yuio.string.ColorizedString,
         ctx: yuio.string.ReprContext,
-        *,
-        ignore_suspended: bool,
     ) -> None:
         """
         Emit the fully rendered :class:`~yuio.string.ColorizedString` produced
@@ -2927,24 +2863,6 @@ class MessageChannelBase:
         """
 
         raise NotImplementedError()
-
-    def _make_ctx(
-        self, ctx: yuio.string.ReprContext | None, /
-    ) -> yuio.string.ReprContext:
-        """
-        Build the :class:`~yuio.string.ReprContext` for one message, unless the
-        caller supplied one. Override to inject channel-specific repr settings
-        (e.g. narrower width for a pane).
-
-        .. warning::
-
-            Override hook -- do not call directly.
-
-        """
-
-        if ctx is not None:
-            return ctx
-        return self.make_repr_context()
 
     def _get_indent(
         self,
@@ -2972,6 +2890,8 @@ class MessageChannelBase:
     def make_repr_context(self) -> yuio.string.ReprContext:
         """
         Make a :class:`~yuio.string.ReprContext` for this channel's destination.
+        Every message method builds its context here; override it to change
+        how this channel formats, for example to narrow the width.
 
         The context's :attr:`~yuio.string.ReprContext.width` is the measured
         width of the destination if its output stream is a TTY or it supports
@@ -2980,7 +2900,20 @@ class MessageChannelBase:
 
         """
 
-        return _make_repr_context(term=self.term)
+        theme = _output().theme
+        return yuio.string.ReprContext(
+            term=self.term,
+            theme=theme,
+            width=self._default_width(theme),
+        )
+
+    def _default_width(self, theme: yuio.theme.Theme) -> int | None:
+        term = self.term
+        if term.ostream_is_tty or term.supports_colors:
+            return yuio.term.get_tty_size(
+                term.ostream, fallback=(theme.fallback_width, 24)
+            ).columns
+        return None
 
 
 class MessageChannel(MessageChannelBase):
@@ -3011,13 +2944,6 @@ class MessageChannel(MessageChannelBase):
         environment variables don't apply to it, so a channel over a file stays
         plain. Build the :class:`~yuio.term.Term` yourself with
         ``allow_env_overrides=True`` to honor them.
-    :param ignore_suspended:
-        print messages even while output is suspended
-        by :class:`SuspendOutput`. This only matters for :data:`stderr` and
-        :data:`stdout` when they go to the terminal that tasks are drawn on.
-        A channel with its own destination is never paused. A channel over
-        a wrapped standard stream is paused, and this flag doesn't help; build
-        the channel over :func:`orig_stderr` or :func:`orig_stdout` instead.
     :param theme:
         theme used to format messages. If not given, theme from
         :func:`get_theme` is used.
@@ -3060,14 +2986,13 @@ class MessageChannel(MessageChannelBase):
         self,
         term: yuio.term.Term | _t.TextIO,
         *,
-        ignore_suspended: bool = False,
         theme: yuio.theme.Theme | None = None,
         multiline: bool | None = None,
         highlighted: bool | None = None,
         max_depth: int | None = None,
         width: int | None = None,
     ):
-        super().__init__(_as_term(term), ignore_suspended=ignore_suspended)
+        super().__init__(_as_term(term))
 
         self._repr_ctx_kwargs = {
             "theme": theme,
@@ -3088,14 +3013,17 @@ class MessageChannel(MessageChannelBase):
 
         """
 
-        return _make_repr_context(term=self.term, **self._repr_ctx_kwargs)
+        kwargs = dict(self._repr_ctx_kwargs)
+        if kwargs["theme"] is None:
+            kwargs["theme"] = _output().theme
+        if kwargs["width"] is None:
+            kwargs["width"] = self._default_width(kwargs["theme"])
+        return yuio.string.ReprContext(term=self.term, **kwargs)
 
     def _print(
         self,
         msg: yuio.string.ColorizedString,
         ctx: yuio.string.ReprContext,
-        *,
-        ignore_suspended: bool,
     ) -> None:
         term = self.term
         stream = term.ostream
@@ -3104,22 +3032,30 @@ class MessageChannel(MessageChannelBase):
             stream.flush()
 
 
-class _TtyChannel(MessageChannel):
-    # Prints through `_Output`, which sequences writes to the task terminal
-    # against the task display and holds them while output is suspended.
+class _DisplayChannel(MessageChannel):
+    # Prints through the task display, which sequences writes to the task
+    # terminal against the tasks and holds them while output is suspended.
+
+    def __init__(
+        self,
+        term: yuio.term.Term | _t.TextIO,
+        *,
+        bypass_suspension: bool = False,
+        **kwargs: _t.Any,
+    ):
+        super().__init__(term, **kwargs)
+        self._bypass_suspension = bypass_suspension
 
     def _print(
         self,
         msg: yuio.string.ColorizedString,
         ctx: yuio.string.ReprContext,
-        *,
-        ignore_suspended: bool,
     ) -> None:
-        term = self.term
+        term = ctx.term
         _output().print(
             msg.as_code(term.color_support),
             term.ostream,
-            ignore_suspended=ignore_suspended,
+            bypass_suspension=self._bypass_suspension,
         )
 
 
@@ -3197,7 +3133,7 @@ class SuspendOutput(MessageChannelBase):
 
     def __init__(self):
         channel = _stderr_channel()
-        super().__init__(channel.term, ignore_suspended=True)
+        super().__init__(channel.term)
         self._channel: MessageChannelBase = channel
 
         self._resumed = False
@@ -3217,10 +3153,8 @@ class SuspendOutput(MessageChannelBase):
         self,
         msg: yuio.string.ColorizedString,
         ctx: yuio.string.ReprContext,
-        *,
-        ignore_suspended: bool,
     ) -> None:
-        self._channel._print(msg, ctx, ignore_suspended=ignore_suspended)
+        self._channel._print(msg, ctx)
 
     def __enter__(self):
         return self
@@ -4201,15 +4135,11 @@ class _LogTaskChannel(MessageChannelBase):
         self._channel: MessageChannelBase = channel
         self._owner = owner
 
-    def _make_ctx(
-        self, ctx: yuio.string.ReprContext | None, /
-    ) -> yuio.string.ReprContext:
-        if ctx is not None:
-            return ctx
-        new_ctx = super()._make_ctx(None)
+    def make_repr_context(self) -> yuio.string.ReprContext:
+        ctx = self._channel.make_repr_context()
         tree_indent = (self._owner._tree_level() - 1) * 2
-        new_ctx.width = max(1, new_ctx.width - tree_indent)
-        return new_ctx
+        ctx.width = max(1, ctx.width - tree_indent)
+        return ctx
 
     def _get_indent(
         self,
@@ -4233,8 +4163,6 @@ class _LogTaskChannel(MessageChannelBase):
         self,
         msg: yuio.string.ColorizedString,
         ctx: yuio.string.ReprContext,
-        *,
-        ignore_suspended: bool,
     ) -> None:
         msg = msg.with_base_color(ctx.get_color("task/log"))
 
@@ -4252,7 +4180,7 @@ class _LogTaskChannel(MessageChannelBase):
         # Outside `owner._lock` (the global output lock), so the channel's
         # write lock isn't taken under it.
         if not in_pane:
-            self._channel._print(msg, ctx, ignore_suspended=ignore_suspended)
+            self._channel._print(msg, ctx)
 
 
 class LogTask(Task):
@@ -4792,7 +4720,7 @@ class Formatter(logging.Formatter):
     def formatMessage(self, record):
         level = record.levelname.lower()
 
-        ctx = _make_repr_context()
+        ctx = _stderr_channel().make_repr_context()
 
         if not hasattr(record, "colMessage"):
             msg = str(record.msg)
@@ -4823,14 +4751,12 @@ class Formatter(logging.Formatter):
         return self.formatStack(tb)
 
     def formatStack(self, stack_info):
-        output = _output()
-        theme = output.theme
-        term = output.term
+        ctx = _stderr_channel().make_repr_context()
         highlighter, syntax_name = yuio.hl.get_highlighter("python-traceback")
         return "".join(
-            highlighter.highlight(stack_info, theme=theme, syntax=syntax_name)
+            highlighter.highlight(stack_info, theme=ctx.theme, syntax=syntax_name)
             .indent()
-            .as_code(term.color_support)
+            .as_code(ctx.term.color_support)
         )
 
 
@@ -5022,10 +4948,10 @@ class _Output:
         lines: list[str],
         stream: _t.TextIO | None = None,
         *,
-        ignore_suspended: bool = False,
+        bypass_suspension: bool = False,
     ):
         with _IO_LOCK:
-            self._emit_lines(lines, stream, ignore_suspended=ignore_suspended)
+            self._emit_lines(lines, stream, bypass_suspension=bypass_suspension)
 
     def suspend(self):
         with _IO_LOCK:
@@ -5075,7 +5001,7 @@ class _Output:
         lines: list[str],
         stream: _t.TextIO | None = None,
         *,
-        ignore_suspended: bool = False,
+        bypass_suspension: bool = False,
     ):
         if not lines or not any(lines):
             return
@@ -5083,7 +5009,7 @@ class _Output:
         stream = _unwrapped(self._term.ostream if stream is None else stream)
         # Only writes to the task terminal have to step around the task display.
         on_tasks = yuio.term._same_device(stream, _unwrapped(self._term.ostream))
-        if self._suspended and not ignore_suspended and on_tasks:
+        if self._suspended and not bypass_suspension and on_tasks:
             self._suspended_lines.append((list(lines), stream))
         else:
             if on_tasks:

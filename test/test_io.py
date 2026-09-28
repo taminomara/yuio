@@ -2596,6 +2596,7 @@ class TestModuleReprContext:
         assert "make_repr_context" not in yuio.io.__all__
         with pytest.raises(AttributeError):
             yuio.io.make_repr_context  # type: ignore[attr-defined]
+        assert not hasattr(yuio.io, "_make_repr_context")
 
 
 @pytest.mark.usefixtures("fresh_output_layer")
@@ -7801,6 +7802,21 @@ class TestMessageChannel:
         with pytest.raises(TypeError, match=name):
             yuio.io.MessageChannel(**{name: True})
 
+    def test_a_bypass_keyword_on_raw_raises(self):
+        with pytest.raises(TypeError, match="ignore_suspended"):
+            yuio.io.stderr.raw("x", ignore_suspended=True)  # type: ignore
+
+    def test_a_context_keyword_on_a_message_raises(self):
+        ctx = yuio.io.stderr.make_repr_context()
+        with pytest.raises(TypeError, match="ctx"):
+            yuio.io.stderr.info("x", ctx=ctx)  # type: ignore
+
+    def test_a_module_level_raw_takes_no_bypass_or_context(self):
+        with pytest.raises(TypeError):
+            yuio.io.raw("x", ignore_suspended=True)  # type: ignore
+        with pytest.raises(TypeError):
+            yuio.io.raw("x", ctx=None)  # type: ignore
+
     def test_a_channel_over_a_dummy_term_reports_it(self):
         term = yuio.term.Term.make_dummy()
 
@@ -7930,18 +7946,15 @@ class TestMessageChannel:
 
         assert default_stream.getvalue() == "from the default channel\n# Title\n"
 
-    def test_a_context_formats_a_message_without_redirecting_it(self):
+    def test_a_channel_width_formats_a_message_without_redirecting_it(self):
         channel_stream = io.StringIO()
-        other_stream = io.StringIO()
-        channel = yuio.io.MessageChannel(yuio.term.Term(channel_stream, channel_stream))
-        ctx = yuio.io.MessageChannel(
-            yuio.term.Term(other_stream, other_stream), width=7
-        ).make_repr_context()
+        channel = yuio.io.MessageChannel(
+            yuio.term.Term(channel_stream, channel_stream), width=7
+        )
 
-        channel.info("aaa bbb ccc", ctx=ctx)
+        channel.info("aaa bbb ccc")
 
         assert channel_stream.getvalue() == "aaa bbb\nccc\n"
-        assert other_stream.getvalue() == ""
 
     def test_a_channel_of_unknown_size_wraps_at_the_fallback_width(
         self, monkeypatch: pytest.MonkeyPatch
@@ -8060,7 +8073,7 @@ class TestMessageChannel:
         captured: list[str] = []
 
         class CapturingChannel(yuio.io.MessageChannel):
-            def _print(self, msg, ctx, *, ignore_suspended):
+            def _print(self, msg, ctx):
                 captured.append("".join(msg.as_code(ctx.term.color_support)))
 
         with io_mocker.mock():
@@ -8081,7 +8094,7 @@ class TestMessageChannel:
                 prefix = yuio.string.ColorizedString(["[X] "])
                 return prefix + indent, prefix + cont
 
-            def _print(self, msg, ctx, *, ignore_suspended):
+            def _print(self, msg, ctx):
                 captured.append("".join(msg.as_code(ctx.term.color_support)))
 
         with io_mocker.mock():
@@ -8091,23 +8104,20 @@ class TestMessageChannel:
         assert len(captured) == 1
         assert "[X] " in captured[0]
 
-    def test_make_ctx_hook_can_narrow_width(self, io_mocker: IOMocker):
-        """A subclass can narrow the context width via _make_ctx."""
-
-        captured_widths: list[int] = []
+    def test_make_repr_context_override_can_narrow_width(self, io_mocker: IOMocker):
+        captured_widths: list[int | None] = []
 
         class NarrowChannel(yuio.io.MessageChannel):
-            def _make_ctx(self, ctx, /):
-                new_ctx = super()._make_ctx(ctx)
-                new_ctx.width = 5
-                return new_ctx
+            def make_repr_context(self):
+                ctx = super().make_repr_context()
+                ctx.width = 5
+                return ctx
 
-            def _print(self, msg, ctx, *, ignore_suspended):
+            def _print(self, msg, ctx):
                 captured_widths.append(ctx.width)
 
         with io_mocker.mock():
-            ch = NarrowChannel(yuio.io.stderr.term)
-            ch.info("hi")
+            NarrowChannel(yuio.io.stderr.term).info("hi")
 
         assert captured_widths == [5]
 
@@ -8125,7 +8135,7 @@ class TestMessageChannel:
         captured: list[tuple[str, yuio.term.ColorSupport]] = []
 
         class CapturingChannel(yuio.io.MessageChannel):
-            def _print(self, msg, ctx, *, ignore_suspended):
+            def _print(self, msg, ctx):
                 captured.append(
                     (
                         "".join(msg.as_code(ctx.term.color_support)),
@@ -8554,7 +8564,7 @@ class TestSuspendOutput:
                 io_mocker.mark()
 
     @pytest.mark.usefixtures("fresh_output_layer")
-    def test_ignore_suspended_cannot_bypass_a_wrapped_stderr(
+    def test_a_channel_over_a_wrapped_stderr_cannot_bypass_a_suspension(
         self, theme: yuio.theme.Theme, monkeypatch: pytest.MonkeyPatch
     ):
         # Reassigned in the test body: pytest reinstalls capture between setup and call.
@@ -8563,10 +8573,8 @@ class TestSuspendOutput:
         monkeypatch.setattr("sys.stderr", stderr)
         yuio.io.setup(theme=theme)
 
-        # The wrapper can't name the bypass, so the pause holds the channel's lines.
-        channel = yuio.io.MessageChannel(
-            yuio.term.get_term_from_stream(sys.stderr), ignore_suspended=True
-        )
+        # A wrapped stream can't carry a bypass, so the pause holds these lines.
+        channel = yuio.io.MessageChannel(yuio.term.get_term_from_stream(sys.stderr))
 
         with yuio.io.SuspendOutput():
             channel.info("meow")
@@ -8613,9 +8621,7 @@ class TestWrappedStreamsResolveToTheirDestination:
     ):
         # `prog >log 2>&1`: both standard streams are one place.
         stdout, _ = _wrap_the_standard_streams(theme, monkeypatch, device=term_device)
-        channel = yuio.io.MessageChannel(
-            yuio.term.get_term_from_stream(sys.stdout), ignore_suspended=True
-        )
+        channel = yuio.io.MessageChannel(yuio.term.get_term_from_stream(sys.stdout))
 
         with yuio.io.SuspendOutput():
             channel.info("meow")
@@ -8689,9 +8695,9 @@ class TestProgressClearing:
         self, ostream: io.StringIO
     ):
         elsewhere = _MockedOStream()
-        channel = yuio.io._TtyChannel(
+        channel = yuio.io._DisplayChannel(
             yuio.term.get_term_from_stream(elsewhere, _MockedIStream()),
-            ignore_suspended=True,
+            bypass_suspension=True,
         )
 
         with yuio.io.Task("Task"):
