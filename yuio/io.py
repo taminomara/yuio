@@ -2459,9 +2459,9 @@ class MessageChannelBase:
 
     Assign to it to re-target a channel that has its own destination, such as
     a :class:`MessageChannel`; the next message goes to the new terminal.
-    A channel that prints through another one, such as :class:`SuspendOutput`,
-    keeps printing through it; this terminal then only affects how messages are
-    formatted.
+    A channel that prints through another one, such as :attr:`LogTask.channel`,
+    formats and prints as that channel does, so assigning to its terminal has
+    no effect.
 
     """
 
