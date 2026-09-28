@@ -248,10 +248,68 @@ term_colors = yuio.term.TerminalTheme(
     ],
 )
 def test_color_support(level, ansi, ansi_256, ansi_true):
-    term = yuio.term.Term(None, None, color_support=level)  # type: ignore
+    term = yuio.term.Term(None, color_support=level)  # type: ignore
     assert term.supports_colors == ansi
     assert term.supports_colors_256 == ansi_256
     assert term.supports_colors_true == ansi_true
+
+
+class TestTermSplit:
+    def test_a_plain_term_has_no_input_side(self):
+        term = yuio.term.Term(io.StringIO())
+        for name in ("istream", "istream_is_tty", "is_tty", "can_run_widgets"):
+            assert not hasattr(term, name), name
+
+    def test_make_dummy_is_gone(self):
+        assert not hasattr(yuio.term.Term, "make_dummy")
+
+    def test_an_interactive_term_derives_is_tty_from_three_facts(self):
+        out, inp = io.StringIO(), io.StringIO()
+        kwargs = dict(ostream_is_tty=True, istream_is_tty=True, is_same_device=True)
+        assert yuio.term.InteractiveTerm(out, inp, **kwargs).is_tty
+        for missing in kwargs:
+            assert not yuio.term.InteractiveTerm(
+                out, inp, **{**kwargs, missing: False}
+            ).is_tty, missing
+
+    def test_two_different_terminals_cannot_run_widgets(self):
+        out, inp = io.StringIO(), io.StringIO()
+        term = yuio.term.InteractiveTerm(
+            out,
+            inp,
+            color_support=yuio.color.ColorSupport.ANSI_TRUE,
+            ostream_is_tty=True,
+            istream_is_tty=True,
+            is_same_device=False,
+        )
+        assert not term.can_run_widgets
+
+    def test_the_stream_constructor_fills_is_same_device(self, tmp_path):
+        a_path, b_path = tmp_path / "a", tmp_path / "b"
+        a_path.write_text("")
+        b_path.write_text("")
+        with (
+            open(a_path, "r+") as a,
+            os.fdopen(os.dup(a.fileno()), "r+") as a_again,
+            open(b_path, "r+") as b,
+        ):
+            same = yuio.term.get_term_from_stream(a, a_again)
+            different = yuio.term.get_term_from_stream(a, b)
+        assert same.is_same_device
+        assert not different.is_same_device
+
+    def test_the_tty_flag_is_a_device_fact_even_in_ci(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        monkeypatch.setattr(yuio.term, "_IN_CI", None)
+
+        with mock_term_io(o_tty=True, env={"GITHUB_ACTIONS": "true"}) as (
+            ostream,
+            istream,
+        ):
+            term = yuio.term.get_term_from_stream(ostream, istream)
+
+        assert term.ostream_is_tty is True
 
 
 @pytest.mark.parametrize(

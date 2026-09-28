@@ -251,6 +251,7 @@ import yuio
 import yuio.color
 import yuio.term
 import yuio.theme
+import yuio.util
 from yuio.color import Color as _Color
 from yuio.util import UserString as _UserString
 from yuio.util import dedent as _dedent
@@ -2324,7 +2325,7 @@ class ReprContext:
         """
 
         return ReprContext(
-            term=yuio.term.Term.make_dummy(is_unicode=is_unicode),
+            term=yuio.term.Term(yuio.util.ClosedIO(), is_unicode=is_unicode),
             theme=yuio.theme.Theme(),
             width=80,
         )

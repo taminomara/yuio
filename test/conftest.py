@@ -144,20 +144,21 @@ def theme() -> yuio.theme.Theme:
 
 def make_term(
     ostream: _t.TextIO, istream: _t.TextIO, **overrides: _t.Any
-) -> yuio.term.Term:
+) -> yuio.term.InteractiveTerm:
     # A full-featured terminal unless `overrides` says otherwise.
     kwargs: dict[str, _t.Any] = dict(
         color_support=yuio.term.ColorSupport.ANSI_TRUE,
         ostream_is_tty=True,
         istream_is_tty=True,
+        is_same_device=True,
         is_unicode=True,
     )
     kwargs.update(overrides)
-    return yuio.term.Term(ostream, istream, **kwargs)
+    return yuio.term.InteractiveTerm(ostream, istream, **kwargs)
 
 
 @pytest.fixture
-def term(ostream: io.StringIO, istream: _t.TextIO) -> yuio.term.Term:
+def term(ostream: io.StringIO, istream: _t.TextIO) -> yuio.term.InteractiveTerm:
     return make_term(ostream, istream)
 
 

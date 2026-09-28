@@ -34,6 +34,9 @@ However, you can get a :class:`Term` object by using :func:`get_term_from_stream
 .. autoclass:: Term
    :members:
 
+.. autoclass:: InteractiveTerm
+   :members:
+
 .. autoclass:: TerminalTheme
    :members:
 
@@ -81,7 +84,6 @@ from dataclasses import dataclass
 import yuio
 import yuio.color
 from yuio.color import ColorSupport
-from yuio.util import ClosedIO as _ClosedIO
 
 from typing import TYPE_CHECKING
 
@@ -92,6 +94,7 @@ else:
 
 __all__ = [
     "ColorSupport",
+    "InteractiveTerm",
     "Lightness",
     "Term",
     "TerminalTheme",
@@ -289,21 +292,17 @@ class TerminalTheme:
 @dataclass(frozen=True, slots=True)
 class Term:
     """
-    This class contains all info about what kinds of things the terminal
-    supports. If available, it will also have info about terminal's theme,
-    i.e. dark or light background, etc.
+    The output side of a terminal: a stream and what it supports.
+
+    Message channels expose their terminal as
+    :attr:`yuio.io.MessageChannelBase.term`. To get one over an arbitrary
+    stream, use :func:`get_term_from_stream`.
 
     """
 
     ostream: _t.TextIO
     """
     Terminal's output stream.
-
-    """
-
-    istream: _t.TextIO
-    """
-    Terminal's input stream.
 
     """
 
@@ -317,19 +316,10 @@ class Term:
 
     ostream_is_tty: bool = dataclasses.field(default=False, kw_only=True)
     """
-    Output is connecter to a terminal, and we're not in CI.
+    Output is connected to a terminal.
 
     Note that output being connected to a TTY doesn't mean that it's interactive:
-    this process can be in background.
-
-    """
-
-    istream_is_tty: bool = dataclasses.field(default=False, kw_only=True)
-    """
-    Output is connecter to a terminal, and we're not in CI.
-
-    Note that output being connected to a TTY doesn't mean that it's interactive:
-    this process can be in background.
+    this process can be in background, or in a continuous integration run.
 
     """
 
@@ -372,40 +362,56 @@ class Term:
 
         return self.color_support >= ColorSupport.ANSI_TRUE
 
+
+@dataclass(frozen=True, slots=True)
+class InteractiveTerm(Term):
+    """
+    A terminal with both an output and an input side. Widgets, prompts,
+    editors and child processes take one.
+
+    :attr:`~Term.color_support` and :attr:`~Term.is_unicode` describe the
+    output stream.
+
+    """
+
+    istream: _t.TextIO
+    """
+    Terminal's input stream.
+
+    """
+
+    istream_is_tty: bool = dataclasses.field(default=False, kw_only=True)
+    """
+    Input is connected to a terminal.
+
+    """
+
+    is_same_device: bool = dataclasses.field(default=False, kw_only=True)
+    """
+    Output and input streams are one file: the terminal that shows a prompt
+    is the one that reads the answer.
+
+    """
+
     @property
     def is_tty(self) -> bool:
         """
-        Return :data:`True` if input and output are connected to a TTY. In this mode
+        Return :data:`True` if input and output are one terminal. In this mode
         we can interact with the user by writing and reading lines of text.
 
         """
 
-        return self.istream_is_tty and self.ostream_is_tty
+        return self.ostream_is_tty and self.istream_is_tty and self.is_same_device
 
     @property
     def can_run_widgets(self) -> bool:
         """
-        Return :data:`True` if input and output are interactive and colors
+        Return :data:`True` if input and output are one terminal and colors
         are supported. In this mode we can run interactive widgets.
 
         """
 
         return self.color_support >= ColorSupport.ANSI and self.is_tty
-
-    @staticmethod
-    def make_dummy(is_unicode: bool = True) -> Term:
-        """
-        Make a dummy terminal with closed streams and no capabilities.
-
-        """
-
-        stream = io.StringIO()
-        stream.close()
-        return Term(
-            istream=_ClosedIO(),
-            ostream=_ClosedIO(),
-            is_unicode=is_unicode,
-        )
 
 
 _CI_ENV_VARS = [
@@ -523,7 +529,7 @@ def detect_ci_color_support() -> ColorSupport:
         return ColorSupport.NONE
 
 
-def get_tty() -> Term | None:
+def get_tty() -> InteractiveTerm | None:
     """
     Query info about TTY.
 
@@ -582,6 +588,14 @@ def get_tty_istream() -> _t.TextIO | None:
     return _TTY_ISTREAM
 
 
+@_t.overload
+def get_term_from_stream(
+    ostream: _t.TextIO, /, *, allow_env_overrides: bool = False
+) -> Term: ...
+@_t.overload
+def get_term_from_stream(
+    ostream: _t.TextIO, istream: _t.TextIO, /, *, allow_env_overrides: bool = False
+) -> InteractiveTerm: ...
 def get_term_from_stream(
     ostream: _t.TextIO,
     istream: _t.TextIO | None = None,
@@ -595,7 +609,7 @@ def get_term_from_stream(
     :param ostream:
         output stream.
     :param istream:
-        input stream. If not given, widgets will not work with this terminal.
+        input stream. If given, the result is an :class:`InteractiveTerm`.
     :param allow_env_overrides:
         honor environment variables and CLI flags when determining capabilities
         of streams.
@@ -607,13 +621,9 @@ def get_term_from_stream(
     _prepare_color_policy()
 
     ostream_is_tty = _ostream_is_tty(ostream)
-    istream_is_tty = _istream_is_tty(istream)
     if ostream_is_tty:
         _prepare_terminal_theme()
 
-    in_ci = detect_ci()
-
-    # Detect colors.
     if ostream_is_tty or (_EXPLICIT_COLOR_SUPPORT is not None and allow_env_overrides):
         color_support = _COLOR_SUPPORT
     else:
@@ -625,14 +635,20 @@ def get_term_from_stream(
         is_unicode = True
 
     if istream is None:
-        istream = _ClosedIO()
-
-    return Term(
-        ostream=ostream,
-        istream=istream,
+        return Term(
+            ostream,
+            color_support=color_support,
+            ostream_is_tty=ostream_is_tty,
+            terminal_theme=_TERMINAL_THEME,
+            is_unicode=is_unicode,
+        )
+    return InteractiveTerm(
+        ostream,
+        istream,
         color_support=color_support,
-        ostream_is_tty=ostream_is_tty and not in_ci,
-        istream_is_tty=istream_is_tty and not in_ci,
+        ostream_is_tty=ostream_is_tty,
+        istream_is_tty=_istream_is_tty(istream),
+        is_same_device=_same_device(ostream, istream),
         terminal_theme=_TERMINAL_THEME,
         is_unicode=is_unicode,
     )
