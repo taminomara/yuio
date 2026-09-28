@@ -47,14 +47,30 @@ of installed application and its dependencies, and so on:
                           Terminal and CLI
                           ~~~~~~~~~~~~~~~~
 
-     interactive support: FULL
-         terminal colors: ANSI_TRUE
-         detected colors: True
                     term: xterm-256color
-               colorterm:
+               colorterm: truecolor
                    shell: /usr/bin/fish
                       ci: False
                      wsl: 2.6.1.0
+
+                          Term
+
+           color setting: None
+           stderr colors: ANSI_TRUE
+           stdout colors: ANSI_TRUE
+             interactive: None
+                 ostream: <_io.TextIOWrapper name='<stderr>' mode='w'>
+          ostream is tty: True
+                 istream: <_io.TextIOWrapper name='<stdin>' mode='r'>
+          istream is tty: True
+             same device: True
+                 unicode: True
+    has terminal palette: True
+
+                          TTY
+
+              tty output: <_io.TextIOWrapper name='/dev/tty' mode='w'>
+               tty input: <_io.TextIOWrapper name='/dev/tty' mode='r'>
     ```
 
 

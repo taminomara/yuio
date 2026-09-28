@@ -305,21 +305,38 @@ def _terminal() -> Report:
 
     report.items.append("Term")
 
-    term = yuio.io.get_term()
-    report.items.append(("color support", repr(term.color_support)))
-    report.items.append(("ostream", repr(term.ostream)))
-    report.items.append(("ostream is tty", repr(term.ostream_is_tty)))
-    report.items.append(("istream", repr(term.istream)))
-    report.items.append(("istream is tty", repr(term.istream_is_tty)))
-    report.items.append(("has terminal palette", "unknown"))
+    # Nested guards: a group that can't be read costs its own line, not the
+    # groups after it.
+    with report_exc(report, "io state"):
+        state = yuio.io._state()
+
+        with report_exc(report, "colors"):
+            report.items.append(("color setting", repr(state.color)))
+            report.items.append(
+                ("stderr colors", repr(state.stderr_term.color_support))
+            )
+            report.items.append(
+                ("stdout colors", repr(state.stdout_term.color_support))
+            )
+            report.items.append(("interactive", repr(state.interactive)))
+        with report_exc(report, "streams"):
+            term = state.stderr_term
+            report.items.append(("ostream", repr(term.ostream)))
+            report.items.append(("ostream is tty", repr(term.ostream_is_tty)))
+            report.items.append(("istream", repr(term.istream)))
+            report.items.append(("istream is tty", repr(term.istream_is_tty)))
+            report.items.append(("same device", repr(term.is_same_device)))
+            report.items.append(("unicode", repr(term.is_unicode)))
+        with report_exc(report, "palette"):
+            report.items.append(
+                ("has terminal palette", repr(state._palette() is not None))
+            )
 
     report.items.append("TTY")
 
-    yuio.term.get_tty()
-    report.items.append(("tty output", repr(yuio.term._TTY_OSTREAM)))
-    report.items.append(("tty input", repr(yuio.term._TTY_ISTREAM)))
-    report.items.append(("color setting", repr(yuio.io._state().color)))
-    report.items.append(("colors", repr(yuio.io.get_term().color_support)))
+    with report_exc(report, "tty"):
+        report.items.append(("tty output", repr(yuio.term.get_tty_ostream())))
+        report.items.append(("tty input", repr(yuio.term.get_tty_istream())))
 
     return report
 

@@ -4,6 +4,8 @@ import io
 import pytest
 
 import yuio.dbg
+import yuio.io
+import yuio.term
 
 __version__ = "1.1.2.2"
 
@@ -18,6 +20,49 @@ def test_report():
     assert "Versions" in res
     assert "Terminal and CLI" in res
     assert "colors" in res
+
+
+def test_terminal_section_lists_per_destination_colors_and_settings():
+    sio = io.StringIO()
+    yuio.dbg.print_report(dest=sio)
+    res = sio.getvalue()
+
+    assert "color setting" in res
+    assert "stderr colors" in res
+    assert "stdout colors" in res
+    assert "interactive" in res
+    assert "has terminal palette" in res
+    assert "tty output" in res
+
+
+def test_terminal_section_survives_a_broken_io_state(monkeypatch):
+    def broken():
+        raise RuntimeError("io is broken")
+
+    monkeypatch.setattr("yuio.io._state", broken)
+    sio = io.StringIO()
+    yuio.dbg.print_report(dest=sio)
+    res = sio.getvalue()
+
+    assert res.count("io is broken") == 1
+    assert "tty output" in res
+    assert "tty input" in res
+
+
+@pytest.mark.usefixtures("fresh_output_layer")
+def test_producing_the_report_builds_no_display(monkeypatch):
+    # No state at all, no controlling terminal, plain standard streams.
+    monkeypatch.setattr("sys.stderr", io.StringIO())
+    monkeypatch.setattr("sys.stdout", io.StringIO())
+    monkeypatch.setattr("sys.stdin", io.StringIO())
+    monkeypatch.setattr(yuio.term, "_TTY_OSTREAM", None)
+    monkeypatch.setattr(yuio.term, "_TTY_ISTREAM", None)
+
+    yuio.dbg.print_report(dest=io.StringIO())
+
+    state = yuio.io._STATE
+    assert state is not None
+    assert state.display is None
 
 
 def test_custom_collector():

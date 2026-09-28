@@ -239,6 +239,12 @@ and run `poe lint` to replace:
   `log`.
 - 💥 Log records printed by `yuio.io.Handler` follow `yuio.io.stderr`: when
   stderr is a file or pipe, a `SuspendOutput` pause no longer holds them back.
+- 💥 The terminal section of a `--bug-report` dump lists the color level of each
+  standard stream (`stderr colors`, `stdout colors`), the `color` and
+  `interactive` settings, and `has terminal palette`; the `color support`,
+  `explicit colors`, `colors` and `has terminal theme` lines are gone. The
+  section is collected one guarded group at a time, so an io layer that can't be
+  built costs one line instead of the whole section.
 - ✨ Added `--interactive` and `--no-interactive`, declared on a `yuio.app` root
   app beside `--color`. `yuio.term` reads them by scanning the command line
   before argument parsing, so they apply to output that happens before a parser
