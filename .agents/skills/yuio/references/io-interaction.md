@@ -15,24 +15,28 @@ They all check one process-wide flag, `yuio.io.interactive()`. It is true when
 
 - `yuio.term.detect_ci()` is false;
 - a console is attached (Windows only; `os.name != "nt"` short-circuits it);
-- `sys.stdin` is a terminal;
-- `sys.stderr` is a terminal (the *original* one, `yuio.io.orig_stderr()`, so
-  yuio's own stream wrapping doesn't change the answer);
+- the input side of `yuio.io.get_term()` is a terminal;
+- its output side is a terminal (the standard error stream captured on the
+  first use of `yuio.io`, so yuio's own stream wrapping doesn't change the
+  answer);
 - those two are the same device.
 
 `sys.stdout` is **not** checked, so `prog > result.txt` still prompts.
 `prog 2>log` is a non-interactive run: `ask` falls back to `default`, and
 `edit`/`shell` raise.
 
-The answer is computed once and cached for the life of the process
-(`yuio.io._PROMPT_STATE`), so a program can branch on it at startup. Calling it
-does not build the output layer and does not wrap any stream.
+The answer is computed once per `yuio.io.setup()` and cached on the io state,
+so a program can branch on it at startup; a later `setup(interactive=...)`
+changes it. Calling it does not build the task display and does not wrap any
+stream.
 
-`--interactive` / `--no-interactive` override it. `yuio.term` scans them out of
-`sys.argv` before argument parsing (like `--color`), and a `yuio.app` root app
-declares them in `MISC_GROUP`. `--interactive` also takes a joined value
+`--interactive` / `--no-interactive` override it. `App.run` pre-scans them out
+of `args` before argument parsing (like `--color`) and hands them to
+`yuio.io.setup(interactive=...)`, and a `yuio.app` root app declares them in
+`MISC_GROUP`. `--interactive` also takes a joined value
 (`true`/`false`/`1`/`0`/`y`/`n`/`yes`/`no`); `--no-interactive` takes none.
-There is no env var and no `yuio.io.setup(interactive=)`.
+There is no env var counterpart, and a script without `yuio.app` has to pass
+`yuio.io.setup(interactive=...)` itself.
 
 Under `--interactive`, the question (prompt, answer record, parse errors) moves
 to `yuio.term.get_tty()`. Ordinary messages stay where they were. `get_tty()`

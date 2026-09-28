@@ -318,8 +318,8 @@ def _terminal() -> Report:
     yuio.term.get_tty()
     report.items.append(("tty output", repr(yuio.term._TTY_OSTREAM)))
     report.items.append(("tty input", repr(yuio.term._TTY_ISTREAM)))
-    report.items.append(("explicit colors", repr(yuio.term._EXPLICIT_COLOR_SUPPORT)))
-    report.items.append(("colors", repr(yuio.term._COLOR_SUPPORT)))
+    report.items.append(("color setting", repr(yuio.io._state().color)))
+    report.items.append(("colors", repr(yuio.io.get_term().color_support)))
 
     return report
 

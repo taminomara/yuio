@@ -91,6 +91,9 @@ environment variable ``FORCE_COLOR`` or giving flag :flag:`--color`:
 
     $ app --color | less -R
 
+``FORCE_COLOR`` and :flag:`--color` apply to the program's own standard streams;
+a channel you build over a file is plain unless you pass ``color_support=``.
+
 
 Case 4: dedicated option for output file
 ----------------------------------------

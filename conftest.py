@@ -19,42 +19,36 @@ if sys.version_info >= (3, 14):
     def _setup(*_args, **_kwargs):
         from test.conftest import _install_io_state
 
-        assert yuio.io._OUTPUT is None, "previous test didn't clean up"
-        assert yuio.io._STDERR_CHANNEL is None, "previous test didn't clean up"
-        assert yuio.io._STDOUT_CHANNEL is None, "previous test didn't clean up"
-        assert yuio.io._BYPASS_STDERR_CHANNEL is None, "previous test didn't clean up"
-        assert yuio.io._BYPASS_STDOUT_CHANNEL is None, "previous test didn't clean up"
+        assert yuio.io._STATE is None, "previous test didn't clean up"
 
         yuio.term._TTY_OSTREAM = None
         yuio.term._TTY_ISTREAM = None
         yuio.term._TTY_SETUP_PERFORMED = True
-        yuio.term._EXPLICIT_COLOR_SUPPORT = yuio.term.ColorSupport.NONE
-        yuio.term._COLOR_SUPPORT = yuio.term.ColorSupport.NONE
-        yuio.term._COLOR_POLICY_PERFORMED = True
-        yuio.term._EXPLICIT_INTERACTIVE = None
-        yuio.term._INTERACTIVE_POLICY_PERFORMED = True
         yuio.term._TERMINAL_THEME = None
         yuio.term._TERMINAL_THEME_PERFORMED = True
-        # Pinned so examples behave the same under capture and `pytest -s`.
-        yuio.io._PROMPT_STATE = yuio.io._PromptState.INPUT_NOT_A_TERMINAL
 
-        _install_io_state(
+        state = _install_io_state(
             _sybil_monkeypatch,
             None,
             None,
             stdout=io.StringIO(),
             stderr=io.StringIO(),
             enable_bg_updates=True,
+            # Plain output whatever the developer's shell exports.
+            color=False,
         )
+        # Pinned so examples behave the same under capture and `pytest -s`.
+        state._prompt_state = yuio.io._PromptState.INPUT_NOT_A_TERMINAL
 
     def _teardown(*_args, **_kwargs):
         from test.conftest import _reset_terminal_resolution
 
         yuio.io.restore_streams()
-        yuio.io._output().stop()
+        state = yuio.io._STATE
+        if state is not None and state.display is not None:
+            state.display.stop()
         _sybil_monkeypatch.undo()
         _reset_terminal_resolution()
-        yuio.io._PROMPT_STATE = None
 
     pytest_collect_file = Sybil(
         parsers=[

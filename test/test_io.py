@@ -21,6 +21,7 @@ import warnings
 
 import pytest
 
+import yuio.app
 import yuio.color
 import yuio.io
 import yuio.parse
@@ -35,6 +36,7 @@ from .conftest import (
     IOMocker,
     MergedOStreams,
     RcCompare,
+    _install_io_state,
     _MockedIStream,
     _MockedOStream,
     _TtyStream,
@@ -43,7 +45,13 @@ from .conftest import (
     run_isolated_snippet,
 )
 
-InstallOutput = _t.Callable[..., yuio.io._Output]
+InstallOutput = _t.Callable[..., yuio.io._IoState]
+
+
+def _pin_prompt_state(
+    monkeypatch: pytest.MonkeyPatch, prompt_state: yuio.io._PromptState
+):
+    monkeypatch.setattr(yuio.io._state(), "_prompt_state", prompt_state)
 
 
 @pytest.mark.usefixtures("fresh_output_layer")
@@ -64,7 +72,7 @@ class TestSetup:
         assert yuio.io.orig_stderr() is stderr
         assert sys.stderr is stderr
         assert sys.stdin is stdin
-        assert yuio.io.streams_wrapped()
+        assert not yuio.io.streams_wrapped()
 
         yuio.io.info("Foo bar!")
 
@@ -74,7 +82,7 @@ class TestSetup:
         with pytest.raises(TypeError, match="term"):
             yuio.io.setup(term=term)
 
-    @pytest.mark.parametrize("name", ["color", "colors", "color_support"])
+    @pytest.mark.parametrize("name", ["colors", "color_support"])
     def test_a_color_setting_given_to_setup_raises(self, name: str):
         with pytest.raises(TypeError, match=name):
             yuio.io.setup(**{name: True})
@@ -83,28 +91,6 @@ class TestSetup:
         theme = yuio.theme.DefaultTheme(term)
         yuio.io.setup(theme=theme)
         assert yuio.io.get_theme() is theme
-
-    def test_theme_callable(self):
-        n_called = 0
-        current_theme = None
-        current_term = None
-
-        def theme(term):
-            nonlocal n_called, current_theme, current_term
-            n_called += 1
-            current_theme = yuio.theme.Theme()
-            current_term = term
-            return current_theme
-
-        yuio.io.setup(theme=theme)
-        assert n_called == 1
-        assert yuio.io.get_theme() is current_theme
-        assert yuio.io.stderr.term is current_term
-
-        yuio.io.setup(theme=theme)
-        assert n_called == 2
-        assert yuio.io.get_theme() is current_theme
-        assert yuio.io.stderr.term is current_term
 
     def test_a_theme_given_to_setup_is_not_looked_for_in_the_theme_file(
         self, monkeypatch: pytest.MonkeyPatch
@@ -143,24 +129,6 @@ class TestSetup:
 
         assert stderr.getvalue() == "hello\n"
         assert yuio.io.get_theme() is mine
-
-    def test_a_theme_constructor_that_raises_reaches_its_caller(
-        self, monkeypatch: pytest.MonkeyPatch
-    ):
-        monkeypatch.delenv("YUIO_THEME_PATH", raising=False)
-        stderr = io.StringIO()
-        monkeypatch.setattr("sys.stdout", io.StringIO())
-        monkeypatch.setattr("sys.stderr", stderr)
-        monkeypatch.setattr("sys.stdin", io.StringIO())
-
-        def broken(term: yuio.term.Term) -> yuio.theme.Theme:
-            raise RuntimeError("boom from the caller's theme")
-
-        with pytest.raises(RuntimeError, match="boom from the caller's theme"):
-            yuio.io.setup(theme=broken, wrap_stdio=False)
-
-        assert stderr.getvalue() == ""
-        assert yuio.io._OUTPUT is None
 
     def test_a_configured_theme_file_that_cannot_be_read_falls_back_silently(
         self, monkeypatch: pytest.MonkeyPatch
@@ -207,30 +175,29 @@ class TestSetup:
         monkeypatch.setattr("sys.stdin", io.StringIO())
 
         record_lock = threading.Lock()
-        constructed: list[yuio.io._Output] = []
+        built: list[yuio.io._IoState] = []
         applied: list[object] = []
 
-        real_init = yuio.io._Output.__init__
+        real_build_state = yuio.io._build_state
 
-        def slow_init(
-            self: yuio.io._Output, term: yuio.term.Term, theme: object, **kwargs
-        ):
-            with record_lock:
-                constructed.append(self)
-                applied.append(theme)
-            # Keep the winner inside construction while the others queue behind it.
+        def slow_build_state(**kwargs: _t.Any) -> yuio.io._IoState:
+            # Keep the winner inside the build while the others queue behind it.
             time.sleep(0.05)
-            real_init(self, term, theme, **kwargs)  # pyright: ignore[reportArgumentType]
-
-        real_set_theme = yuio.io._Output.set_theme
-
-        def spy_set_theme(self: yuio.io._Output, theme):
+            state = real_build_state(**kwargs)
             with record_lock:
-                applied.append(theme)
-            real_set_theme(self, theme)
+                built.append(state)
+            return state
 
-        monkeypatch.setattr(yuio.io._Output, "__init__", slow_init)
-        monkeypatch.setattr(yuio.io._Output, "set_theme", spy_set_theme)
+        real_setattr = yuio.io._IoState.__setattr__
+
+        def spy_setattr(self: yuio.io._IoState, name: str, value: object):
+            if name == "theme":
+                with record_lock:
+                    applied.append(value)
+            real_setattr(self, name, value)
+
+        monkeypatch.setattr("yuio.io._build_state", slow_build_state)
+        monkeypatch.setattr(yuio.io._IoState, "__setattr__", spy_setattr)
 
         themes = [yuio.theme.Theme() for _ in range(8)]
         barrier = threading.Barrier(len(themes))
@@ -251,7 +218,7 @@ class TestSetup:
             thread.join()
 
         assert failures == []
-        assert len(constructed) == 1
+        assert len(built) == 1
         assert [t for t in themes if not any(a is t for a in applied)] == []
 
     def test_wrap_streams(self, monkeypatch: pytest.MonkeyPatch, ostream):
@@ -333,12 +300,241 @@ class TestSetup:
 
         yuio.io.setup(wrap_stdio=False)
 
-        assert yuio.io._OUTPUT is not None
+        assert yuio.io._state().display is not None
         assert not yuio.io.streams_wrapped()
         assert sys.stdout is ostream
         assert sys.stderr is ostream
         assert yuio.io.orig_stdout() is ostream
         assert yuio.io.orig_stderr() is ostream
+
+
+_COLOR_ENV = (
+    "NO_COLOR",
+    "FORCE_NO_COLOR",
+    "FORCE_COLOR",
+    "YUIO_FORCE_FULL_TERM_SUPPORT",
+    "TERM",
+    "COLORTERM",
+)
+
+
+class _RedirectedStandardStreams:
+    @pytest.fixture(autouse=True)
+    def redirected(self, monkeypatch: pytest.MonkeyPatch, fresh_output_layer):
+        # `io.StringIO`, not the mocks: the mocks report `isatty()` as True.
+        self.stderr, self.stdout = io.StringIO(), io.StringIO()
+        self._monkeypatch = monkeypatch
+        for name in _COLOR_ENV:
+            monkeypatch.delenv(name, raising=False)
+
+    def _redirect(self):
+        # Called from the test body: pytest reinstalls capture between setup and call.
+        self._monkeypatch.setattr("sys.stderr", self.stderr)
+        self._monkeypatch.setattr("sys.stdout", self.stdout)
+        self._monkeypatch.setattr("sys.stdin", io.StringIO())
+
+
+class TestSetupKnobs(_RedirectedStandardStreams):
+    def test_a_color_level_reaches_the_default_terminals(self):
+        self._redirect()
+
+        yuio.io.setup(color=yuio.term.ColorSupport.ANSI_256, wrap_stdio=False)
+
+        assert yuio.io.get_term().color_support is yuio.term.ColorSupport.ANSI_256
+        assert yuio.io._state().stdout_term.color_support is (
+            yuio.term.ColorSupport.ANSI_256
+        )
+
+    def test_a_later_setup_re_resolves_over_the_same_streams(self):
+        self._redirect()
+
+        yuio.io.setup(wrap_stdio=False)
+        before = yuio.io.stderr
+        kinds = type(yuio.io.stderr), type(yuio.io.stdout)
+
+        yuio.io.setup(color=True, wrap_stdio=False)
+
+        assert yuio.io.stderr is before
+        assert yuio.io.get_term().ostream is self.stderr
+        assert yuio.io.get_term().color_support is yuio.term.ColorSupport.ANSI
+        assert (type(yuio.io.stderr), type(yuio.io.stdout)) == kinds
+
+    def test_none_means_autodetect_again(self):
+        self._redirect()
+
+        yuio.io.setup(color=True, wrap_stdio=False)
+        yuio.io.setup(color=None, wrap_stdio=False)
+
+        assert yuio.io.get_term().color_support is yuio.term.ColorSupport.NONE
+
+    def test_missing_keeps_the_previous_value(self):
+        self._redirect()
+
+        yuio.io.setup(color=True, wrap_stdio=False)
+        yuio.io.setup(wrap_stdio=False)
+
+        assert yuio.io.get_term().color_support is yuio.term.ColorSupport.ANSI
+
+    def test_the_environment_and_the_flag_combine_as_before(self):
+        self._redirect()
+
+        expected = {
+            ((), None): yuio.term.ColorSupport.NONE,
+            (("NO_COLOR",), None): yuio.term.ColorSupport.NONE,
+            (("FORCE_COLOR",), None): yuio.term.ColorSupport.ANSI,
+            (
+                ("NO_COLOR",),
+                yuio.app._prescan(["--color"])[0],
+            ): yuio.term.ColorSupport.ANSI,
+            (
+                ("FORCE_COLOR",),
+                yuio.app._prescan(["--no-color"])[0],
+            ): yuio.term.ColorSupport.NONE,
+        }
+        for (env, flag), level in expected.items():
+            # Each row is a process of its own: resolution happens once per state.
+            with pytest.MonkeyPatch.context() as mp:
+                mp.setattr("yuio.io._STATE", None)
+                for name in env:
+                    mp.setenv(name, "1")
+                yuio.io.setup(color=flag, wrap_stdio=False)
+                assert yuio.io.get_term().color_support is level, (env, flag)
+                yuio.io._display().stop()
+
+    def test_full_term_support_reaches_the_default_streams_only(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        self._redirect()
+
+        monkeypatch.setenv("YUIO_FORCE_FULL_TERM_SUPPORT", "1")
+        yuio.io.setup(color=False, wrap_stdio=False)
+
+        term = yuio.io.get_term()
+        assert term.color_support is yuio.term.ColorSupport.ANSI_TRUE
+        assert term.is_unicode is True
+        assert (
+            yuio.term.get_term_from_stream(io.StringIO()).color_support
+            is yuio.term.ColorSupport.NONE
+        )
+
+    def test_a_later_setup_changes_the_answer(self):
+        self._redirect()
+
+        yuio.io.setup(interactive=True, wrap_stdio=False)
+        assert yuio.io.interactive()
+
+        yuio.io.setup(interactive=False, wrap_stdio=False)
+        assert not yuio.io.interactive()
+
+    def test_a_setup_that_changes_nothing_leaves_the_display_alone(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        self._redirect()
+
+        yuio.io.setup(color=True, wrap_stdio=False)
+        calls: list[object] = []
+        monkeypatch.setattr(
+            yuio.io._Display, "reconfigure", lambda self, *a: calls.append(a)
+        )
+
+        yuio.io.setup(color=True, wrap_stdio=False)
+
+        assert calls == []
+
+
+class TestStateSideEffects(_RedirectedStandardStreams):
+    def _unwrapped(self):
+        return sys.stderr is self.stderr and sys.stdout is self.stdout
+
+    def test_a_channel_over_a_file_touches_nothing(self):
+        self._redirect()
+
+        yuio.io.MessageChannel.from_stream(io.StringIO()).info("x")
+        assert self._unwrapped()
+        assert yuio.io._STATE is None or yuio.io._STATE.display is None
+
+    def test_reading_a_module_channel_wraps_nothing(self):
+        self._redirect()
+
+        yuio.io.stderr
+        assert self._unwrapped()
+        assert yuio.io._state().display is None
+
+    def test_get_theme_wraps_nothing(self):
+        self._redirect()
+
+        yuio.io.get_theme()
+        assert self._unwrapped()
+        assert yuio.io._state().display is None
+
+    def test_get_term_builds_no_display(self):
+        self._redirect()
+
+        yuio.io.get_term()
+        assert yuio.io._state().display is None
+
+    def test_orig_streams_before_any_state(self):
+        self._redirect()
+
+        assert yuio.io.orig_stderr() is self.stderr
+        assert yuio.io.orig_stdout() is self.stdout
+        assert yuio.io.streams_wrapped() is False
+        yuio.io.restore_streams()  # a no-op with no display
+
+    def test_a_message_on_a_file_stderr_builds_no_display_and_wraps_nothing(self):
+        self._redirect()
+
+        yuio.io.info("x")
+        assert yuio.io._state().display is None
+        assert self._unwrapped()
+        assert self.stderr.getvalue() == "x\n"
+
+    def test_setup_builds_the_display_and_wraps_only_when_asked(self):
+        self._redirect()
+
+        yuio.io.setup(wrap_stdio=False)
+        assert yuio.io._state().display is not None
+        assert self._unwrapped()
+
+
+class TestReconfigureOrder:
+    def test_tasks_are_cleared_under_the_old_terminal_before_the_swap(
+        self, io_mocker: IOMocker, monkeypatch: pytest.MonkeyPatch
+    ):
+        events: list[str] = []
+        display = yuio.io._display()
+        original_clear = display._clear_tasks
+
+        def clear():
+            events.append(f"clear:{display._term.color_support.name}")
+            original_clear()
+
+        monkeypatch.setattr(display, "_clear_tasks", clear)
+
+        with io_mocker.mock():
+            with yuio.io.Task("Task"):
+                yuio.io.setup(color=yuio.term.ColorSupport.NONE, wrap_stdio=False)
+                events.append(f"after:{display._term.color_support.name}")
+
+        assert events[0] == "clear:ANSI_TRUE"
+        assert "after:NONE" in events
+
+    def test_reconfigure_drops_the_cached_tick_rate(
+        self, term: yuio.term.InteractiveTerm
+    ):
+        class Slow(yuio.theme.Theme):
+            spinner_update_rate_ms = 200
+
+        class Fast(yuio.theme.Theme):
+            spinner_update_rate_ms = 50
+
+        display = yuio.io._display()
+        display.reconfigure(term, Slow())
+        assert display._update_rate_us == 200_000
+
+        display.reconfigure(term, Fast())
+
+        assert display._update_rate_us == 50_000
 
 
 def _sigcont_handler():
@@ -363,14 +559,14 @@ def _count_setup_sigcont_attempts(
     monkeypatch: pytest.MonkeyPatch,
 ) -> _t.Callable[[], int]:
     attempts = 0
-    real_setup_sigcont = yuio.io._Output._setup_sigcont
+    real_setup_sigcont = yuio.io._Display._setup_sigcont
 
-    def counting_setup_sigcont(self: yuio.io._Output):
+    def counting_setup_sigcont(self: yuio.io._Display):
         nonlocal attempts
         attempts += 1
         return real_setup_sigcont(self)
 
-    monkeypatch.setattr(yuio.io._Output, "_setup_sigcont", counting_setup_sigcont)
+    monkeypatch.setattr(yuio.io._Display, "_setup_sigcont", counting_setup_sigcont)
     return lambda: attempts
 
 
@@ -450,7 +646,7 @@ class TestFirstTouch:
 
         assert str(yuio.string.Format("hello %s", "world")) == "hello world"
 
-        assert yuio.io._output()._thread is None
+        assert yuio.io._display()._thread is None
         assert _sigcont_handler() is handler_before
 
     def test_stop_after_failed_background_thread_start_does_not_raise(
@@ -460,7 +656,7 @@ class TestFirstTouch:
         monkeypatch: pytest.MonkeyPatch,
     ):
         _fail_refresh_thread_start(monkeypatch)
-        destination = yuio.io._Output(term, theme, enable_bg_updates=True)
+        destination = yuio.io._Display(term, theme, enable_bg_updates=True)
 
         with pytest.raises(RuntimeError):
             destination.print(["hello\n"])
@@ -474,7 +670,7 @@ class TestFirstTouch:
         monkeypatch: pytest.MonkeyPatch,
     ):
         failing = _fail_refresh_thread_start(monkeypatch)
-        destination = yuio.io._Output(term, theme, enable_bg_updates=True)
+        destination = yuio.io._Display(term, theme, enable_bg_updates=True)
         with pytest.raises(RuntimeError):
             destination.print(["hello\n"])
         failing.clear()
@@ -490,7 +686,7 @@ class TestFirstTouch:
     def test_repeated_output_starts_the_background_thread_only_once(
         self, term: yuio.term.Term, theme: yuio.theme.Theme
     ):
-        destination = yuio.io._Output(term, theme, enable_bg_updates=True)
+        destination = yuio.io._Display(term, theme, enable_bg_updates=True)
 
         try:
             destination.print(["one\n"])
@@ -510,7 +706,7 @@ class TestFirstTouch:
     ):
         monkeypatch.delattr(signal, "SIGCONT", raising=False)
         attempts = _count_setup_sigcont_attempts(monkeypatch)
-        destination = yuio.io._Output(term, theme, enable_bg_updates=True)
+        destination = yuio.io._Display(term, theme, enable_bg_updates=True)
 
         try:
             destination.print(["one\n"])
@@ -528,7 +724,7 @@ class TestFirstTouch:
     ):
         monkeypatch.delattr(signal, "SIGCONT", raising=False)
         attempts = _count_setup_sigcont_attempts(monkeypatch)
-        destination = yuio.io._Output(term, theme, enable_bg_updates=True)
+        destination = yuio.io._Display(term, theme, enable_bg_updates=True)
 
         try:
             with concurrent.futures.ThreadPoolExecutor(1) as executor:
@@ -549,7 +745,7 @@ class TestFirstTouch:
     ):
         with monkeypatch.context() as no_sigcont:
             no_sigcont.delattr(signal, "SIGCONT")
-            destination = yuio.io._Output(term, theme, enable_bg_updates=True)
+            destination = yuio.io._Display(term, theme, enable_bg_updates=True)
             destination.print(["hello\n"])
         handler_before = signal.getsignal(signal.SIGCONT)
 
@@ -566,7 +762,7 @@ class TestFirstTouch:
         monkeypatch: pytest.MonkeyPatch,
     ):
         handler_before = signal.getsignal(signal.SIGCONT)
-        destination = yuio.io._Output(term, theme, enable_bg_updates=True)
+        destination = yuio.io._Display(term, theme, enable_bg_updates=True)
         destination.print(["hello\n"])
 
         try:
@@ -596,7 +792,7 @@ class TestFirstTouch:
                 "getsignal",
                 lambda sig: None if sig == signal.SIGCONT else real_getsignal(sig),
             )
-            destination = yuio.io._Output(term, theme, enable_bg_updates=True)
+            destination = yuio.io._Display(term, theme, enable_bg_updates=True)
             destination.print(["hello\n"])
 
             destination.stop()
@@ -624,7 +820,7 @@ class TestFirstTouch:
         handler_before = signal.getsignal(signal.SIGCONT)
         signal.signal(signal.SIGCONT, prev_handler)
         try:
-            destination = yuio.io._Output(term, theme, enable_bg_updates=True)
+            destination = yuio.io._Display(term, theme, enable_bg_updates=True)
             try:
                 destination.print(["hello\n"])
 
@@ -677,7 +873,7 @@ class TestFirstTouch:
     def test_output_after_stop_does_not_start_background_thread(
         self, term: yuio.term.Term, theme: yuio.theme.Theme
     ):
-        destination = yuio.io._Output(term, theme, enable_bg_updates=True)
+        destination = yuio.io._Display(term, theme, enable_bg_updates=True)
         destination.stop()
 
         destination.print(["hello\n"])
@@ -687,7 +883,7 @@ class TestFirstTouch:
     def test_task_on_worker_thread_starts_background_updates(
         self, term: yuio.term.Term, install_output: InstallOutput
     ):
-        destination = install_output(term, enable_bg_updates=True)
+        destination = install_output(term, enable_bg_updates=True).display
         handler_before = _sigcont_handler()
 
         def work():
@@ -715,7 +911,7 @@ class TestFirstTouch:
         yuio.io.info("from main")
         assert signal.getsignal(signal.SIGCONT) is not handler_before
 
-        yuio.io._output().stop()
+        yuio.io._display().stop()
 
         assert signal.getsignal(signal.SIGCONT) is handler_before
 
@@ -753,8 +949,8 @@ _TAKEOVER_SNIPPET = textwrap.dedent("""
 """)
 
 
-class TestImplicitConfigurationMatchesExplicit:
-    def test_the_programs_streams_are_taken_over_either_way(
+class TestWrappingIsSetupsJob:
+    def test_only_an_explicit_setup_takes_over_the_programs_streams(
         self, tmp_path: pathlib.Path
     ):
         explicit = run_isolated_snippet(
@@ -764,7 +960,7 @@ class TestImplicitConfigurationMatchesExplicit:
 
         assert "wrapped: True" in explicit
         assert "landed: True" in explicit
-        assert "wrapped: True" in implicit
+        assert "wrapped: False" in implicit
         assert "landed: True" in implicit
 
 
@@ -945,7 +1141,7 @@ class TestExitPath:
             threading.excepthook = lambda args: failures.append(args.exc_type.__name__)
 
             yuio.io.info("build it")
-            out = yuio.io._output()
+            out = yuio.io._display()
             t = threading.Thread(target=out.stop)
             t.start(); t.join()
 
@@ -976,7 +1172,7 @@ class _FrozenClock:
 
 
 def _count_term_pos_resets(
-    destination: yuio.io._Output, monkeypatch: pytest.MonkeyPatch
+    destination: yuio.io._Display, monkeypatch: pytest.MonkeyPatch
 ) -> _t.Callable[[], int]:
     resets = 0
     real_prepare = destination.rc.prepare
@@ -992,7 +1188,7 @@ def _count_term_pos_resets(
 
 
 def _count_renders(
-    destination: yuio.io._Output, monkeypatch: pytest.MonkeyPatch
+    destination: yuio.io._Display, monkeypatch: pytest.MonkeyPatch
 ) -> _t.Callable[[], int]:
     renders = 0
     real_render = destination.rc.render
@@ -1013,14 +1209,14 @@ class TestSuspendResumeRedraw:
         term: yuio.term.Term,
         install_output: InstallOutput,
         monkeypatch: pytest.MonkeyPatch,
-    ) -> yuio.io._Output:
-        destination = install_output(term, enable_bg_updates=True)
+    ) -> yuio.io._Display:
+        destination = install_output(term, enable_bg_updates=True).display
         # Tests drive the updater by hand.
         monkeypatch.setattr(destination, "_ensure_bg_updates", lambda: None)
         return destination
 
     def test_suspension_is_detected_when_the_update_is_rate_limited(
-        self, destination: yuio.io._Output, monkeypatch: pytest.MonkeyPatch
+        self, destination: yuio.io._Display, monkeypatch: pytest.MonkeyPatch
     ):
         clock = _FrozenClock(monkeypatch)
         resets = _count_term_pos_resets(destination, monkeypatch)
@@ -1035,7 +1231,7 @@ class TestSuspendResumeRedraw:
         assert resets() == 1
 
     def test_task_updates_are_rate_limited(
-        self, destination: yuio.io._Output, monkeypatch: pytest.MonkeyPatch
+        self, destination: yuio.io._Display, monkeypatch: pytest.MonkeyPatch
     ):
         clock = _FrozenClock(monkeypatch)
         renders = _count_renders(destination, monkeypatch)
@@ -1058,7 +1254,7 @@ class TestSuspendResumeRedraw:
         assert renders_after_the_update_rate == renders_before + 1
 
     def test_a_theme_given_to_a_later_setup_changes_the_task_update_rate(
-        self, destination: yuio.io._Output, monkeypatch: pytest.MonkeyPatch
+        self, destination: yuio.io._Display, monkeypatch: pytest.MonkeyPatch
     ):
         class FastTheme(yuio.theme.Theme):
             spinner_update_rate_ms = 60
@@ -1599,11 +1795,19 @@ class _SeparateDestinations:
     ) -> IOMocker:
         return IOMocker(default_term, theme, width, height)
 
+    @pytest.fixture
+    def tty_color(self, term: yuio.term.InteractiveTerm) -> yuio.term.ColorSupport:
+        # What `yuio.term.get_tty` resolves the mocked controlling terminal with.
+        return term.color_support
+
     @pytest.fixture(autouse=True)
     def setup_io_separate(
-        self, default_term: yuio.term.Term, install_output: InstallOutput
+        self,
+        default_term: yuio.term.Term,
+        install_output: InstallOutput,
+        tty_color: yuio.term.ColorSupport,
     ):
-        install_output(default_term)
+        install_output(default_term, tty_color=tty_color)
 
 
 class TestSeparateDestinations(_SeparateDestinations):
@@ -1628,7 +1832,8 @@ class TestSeparateDestinations(_SeparateDestinations):
     ):
         yuio.io.stdout.info("meow")
 
-        assert stdout.getvalue() == "\x1b[;36mmeow\x1b[m\n"
+        # Plain: nothing forces colour on the standard streams.
+        assert stdout.getvalue() == "meow\n"
         _assert_silent(default_ostream, ostream, stderr)
 
     def test_message_to_stderr_goes_to_the_standard_error_stream(
@@ -1642,7 +1847,7 @@ class TestSeparateDestinations(_SeparateDestinations):
         err = yuio.io.MessageChannel(yuio.term.get_term_from_stream(stderr))
         err.info("meow")
 
-        assert stderr.getvalue() == "\x1b[;36mmeow\x1b[m\n"
+        assert stderr.getvalue() == "meow\n"
         _assert_silent(default_ostream, ostream, stdout)
 
     def test_message_to_a_dummy_terminal_is_not_re_routed(
@@ -1741,12 +1946,11 @@ class TestSeparateDestinations(_SeparateDestinations):
 
 
 def _no_single_terminal(
-    mp: pytest.MonkeyPatch, *, tty_istream: _t.TextIO | None, error_stream: _t.TextIO
+    mp: pytest.MonkeyPatch, *, tty_istream: _t.TextIO | None
 ) -> io.StringIO:
-    # `get_tty` declines, so a forced question falls back to the standard streams.
-    # Returns the standard input it would read.
+    # `get_tty` declines, so a forced question falls back to the default channel.
+    # Returns the standard input it would have read.
     mp.setattr("yuio.term._TTY_ISTREAM", tty_istream)
-    mp.setattr("yuio.io._ORIG_STDERR", error_stream)
     mp.setattr("sys.stdin", stdin := io.StringIO("Hii~\n"))
     return stdin
 
@@ -1835,7 +2039,7 @@ class TestForcedInteractiveDestination(_SeparateDestinations):
     ):
         default_mocker.text("Hii~")
         default_mocker.key(yuio.widget.Key.ENTER)
-        stdin = _no_single_terminal(monkeypatch, tty_istream=None, error_stream=stderr)
+        stdin = _no_single_terminal(monkeypatch, tty_istream=None)
 
         with default_mocker.mock():
             assert yuio.io.ask("Hello?") == "Hii~"
@@ -1860,9 +2064,7 @@ class TestForcedInteractiveDestination(_SeparateDestinations):
         default_mocker.text("Hii~")
         default_mocker.key(yuio.widget.Key.ENTER)
         stdin = _no_single_terminal(
-            monkeypatch,
-            tty_istream=_MockedIStream(device=other_device),
-            error_stream=stderr,
+            monkeypatch, tty_istream=_MockedIStream(device=other_device)
         )
 
         with default_mocker.mock():
@@ -1882,7 +2084,7 @@ class TestAChannelWritesToItsOwnDestination(_SeparateDestinations):
     ):
         reached: list[str] = []
         monkeypatch.setattr(
-            yuio.io._Output,
+            yuio.io._Display,
             "print",
             lambda self, lines, stream=None, **kwargs: reached.extend(lines),
         )
@@ -1921,7 +2123,7 @@ class TestAChannelWritesToItsOwnDestination(_SeparateDestinations):
     def test_a_channel_over_another_terminal_does_not_build_a_second_output(
         self, ostream: io.StringIO
     ):
-        output = yuio.io._OUTPUT
+        state = yuio.io._STATE
         other = _MockedOStream()
         channel = yuio.io.MessageChannel(
             yuio.term.InteractiveTerm(other, _MockedIStream(), ostream_is_tty=True)
@@ -1931,7 +2133,7 @@ class TestAChannelWritesToItsOwnDestination(_SeparateDestinations):
 
         assert other.getvalue() == "meow\n"
         assert ostream.getvalue() == ""
-        assert yuio.io._OUTPUT is output
+        assert yuio.io._STATE is state
 
 
 class _ADestinationThatCannotBeWritten(_SeparateDestinations):
@@ -2059,7 +2261,7 @@ class TestSkippedQuestionReport(_SeparateDestinations):
     @staticmethod
     def _let_the_question_through(monkeypatch: pytest.MonkeyPatch):
         # Past the gate, so the end-of-input report site is reached.
-        monkeypatch.setattr("yuio.io._PROMPT_STATE", yuio.io._PromptState.OK)
+        _pin_prompt_state(monkeypatch, yuio.io._PromptState.OK)
 
     def test_the_report_goes_to_the_destination_the_question_would_have_used(
         self,
@@ -2110,7 +2312,7 @@ class TestSkippedQuestionReport(_SeparateDestinations):
         default_ostream: io.StringIO,
         monkeypatch: pytest.MonkeyPatch,
     ):
-        monkeypatch.setattr("yuio.io._PROMPT_STATE", state)
+        _pin_prompt_state(monkeypatch, state)
 
         yuio.io.ask("Password for alice@prod-db", default="x")
 
@@ -2123,7 +2325,7 @@ class TestSkippedQuestionReport(_SeparateDestinations):
     def test_a_question_that_fails_names_the_condition_that_shut_the_gate(
         self, state: yuio.io._PromptState, reason: str, monkeypatch: pytest.MonkeyPatch
     ):
-        monkeypatch.setattr("yuio.io._PROMPT_STATE", state)
+        _pin_prompt_state(monkeypatch, state)
 
         with pytest.raises(yuio.io.UserIoError, match=reason):
             yuio.io.ask("Region?")
@@ -2132,7 +2334,7 @@ class TestSkippedQuestionReport(_SeparateDestinations):
         self, default_ostream: io.StringIO, monkeypatch: pytest.MonkeyPatch
     ):
         # The whole report is 91 characters wide.
-        monkeypatch.setattr("yuio.io._PROMPT_STATE", yuio.io._PromptState.IN_CI)
+        _pin_prompt_state(monkeypatch, yuio.io._PromptState.IN_CI)
 
         yuio.io.ask("Region?", default="us-east")
 
@@ -2178,7 +2380,7 @@ class TestSkippedQuestionReport(_SeparateDestinations):
     def test_a_secret_questions_report_omits_the_value(
         self, default_ostream: io.StringIO, monkeypatch: pytest.MonkeyPatch
     ):
-        monkeypatch.setattr("yuio.io._PROMPT_STATE", yuio.io._PromptState.IN_CI)
+        _pin_prompt_state(monkeypatch, yuio.io._PromptState.IN_CI)
 
         yuio.io.ask("Token?", parser=_UnmaskedSecret(), default="s3cret")
 
@@ -2250,7 +2452,7 @@ class TestTheSkipReportUnderASuspension(_SeparateDestinations):
     def test_an_end_of_input_report_is_not_held_by_the_suspension(
         self, default_ostream: io.StringIO, monkeypatch: pytest.MonkeyPatch
     ):
-        monkeypatch.setattr("yuio.io._PROMPT_STATE", yuio.io._PromptState.OK)
+        _pin_prompt_state(monkeypatch, yuio.io._PromptState.OK)
 
         with yuio.io.SuspendOutput():
             yuio.io.ask("Region?", default="us-east")
@@ -2292,35 +2494,35 @@ class TestWhichConditionTheReportNames(_SeparateDestinations):
         return None
 
     @pytest.mark.parametrize(
-        ("run", "split_devices", "reason"),
+        ("run", "destination", "reason"),
         [
             pytest.param(
-                dict(console=False, stdin_is_tty=False),
-                False,
+                dict(console=False),
+                dict(istream_is_tty=False),
                 "no console is attached",
                 id="no-console-over-redirect",
             ),
             pytest.param(
-                dict(in_ci=True, stdin_is_tty=False),
-                False,
+                dict(in_ci=True),
+                dict(istream_is_tty=False),
                 "continuous integration",
                 id="ci-over-redirect",
             ),
             pytest.param(
                 dict(console=False, in_ci=True),
-                False,
+                {},
                 "no console is attached",
                 id="no-console-over-ci",
             ),
             pytest.param(
-                dict(stderr_is_tty=False),
-                False,
+                {},
+                dict(ostream_is_tty=False),
                 "the output stream is not a terminal",
                 id="redirected-stderr",
             ),
             pytest.param(
                 {},
-                True,
+                dict(is_same_device=False),
                 "the input and the output streams are different devices",
                 id="two-terminals",
             ),
@@ -2329,18 +2531,22 @@ class TestWhichConditionTheReportNames(_SeparateDestinations):
     def test_the_report_names_the_first_condition_that_holds(
         self,
         run: dict[str, bool],
-        split_devices: bool,
+        destination: dict[str, bool],
         reason: str,
         default_ostream: io.StringIO,
-        term_device: int,
-        other_device: int,
+        default_istream: _t.TextIO,
+        install_output: InstallOutput,
         monkeypatch: pytest.MonkeyPatch,
     ):
-        _install_run(
-            monkeypatch,
-            term_device,
-            stderr_device=other_device if split_devices else None,
-            **run,
+        _process_facts(monkeypatch, **run)
+        # No colour, so the assertion reads words.
+        install_output(
+            make_term(
+                default_ostream,
+                default_istream,
+                color_support=yuio.term.ColorSupport.NONE,
+                **destination,
+            )
         )
 
         yuio.io.ask("Region?", default="us-east")
@@ -2596,12 +2802,13 @@ class TestModuleChannels:
             """
             import yuio.io
 
-            assert yuio.io._OUTPUT is None
+            assert yuio.io._STATE is None
             channels = (yuio.io.stdout, yuio.io.stderr)
             assert all(
                 isinstance(ch, yuio.io.MessageChannelBase) for ch in channels
             ), channels
-            assert yuio.io._OUTPUT is not None
+            assert yuio.io._STATE is not None
+            assert yuio.io._STATE.display is None
             print("ok")
             """,
             tmp_path,
@@ -2689,7 +2896,7 @@ class TestStreamsBoundAtSetup:
 
         yuio.io.stdout.info("meow")
 
-        assert bound.getvalue() == "\x1b[;36mmeow\x1b[m\n"
+        assert bound.getvalue() == "meow\n"
         assert rebound.getvalue() == ""
 
     def test_output_to_stderr_stays_on_the_stream_captured_at_setup(
@@ -2703,7 +2910,7 @@ class TestStreamsBoundAtSetup:
 
         yuio.io.stderr.info("meow")
 
-        assert bound.getvalue() == "\x1b[;36mmeow\x1b[m\n"
+        assert bound.getvalue() == "meow\n"
         assert rebound.getvalue() == ""
 
     def test_a_second_setup_does_not_recapture_the_standard_streams(
@@ -2719,7 +2926,7 @@ class TestStreamsBoundAtSetup:
 
         yuio.io.stdout.info("meow")
 
-        assert bound.getvalue() == "\x1b[;36mmeow\x1b[m\n"
+        assert bound.getvalue() == "meow\n"
         assert rebound.getvalue() == ""
 
     def test_a_second_setup_does_not_recapture_the_error_stream(
@@ -2735,7 +2942,7 @@ class TestStreamsBoundAtSetup:
 
         yuio.io.stderr.info("meow")
 
-        assert bound.getvalue() == "\x1b[;36mmeow\x1b[m\n"
+        assert bound.getvalue() == "meow\n"
         assert rebound.getvalue() == ""
 
     def test_a_second_setup_does_not_regroup_the_standard_streams(
@@ -2896,6 +3103,13 @@ def other_device() -> _t.Iterator[int]:
         yield file.fileno()
 
 
+def _process_facts(
+    monkeypatch: pytest.MonkeyPatch, *, in_ci: bool = False, console: bool = True
+):
+    monkeypatch.setattr("yuio.term._IN_CI", in_ci)
+    monkeypatch.setattr("yuio.io._console_is_attached", lambda: console)
+
+
 def _install_run(
     monkeypatch: pytest.MonkeyPatch,
     device: int,
@@ -2907,19 +3121,25 @@ def _install_run(
     stderr_device: int | None = None,
 ):
     # Called from the test body: pytest rebinds the standard streams after fixtures run.
-    monkeypatch.setattr("yuio.term._IN_CI", in_ci)
-    monkeypatch.setattr("yuio.io._console_is_attached", lambda: console)
+    _process_facts(monkeypatch, in_ci=in_ci, console=console)
     monkeypatch.setattr(
         "sys.stdin",
         _StandardStream(tty=stdin_is_tty, device=device, readable=True),
     )
-    monkeypatch.setattr(
-        "sys.stderr",
-        _StandardStream(
-            tty=stderr_is_tty,
-            device=device if stderr_device is None else stderr_device,
-            readable=False,
-        ),
+    stderr = _StandardStream(
+        tty=stderr_is_tty,
+        device=device if stderr_device is None else stderr_device,
+        readable=False,
+    )
+    monkeypatch.setattr("sys.stderr", stderr)
+    # The run's terminals come from these streams, so the state is rebuilt here.
+    _install_io_state(
+        monkeypatch,
+        None,
+        None,
+        stdout=io.StringIO(),
+        stderr=stderr,
+        enable_bg_updates=False,
     )
 
 
@@ -2986,7 +3206,7 @@ class TestInteractive:
         _install_run(
             monkeypatch, term_device, in_ci=True, console=False, stdin_is_tty=False
         )
-        monkeypatch.setattr("yuio.term._EXPLICIT_INTERACTIVE", True)
+        yuio.io.setup(interactive=True, wrap_stdio=False)
 
         assert yuio.io.interactive() is True
 
@@ -2994,7 +3214,7 @@ class TestInteractive:
         self, term_device: int, monkeypatch: pytest.MonkeyPatch
     ):
         _install_run(monkeypatch, term_device)
-        monkeypatch.setattr("yuio.term._EXPLICIT_INTERACTIVE", False)
+        yuio.io.setup(interactive=False, wrap_stdio=False)
 
         assert yuio.io.interactive() is False
 
@@ -3004,20 +3224,11 @@ class TestInteractive:
         monkeypatch: pytest.MonkeyPatch,
     ):
         _install_run(monkeypatch, term_device)
-        monkeypatch.setattr("sys.argv", ["prog", "--no-interactive"])
-        monkeypatch.setattr("yuio.term._INTERACTIVE_POLICY_PERFORMED", False)
+        interactive = yuio.app._prescan(["--no-interactive"])[1]
+
+        yuio.io.setup(interactive=interactive, wrap_stdio=False)
 
         assert yuio.io.interactive() is False
-
-    def test_the_answer_does_not_change_mid_process(
-        self, term_device: int, monkeypatch: pytest.MonkeyPatch
-    ):
-        _install_run(monkeypatch, term_device)
-        assert yuio.io.interactive() is True
-
-        _install_run(monkeypatch, term_device, in_ci=True, stdin_is_tty=False)
-
-        assert yuio.io.interactive() is True
 
     def test_answering_builds_no_output_and_takes_over_no_stream(
         self, tmp_path: pathlib.Path
@@ -3029,7 +3240,7 @@ class TestInteractive:
             import yuio.io
 
             print("interactive:", yuio.io.interactive())
-            print("output:", yuio.io._OUTPUT is None)
+            print("display:", yuio.io._STATE.display is None)
             print("wrapped:", yuio.io.streams_wrapped())
             print("stderr:", sys.stderr is sys.__stderr__)
             """,
@@ -3037,7 +3248,7 @@ class TestInteractive:
         )
 
         assert "interactive: False" in result
-        assert "output: True" in result
+        assert "display: True" in result
         assert "wrapped: False" in result
         assert "stderr: True" in result
 
@@ -4157,9 +4368,7 @@ class TestPromptStyleLadder:
     def test_a_destination_that_is_not_a_terminal_is_not_asked_at_all(
         self, monkeypatch: pytest.MonkeyPatch
     ):
-        monkeypatch.setattr(
-            "yuio.io._PROMPT_STATE", yuio.io._PromptState.OUTPUT_NOT_A_TERMINAL
-        )
+        _pin_prompt_state(monkeypatch, yuio.io._PromptState.OUTPUT_NOT_A_TERMINAL)
 
         assert (
             yuio.io.ask(
@@ -4884,7 +5093,7 @@ class TestForcedAskWithRedirectedDestination(_SeparateDestinations):
         stderr: io.StringIO,
         monkeypatch: pytest.MonkeyPatch,
     ):
-        stdin = _no_single_terminal(monkeypatch, tty_istream=None, error_stream=stderr)
+        stdin = _no_single_terminal(monkeypatch, tty_istream=None)
 
         assert yuio.io.ask("Hello?") == "Hii~"
 
@@ -4939,6 +5148,11 @@ class _BackgroundedPrompt(_SeparateDestinations):
         # pass by coincidence.
         return _MockedOStream("typed\n")
 
+    @pytest.fixture
+    def tty_color(self) -> yuio.term.ColorSupport:
+        # Without colour the prompt is plain, so no widget claims the terminal.
+        return yuio.term.ColorSupport.NONE
+
     @pytest.fixture(autouse=True)
     def pauses(
         self,
@@ -4949,8 +5163,6 @@ class _BackgroundedPrompt(_SeparateDestinations):
     ) -> list[tuple[str, str]]:
         monkeypatch.setattr("yuio.term._TTY_OSTREAM", tty_ostream)
         monkeypatch.setattr("yuio.term._TTY_ISTREAM", tty_istream)
-        # Without colour the prompt is plain, so no widget claims the terminal.
-        monkeypatch.setattr("yuio.term._COLOR_SUPPORT", yuio.term.ColorSupport.NONE)
         monkeypatch.setattr("yuio.term._IN_CI", False)
         monkeypatch.setattr("yuio.term._may_stop_on", lambda *_, **__: True)
 
@@ -5007,7 +5219,7 @@ class _ForcedPromptWithNoTerminalToMoveTo(_BackgroundedPrompt):
     def forced_with_no_terminal_to_move_to(
         self, pauses: list[tuple[str, str]], monkeypatch: pytest.MonkeyPatch
     ):
-        monkeypatch.setattr("yuio.io._PROMPT_STATE", yuio.io._PromptState.FORCED)
+        _pin_prompt_state(monkeypatch, yuio.io._PromptState.FORCED)
         # No input side, so `yuio.term.get_tty` declines.
         monkeypatch.setattr("yuio.term._TTY_ISTREAM", None)
 
@@ -5151,18 +5363,18 @@ _JOB_CONTROL_SHELL = """
 # `--interactive`.
 _ASK_SNIPPET = """
     import sys
-    sys.argv = ["prog", "--interactive"]
 
     import yuio.io
+    yuio.io.setup(interactive=True, wrap_stdio=False)
 
     print("answer:", yuio.io.ask("Hello?"), file=sys.stderr, flush=True)
 """
 
 _WAIT_FOR_USER_SNIPPET = """
     import sys
-    sys.argv = ["prog", "--interactive"]
 
     import yuio.io
+    yuio.io.setup(interactive=True, wrap_stdio=False)
 
     yuio.io.wait_for_user()
 """
@@ -5362,9 +5574,9 @@ class TestStoppingRequiresRecoverability:
     ):
         snippet = """
             import sys
-            sys.argv = ["prog", "--interactive"]
 
             import yuio.io
+            yuio.io.setup(interactive=True, wrap_stdio=False)
 
             yuio.io.ask("Region", default="us-east")
             print("completed", file=sys.stderr, flush=True)
@@ -5407,7 +5619,7 @@ class TestStoppingLooksPastTheImmediateParent:
                     file=sys.stderr,
                     flush=True,
                 )
-                sys.argv = ["prog", "--interactive"]
+                yuio.io.setup(interactive=True, wrap_stdio=False)
                 yuio.io.ask("Hello?")
                 print("the child completed", file=sys.stderr, flush=True)
                 sys.exit(0)
@@ -5538,9 +5750,9 @@ class TestAChildAcrossTwoTerminals:
         snippet = """
             import os
             import sys
-            sys.argv = ["prog", "--interactive"]
 
             import yuio.io
+            yuio.io.setup(interactive=True, wrap_stdio=False)
 
             routes = {
                 "editor": lambda: yuio.io.edit("alice@prod-db", editor="true"),
@@ -8056,7 +8268,7 @@ class TestMessageChannel:
         assert stream.getvalue() == text + "\n"
 
     def test_a_channel_elsewhere_ignores_the_default_channels_width(self):
-        default_rc = yuio.io._output().rc
+        default_rc = yuio.io._display().rc
         default_rc._override_wh = (7, 5)
         default_rc.prepare()
         stream = io.StringIO()
@@ -8236,13 +8448,8 @@ class TestChannelWidth:
         tmp_path: pathlib.Path,
         monkeypatch: pytest.MonkeyPatch,
     ):
-        # Colour is forced on, so the log file's terminal is colour-capable and
-        # only its lack of a TTY keeps it from being measured. Colour policy was
-        # resolved before the body.
-        monkeypatch.setenv("FORCE_COLOR", "1")
-        monkeypatch.delenv("NO_COLOR", raising=False)
-        monkeypatch.delenv("FORCE_NO_COLOR", raising=False)
-        monkeypatch.setattr("yuio.term._COLOR_POLICY_PERFORMED", False)
+        # Colour is on, so the log file's terminal is colour-capable and only its
+        # lack of a TTY keeps it from being measured.
 
         path = tmp_path / "app.log"
         text = ("word " * 40).strip()
@@ -8256,7 +8463,7 @@ class TestChannelWidth:
 
             monkeypatch.setattr("yuio.term.get_tty_size", measure)
             with open(path, "w", encoding="utf-8") as handle:
-                term = yuio.term.get_term_from_stream(handle, allow_env_overrides=True)
+                term = yuio.term.get_term_from_stream(handle, color_support=True)
                 yuio.io.MessageChannel(term=term).info(text)
             return path.read_text(encoding="utf-8")
 
@@ -8288,7 +8495,7 @@ class TestSuspendOutput:
         with yuio.io.SuspendOutput():
             yuio.io.stdout.info("meow")
 
-            assert stdout.getvalue() == "\x1b[;36mmeow\x1b[m\n"
+            assert stdout.getvalue() == "meow\n"
 
     def test_the_suspender_takes_no_channel_argument(self):
         with pytest.raises(TypeError):
@@ -8324,7 +8531,7 @@ class TestSuspendOutput:
         o = yuio.io.SuspendOutput()
         o.resume()
         o.resume()
-        assert yuio.io._output()._suspended == 0
+        assert yuio.io._display()._suspended == 0
 
     def test_a_bypass_channel_over_a_plain_destination_is_the_default_channel(
         self, install_output: InstallOutput
@@ -8346,7 +8553,7 @@ class TestSuspendOutput:
                 yuio.term.InteractiveTerm(log, _MockedIStream(), ostream_is_tty=True),
                 stdout=log,
                 stderr=log,
-            )
+            ).display
 
             with yuio.io.SuspendOutput():
                 yuio.io.info("meow")
@@ -8366,14 +8573,13 @@ class TestSuspendOutput:
         # Two block-buffered handles on one file, as `prog > log 2>&1`: unflushed
         # writes land in flush order. Both are ttys, so both channels queue behind one
         # suspension. No colour, so the assertion reads words.
-        monkeypatch.setattr("yuio.term._COLOR_SUPPORT", yuio.color.ColorSupport.NONE)
         with (
             _TtyStream(open(log_path, "wb"), encoding="utf-8") as first,
             _TtyStream(
                 os.fdopen(os.dup(first.fileno()), "wb"), encoding="utf-8"
             ) as second,
         ):
-            destination = install_output(stdout=first, stderr=second)
+            destination = install_output(stdout=first, stderr=second).display
 
             with yuio.io.SuspendOutput():
                 yuio.io.stdout.info("one")
@@ -8396,7 +8602,7 @@ class TestSuspendOutput:
             yuio.term.InteractiveTerm(stream, _MockedIStream(), ostream_is_tty=True),
             stdout=stream,
             stderr=stream,
-        )
+        ).display
 
         suspended = yuio.io.SuspendOutput()
         yuio.io.info("lost")
@@ -8672,10 +8878,11 @@ def _wrap_the_standard_streams(
     stdout, stderr = _MockedOStream(device=device), _MockedOStream(device=device)
     monkeypatch.setattr("sys.stdout", stdout)
     monkeypatch.setattr("sys.stderr", stderr)
-    yuio.io.setup(theme=theme)
+    # Colour, so tasks are drawn and writes have to step around them.
+    yuio.io.setup(theme=theme, color=True)
     # Nothing drawn yet, so switching the refresh thread off keeps redraws on this
     # thread.
-    monkeypatch.setattr(yuio.io._output(), "_enable_bg_updates", False)
+    monkeypatch.setattr(yuio.io._display(), "_enable_bg_updates", False)
     return stdout, stderr
 
 
@@ -8784,7 +8991,7 @@ class TestProgressClearing:
     ):
         elsewhere = _MockedOStream()
         channel = yuio.io._DisplayChannel(
-            yuio.term.get_term_from_stream(elsewhere, _MockedIStream()),
+            yuio.term.get_interactive_term_from_streams(elsewhere, _MockedIStream()),
             bypass_suspension=True,
         )
 
@@ -8800,7 +9007,7 @@ class TestProgressClearing:
 
 
 class _Progress(_t.NamedTuple):
-    destination: yuio.io._Output
+    destination: yuio.io._Display
     clock: _FrozenClock
     renders: _t.Callable[[], int]
 
@@ -8812,7 +9019,7 @@ class TestProgressFollowsDefaultChannel:
     ) -> _t.Callable[..., _Progress]:
         # A default channel, with a frozen clock and a count of its renders.
         def start(term: yuio.term.Term | None = None, **kwargs: _t.Any) -> _Progress:
-            destination = install_output(term, **kwargs)
+            destination = install_output(term, **kwargs).display
             clock = _FrozenClock(monkeypatch)
             renders = _count_renders(destination, monkeypatch)
             return _Progress(destination, clock, renders)
@@ -8831,7 +9038,7 @@ class TestProgressFollowsDefaultChannel:
         stderr: io.StringIO,
         progress: _t.Callable[..., _Progress],
     ):
-        renders = progress().renders
+        renders = progress(color=True).renders
 
         with yuio.io.Task("Fetching"):
             yuio.io.info("meow")
@@ -8897,9 +9104,8 @@ class TestProgressFollowsDefaultChannel:
         progress: _t.Callable[..., _Progress],
         monkeypatch: pytest.MonkeyPatch,
     ):
-        monkeypatch.setattr("yuio.term._EXPLICIT_COLOR_SUPPORT", True)
         redirected = self._redirected_stream()
-        renders = progress(stderr=redirected).renders
+        renders = progress(stderr=redirected, color=True).renders
 
         with yuio.io.Task("Fetching"):
             pass
@@ -8970,7 +9176,7 @@ class TestProgressFollowsDefaultChannel:
     def test_one_destination_owns_the_progress_machinery_for_every_write(
         self, install_output: InstallOutput
     ):
-        destination = install_output(enable_bg_updates=True)
+        destination = install_output(enable_bg_updates=True).display
         elsewhere = _MockedOStream()
         channel = yuio.io.MessageChannel(term=yuio.term.get_term_from_stream(elsewhere))
 
@@ -8998,11 +9204,9 @@ class TestProgressFollowsDefaultChannel:
         tty_istream = _MockedOStream("west\n", device=term_device)
         monkeypatch.setattr("yuio.term._TTY_OSTREAM", tty_ostream)
         monkeypatch.setattr("yuio.term._TTY_ISTREAM", tty_istream)
-        # No colour, so the question is asked over plain reads.
-        monkeypatch.setattr("yuio.term._COLOR_SUPPORT", yuio.term.ColorSupport.NONE)
-        monkeypatch.setattr("yuio.io._PROMPT_STATE", yuio.io._PromptState.FORCED)
         redirected = self._redirected_stream()
         renders = progress(stderr=redirected).renders
+        _pin_prompt_state(monkeypatch, yuio.io._PromptState.FORCED)
 
         with yuio.io.Task("Fetching"):
             answer = yuio.io.ask("Which region")

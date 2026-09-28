@@ -1278,9 +1278,14 @@ class App(_t.Generic[C]):
             sys.exit(0)
 
         color, interactive = _prescan(args)
-        yuio.io.setup(
-            theme=self.theme, color=color, interactive=interactive, wrap_stdio=True
-        )
+        yuio.io.setup(color=color, interactive=interactive, wrap_stdio=True)
+        if self.theme is not None:
+            theme = self.theme
+            if not isinstance(theme, yuio.theme.Theme):
+                # Built after the colors are applied, so a theme that adapts to
+                # the terminal sees the final one.
+                theme = yuio.theme.load(yuio.io.get_term(), theme)
+            yuio.io.setup(theme=theme)
 
         try:
             if self.is_dev_mode is None:

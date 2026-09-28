@@ -235,12 +235,8 @@ def prompt_state() -> yuio.io._PromptState | None:
 
 @pytest.fixture
 def fresh_output_layer(monkeypatch: pytest.MonkeyPatch, restore_wrapped_streams: None):
-    # No output layer: the test builds one itself, from cold.
-    monkeypatch.setattr("yuio.io._OUTPUT", None)
-    monkeypatch.setattr("yuio.io._STDERR_CHANNEL", None)
-    monkeypatch.setattr("yuio.io._STDOUT_CHANNEL", None)
-    monkeypatch.setattr("yuio.io._BYPASS_STDERR_CHANNEL", None)
-    monkeypatch.setattr("yuio.io._BYPASS_STDOUT_CHANNEL", None)
+    # No io state: the test builds one itself, from cold.
+    monkeypatch.setattr("yuio.io._STATE", None)
 
 
 @pytest.fixture
@@ -248,8 +244,9 @@ def restore_wrapped_streams() -> _t.Iterator[None]:
     yield
 
     yuio.io.restore_streams()
-    if yuio.io._OUTPUT is not None:
-        yuio.io._OUTPUT.stop()
+    state = yuio.io._STATE
+    if state is not None and state.display is not None:
+        state.display.stop()
 
 
 @pytest.fixture
@@ -258,10 +255,11 @@ def install_output(
     stdout: io.StringIO,
     stderr: io.StringIO,
     enable_bg_updates: bool,
+    prompt_state: yuio.io._PromptState | None,
     monkeypatch: pytest.MonkeyPatch,
-) -> _t.Iterator[_t.Callable[..., yuio.io._Output]]:
-    # Replaces the output layer for the rest of the test; stops what it built.
-    built: list[yuio.io._Output] = []
+) -> _t.Iterator[_t.Callable[..., yuio.io._IoState]]:
+    # Replaces the io state for the rest of the test; stops what it built.
+    built: list[yuio.io._IoState] = []
 
     def install(
         term: yuio.term.InteractiveTerm | None = None,
@@ -270,22 +268,29 @@ def install_output(
         stdout: _t.TextIO = stdout,
         stderr: _t.TextIO = stderr,
         enable_bg_updates: bool = enable_bg_updates,
-    ) -> yuio.io._Output:
-        output = _install_io_state(
+        color: yuio.term.ColorSupport | bool | None = None,
+        interactive: bool | None = None,
+        tty_color: yuio.term.ColorSupport | bool | None | yuio.Missing = yuio.MISSING,
+    ) -> yuio.io._IoState:
+        state = _install_io_state(
             monkeypatch,
             term,
             theme,
             stdout=stdout,
             stderr=stderr,
             enable_bg_updates=enable_bg_updates,
+            color=color,
+            interactive=interactive,
+            tty_color=tty_color,
         )
-        built.append(output)
-        return output
+        state._prompt_state = prompt_state
+        built.append(state)
+        return state
 
     yield install
 
-    for output in built:
-        output.stop()
+    for state in built:
+        state.display.stop()
 
 
 @pytest.fixture(autouse=True)
@@ -317,35 +322,43 @@ def _install_io_state(
     stdout: _t.TextIO,
     stderr: _t.TextIO,
     enable_bg_updates: bool,
-) -> yuio.io._Output:
-    # The build below can touch the output layer before `_OUTPUT` is set; the
-    # mocks keep it off the suite's real terminal.
-    prev = yuio.io._ORIG_STDOUT, yuio.io._ORIG_STDERR
-    yuio.io._ORIG_STDOUT, yuio.io._ORIG_STDERR = stdout, stderr
-    try:
-        err_term = term or yuio.term.get_interactive_term_from_streams(
-            stderr, sys.stdin
+    color: yuio.term.ColorSupport | bool | None = None,
+    interactive: bool | None = None,
+    tty_color: yuio.term.ColorSupport | bool | None | yuio.Missing = yuio.MISSING,
+) -> yuio.io._IoState:
+    # `color` resolves the fixture's two default streams. `tty_color` overrides
+    # what the state records, which is what a forced prompt resolves the mocked
+    # controlling terminal with.
+    def build(ostream: _t.TextIO) -> yuio.term.InteractiveTerm:
+        support = yuio.term._resolve_term_support(color, ostream)
+        return yuio.term.get_interactive_term_from_streams(
+            ostream,
+            sys.stdin,
+            color_support=support.color_support,
+            is_unicode=support.is_unicode,
         )
-        out_term = yuio.term.get_interactive_term_from_streams(stdout, sys.stdin)
-        output = yuio.io._Output(
-            err_term,
-            theme if theme is not None else yuio.theme.load(err_term),
-            enable_bg_updates=enable_bg_updates,
-        )
-        monkeypatch.setattr("yuio.io._OUTPUT", output)
-        stderr_channel = yuio.io._make_channel(err_term, err_term.ostream)
-        stdout_channel = yuio.io._make_channel(out_term, err_term.ostream)
-        monkeypatch.setattr("yuio.io._STDERR_CHANNEL", stderr_channel)
-        monkeypatch.setattr("yuio.io._STDOUT_CHANNEL", stdout_channel)
-        monkeypatch.setattr(
-            "yuio.io._BYPASS_STDERR_CHANNEL", yuio.io._bypass_twin(stderr_channel)
-        )
-        monkeypatch.setattr(
-            "yuio.io._BYPASS_STDOUT_CHANNEL", yuio.io._bypass_twin(stdout_channel)
-        )
-    finally:
-        yuio.io._ORIG_STDOUT, yuio.io._ORIG_STDERR = prev
-    return output
+
+    err_term = term or build(stderr)
+    out_term = build(stdout)
+    stderr_channel = yuio.io._make_channel(err_term, err_term.ostream)
+    stdout_channel = yuio.io._make_channel(out_term, err_term.ostream)
+    state = yuio.io._IoState(
+        stderr_term=err_term,
+        stdout_term=out_term,
+        color=color if tty_color is yuio.MISSING else tty_color,
+        interactive=interactive,
+        theme=theme if theme is not None else yuio.theme.load(err_term),
+        stderr_channel=stderr_channel,
+        stdout_channel=stdout_channel,
+        bypass_stderr=yuio.io._bypass_twin(stderr_channel),
+        bypass_stdout=yuio.io._bypass_twin(stdout_channel),
+    )
+    # Built eagerly so tasks render into the mocked terminal.
+    state.display = yuio.io._Display(
+        err_term, state.theme, enable_bg_updates=enable_bg_updates
+    )
+    monkeypatch.setattr("yuio.io._STATE", state)
+    return state
 
 
 @pytest.fixture(autouse=True)
@@ -371,15 +384,7 @@ def setup_io(
     assert yuio.term._TTY_OSTREAM is None, "previous test didn't clean up"
     assert yuio.term._TTY_ISTREAM is None, "previous test didn't clean up"
     assert yuio.term._TERMINAL_THEME is None, "previous test didn't clean up"
-    assert yuio.io._PROMPT_STATE is None, "previous test didn't clean up"
-    assert yuio.io._STREAMS_WRAPPED is False, "previous test didn't clean up"
-    assert yuio.io._OUTPUT is None, "previous test didn't clean up"
-    assert yuio.io._STDERR_CHANNEL is None, "previous test didn't clean up"
-    assert yuio.io._STDOUT_CHANNEL is None, "previous test didn't clean up"
-    assert yuio.io._BYPASS_STDERR_CHANNEL is None, "previous test didn't clean up"
-    assert yuio.io._BYPASS_STDOUT_CHANNEL is None, "previous test didn't clean up"
-    assert yuio.io._ORIG_STDERR is None, "previous test didn't clean up"
-    assert yuio.io._ORIG_STDOUT is None, "previous test didn't clean up"
+    assert yuio.io._STATE is None, "previous test didn't clean up"
 
     # A `MonkeyPatch` of its own, so the shared `monkeypatch` fixture is not a
     # dependency of this one and unwinds before the teardown below.
@@ -390,14 +395,23 @@ def setup_io(
             lambda *_, **__: os.terminal_size((width, height)),
         )
         mp.setattr("yuio.term._is_foreground", lambda *_, **__: True)
-        mp.setattr("yuio.io._PROMPT_STATE", prompt_state)
+        # The developer's shell must not colour the redirected standard streams.
+        for name in (
+            "NO_COLOR",
+            "FORCE_NO_COLOR",
+            "FORCE_COLOR",
+            "YUIO_FORCE_FULL_TERM_SUPPORT",
+            "TERM",
+            "COLORTERM",
+        ):
+            mp.delenv(name, raising=False)
         yuio.term._TTY_OSTREAM = term.ostream
         yuio.term._TTY_ISTREAM = term.istream
         yuio.term._TTY_SETUP_PERFORMED = True
         yuio.term._TERMINAL_THEME = None
         yuio.term._TERMINAL_THEME_PERFORMED = True
 
-        output = _install_io_state(
+        state = _install_io_state(
             mp,
             term,
             theme,
@@ -405,22 +419,18 @@ def setup_io(
             stderr=stderr,
             enable_bg_updates=enable_bg_updates,
         )
+        state._prompt_state = prompt_state
 
         yuio.term._IN_CI = None
 
         yield
 
-        output.stop()
-
-        _reset_terminal_resolution()
         try:
-            assert yuio.io._STREAMS_WRAPPED is False, "this test didn't clean up"
-            assert yuio.io._ORIG_STDERR is None, "this test didn't clean up"
-            assert yuio.io._ORIG_STDOUT is None, "this test didn't clean up"
+            assert state.display.streams_wrapped is False, "this test didn't clean up"
         finally:
-            yuio.io._STREAMS_WRAPPED = False
-            yuio.io._ORIG_STDERR = None
-            yuio.io._ORIG_STDOUT = None
+            # Also puts back any streams the test left wrapped.
+            state.display.stop()
+            _reset_terminal_resolution()
 
 
 @pytest.fixture(scope="module")

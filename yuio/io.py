@@ -11,16 +11,17 @@ This module implements user-friendly console input and output.
 Configuration
 -------------
 
-Yuio configures itself upon import using environment variables:
+Yuio resolves colors for the program's own standard streams from environment
+variables:
 
 - :cli:env:`FORCE_NO_COLOR`: disable colored output,
 - :cli:env:`FORCE_COLOR`: enable colored output.
 
-Importing this module leaves :data:`sys.stdout` and :data:`sys.stderr` alone.
-They are wrapped into safe proxies on the first use of the output layer:
-a message, a task, a question, or a :func:`setup` call. If you wrap those
-streams yourself, do it before that first use. Calling :func:`setup` with
-``wrap_stdio=False`` builds the output layer and leaves the streams alone.
+:data:`sys.stdout` and :data:`sys.stderr` are captured on the first use of
+:mod:`yuio.io`: a message, a task, a question, or a :func:`setup` call. They are
+wrapped into safe proxies by :func:`setup`, or by :func:`wrap_streams`; calling
+:func:`setup` with ``wrap_stdio=False`` leaves them alone. If you wrap those
+streams yourself, do it before the first use.
 
 .. autofunction:: setup
 
@@ -232,8 +233,8 @@ They are built the first time you read them:
 .. py:data:: stdout
     :type: MessageChannelBase
 
-    Channel over the standard output stream. The stream is captured when the
-    output layer is first built, so reassigning :data:`sys.stdout` afterwards
+    Channel over the standard output stream. The stream is captured on the
+    first use of :mod:`yuio.io`, so reassigning :data:`sys.stdout` afterwards
     doesn't move this channel.
 
 
@@ -581,15 +582,26 @@ Exception information as returned by :func:`sys.exc_info`.
 
 
 _IO_LOCK = threading.RLock()
-_OUTPUT: _Output | None = None
-_STDERR_CHANNEL: MessageChannelBase | None = None
-_STDOUT_CHANNEL: MessageChannelBase | None = None
-_BYPASS_STDERR_CHANNEL: MessageChannelBase | None = None
-_BYPASS_STDOUT_CHANNEL: MessageChannelBase | None = None
-_STREAMS_WRAPPED: bool = False
-_ORIG_STDERR: _t.TextIO | None = None
-_ORIG_STDOUT: _t.TextIO | None = None
-_PROMPT_STATE: _PromptState | None = None
+_STATE: _IoState | None = None
+
+
+@dataclass(eq=False)
+class _IoState:
+    # Everything `yuio.io` knows about the process: the two default terminals,
+    # the settings they were resolved with, the base theme, the four default
+    # channels, and the task display once something printed through it.
+
+    stderr_term: yuio.term.InteractiveTerm
+    stdout_term: yuio.term.InteractiveTerm
+    color: yuio.term.ColorSupport | bool | None
+    interactive: bool | None
+    theme: yuio.theme.Theme
+    stderr_channel: MessageChannelBase
+    stdout_channel: MessageChannelBase
+    bypass_stderr: MessageChannelBase
+    bypass_stdout: MessageChannelBase
+    display: _Display | None = None
+    _prompt_state: _PromptState | None = None
 
 
 def _place_notice(channel: MessageChannelBase, msg: _t.LiteralString, *args) -> None:
@@ -600,55 +612,123 @@ def _place_notice(channel: MessageChannelBase, msg: _t.LiteralString, *args) -> 
         pass
 
 
-def _output() -> _Output:
-    return _build_output()
+def _make_terms(
+    color: yuio.term.ColorSupport | bool | None,
+) -> tuple[yuio.term.InteractiveTerm, yuio.term.InteractiveTerm]:
+    istream = sys.stdin
+    terms: list[yuio.term.InteractiveTerm] = []
+    for ostream in (orig_stderr(), orig_stdout()):
+        support = yuio.term._resolve_term_support(color, ostream)
+        terms.append(
+            yuio.term.get_interactive_term_from_streams(
+                ostream,
+                istream,
+                color_support=support.color_support,
+                is_unicode=support.is_unicode,
+            )
+        )
+    return terms[0], terms[1]
 
 
-def _build_output(
-    theme: (
-        yuio.theme.Theme | _t.Callable[[yuio.term.Term], yuio.theme.Theme] | None
-    ) = None,
-    *,
-    wrap_stdio: bool = True,
-) -> _Output:
-    global _OUTPUT, _STDERR_CHANNEL, _STDOUT_CHANNEL
-    global _BYPASS_STDERR_CHANNEL, _BYPASS_STDOUT_CHANNEL
-
-    if _OUTPUT is None:
-        with _IO_LOCK:
-            if _OUTPUT is None:
-                err_term = yuio.term.get_term_from_stream(
-                    orig_stderr(), sys.stdin, allow_env_overrides=True
-                )
-                out_term = yuio.term.get_term_from_stream(
-                    orig_stdout(), sys.stdin, allow_env_overrides=True
-                )
-                theme_in_force: yuio.theme.Theme
-                if isinstance(theme, yuio.theme.Theme):
-                    theme_in_force = theme
-                elif theme is not None:
-                    # A caller-supplied constructor is allowed to raise.
-                    theme_in_force = yuio.theme.load(err_term, theme)
-                else:
-                    try:
-                        theme_in_force = yuio.theme.load(err_term)
-                    except Exception:
-                        theme_in_force = yuio.theme.DefaultTheme(err_term)
-
-                output = _Output(err_term, theme_in_force)
-                _STDERR_CHANNEL = _make_channel(err_term, err_term.ostream)
-                _STDOUT_CHANNEL = _make_channel(out_term, err_term.ostream)
-                _BYPASS_STDERR_CHANNEL = _bypass_twin(_STDERR_CHANNEL)
-                _BYPASS_STDOUT_CHANNEL = _bypass_twin(_STDOUT_CHANNEL)
-                # Assigned last: other threads check `_OUTPUT` without the lock.
-                _OUTPUT = output
-                if wrap_stdio:
-                    _wrap_streams(err_term.ostream)
-                return _OUTPUT
-
+def _load_theme(
+    theme: yuio.theme.Theme | None, term: yuio.term.InteractiveTerm
+) -> yuio.theme.Theme:
     if theme is not None:
-        _OUTPUT.set_theme(theme)
-    return _OUTPUT
+        return theme
+    try:
+        return yuio.theme.load(term)
+    except Exception:
+        return yuio.theme.DefaultTheme(term)
+
+
+def _build_state(
+    *,
+    theme: yuio.theme.Theme | None,
+    color: yuio.term.ColorSupport | bool | None,
+    interactive: bool | None,
+) -> _IoState:
+    stderr_term, stdout_term = _make_terms(color)
+    stderr_channel = _make_channel(stderr_term, stderr_term.ostream)
+    stdout_channel = _make_channel(stdout_term, stderr_term.ostream)
+    return _IoState(
+        stderr_term=stderr_term,
+        stdout_term=stdout_term,
+        color=color,
+        interactive=interactive,
+        theme=_load_theme(theme, stderr_term),
+        stderr_channel=stderr_channel,
+        stdout_channel=stdout_channel,
+        bypass_stderr=_bypass_twin(stderr_channel),
+        bypass_stdout=_bypass_twin(stdout_channel),
+    )
+
+
+def _state() -> _IoState:
+    global _STATE
+
+    state = _STATE
+    if state is None:
+        with _IO_LOCK:
+            state = _STATE
+            if state is None:
+                state = _build_state(theme=None, color=None, interactive=None)
+                # Assigned last: other threads check `_STATE` without the lock.
+                _STATE = state
+    return state
+
+
+def _same_setting(a: object, b: object) -> bool:
+    # `True == ColorSupport.ANSI` under IntEnum; a bool and a level are
+    # different settings.
+    return type(a) is type(b) and a == b
+
+
+def _configure(
+    *,
+    theme: yuio.theme.Theme | None,
+    color: yuio.term.ColorSupport | bool | None | yuio.Missing,
+    interactive: bool | None | yuio.Missing,
+) -> _IoState:
+    global _STATE
+
+    with _IO_LOCK:
+        state = _STATE
+        if state is None:
+            state = _build_state(
+                theme=theme,
+                color=None if color is yuio.MISSING else color,
+                interactive=None if interactive is yuio.MISSING else interactive,
+            )
+            _STATE = state
+            return state
+
+        if color is not yuio.MISSING and not _same_setting(color, state.color):
+            state.color = color
+            state.stderr_term, state.stdout_term = _make_terms(color)
+            for channel in (state.stderr_channel, state.bypass_stderr):
+                channel.term = state.stderr_term
+            for channel in (state.stdout_channel, state.bypass_stdout):
+                channel.term = state.stdout_term
+            if state.display is not None:
+                state.display.reconfigure(state.stderr_term, state.theme)
+        if interactive is not yuio.MISSING and not _same_setting(
+            interactive, state.interactive
+        ):
+            state.interactive = interactive
+            state._prompt_state = None
+        if theme is not None and theme is not state.theme:
+            state.theme = theme
+            if state.display is not None:
+                state.display.reconfigure(state.stderr_term, theme)
+        return state
+
+
+def _display() -> _Display:
+    with _IO_LOCK:
+        state = _state()
+        if state.display is None:
+            state.display = _Display(state.stderr_term, state.stderr_channel.theme)
+        return state.display
 
 
 def _make_channel(term: yuio.term.Term, task_ostream: _t.TextIO) -> MessageChannelBase:
@@ -679,37 +759,44 @@ class UserIoError(yuio.PrettyException, IOError):
 
 def setup(
     *,
-    theme: (
-        yuio.theme.Theme | _t.Callable[[yuio.term.Term], yuio.theme.Theme] | None
-    ) = None,
+    theme: yuio.theme.Theme | None = None,
+    color: yuio.term.ColorSupport | bool | None | yuio.Missing = yuio.MISSING,
+    interactive: bool | None | yuio.Missing = yuio.MISSING,
     wrap_stdio: bool = True,
 ):
     """
-    Initial setup of the logging facilities.
+    Configure :mod:`yuio.io`: the theme, the color and interactivity settings,
+    and whether the standard streams are wrapped.
 
-    Setup configures the theme used for output. :data:`sys.stdout` and
-    :data:`sys.stderr` are captured when the output layer is first built,
-    which is this call unless something used :mod:`yuio.io` earlier. The
-    built-in channels write through them for the rest of the process.
+    Every call re-applies the settings it is given. A setting that is not
+    given keeps its previous value; :data:`None` returns it to autodetection.
+    :data:`sys.stdout` and :data:`sys.stderr` are captured when the state is
+    first built, which is this call unless something used :mod:`yuio.io`
+    earlier; a later call re-resolves colors over those same streams.
 
     Setup doesn't decide where messages go; to send messages somewhere else,
-    make a :class:`MessageChannel` over that stream. It doesn't configure colors
-    either: they are resolved once from the environment and the command line.
+    make a :class:`MessageChannel` over that stream.
 
     :param theme:
-        either a theme that will be used for output, or a theme constructor that takes
-        a :class:`~yuio.term.Term` and returns a theme.
-
-        If not passed, the global theme is not re-configured; the default is to use
-        :class:`yuio.theme.DefaultTheme` then.
+        theme used for output. If not passed, the theme is not re-configured;
+        the default is :class:`yuio.theme.DefaultTheme`.
+    :param color:
+        color setting: :data:`None` reads ``NO_COLOR``, ``FORCE_COLOR``,
+        ``TERM`` and ``COLORTERM``; :data:`True` is at least ANSI, :data:`False`
+        is no color, a :obj:`~yuio.color.ColorSupport` pins a level.
+        :class:`yuio.app.App` passes the :flag:`--color` flag here.
+    :param interactive:
+        whether questions are asked: :data:`None` detects it from the streams,
+        see :func:`interactive`. :class:`yuio.app.App` passes
+        :flag:`--interactive`.
     :param wrap_stdio:
         if set to :data:`True`, wraps the standard streams that go to the
         terminal that tasks are drawn on, so that they don't interfere with
         Yuio's progress bars and widgets; see :func:`wrap_streams`.
 
         If :data:`False`, the streams are left as they are: unwrapped if this
-        call builds the output layer, otherwise in whatever state an earlier
-        use of :mod:`yuio.io` left them in. Use :func:`restore_streams` to put
+        call builds the state, otherwise in whatever state an earlier use of
+        :mod:`yuio.io` left them in. Use :func:`restore_streams` to put
         the originals back. A :func:`print` to an unwrapped stream, or
         a :class:`MessageChannel` built over one, writes straight through:
         it isn't sequenced against the task display, and :class:`SuspendOutput`
@@ -725,22 +812,21 @@ def setup(
 
     .. warning::
 
-        This operation is not atomic: a thread reading the theme while it runs
-        can see either the old or the new one. To make this call the one that
-        builds the output layer, call it before anything else in :mod:`yuio.io`.
+        This operation is not atomic: a message formatted on another thread
+        while it runs can pair the new terminal with the previous theme.
 
     """
 
-    output = _build_output(theme, wrap_stdio=wrap_stdio)
+    _configure(theme=theme, color=color, interactive=interactive)
 
-    # Building the output installs no `SIGCONT` handler and starts no refresh
+    display = _display()
+    # Building the display installs no `SIGCONT` handler and starts no refresh
     # thread; `setup` does, and it usually runs on the main thread, the only one
     # `signal.signal` accepts.
-    output.ensure_bg_updates()
+    display.ensure_bg_updates()
 
-    # Re-wraps after a `restore_streams`.
     if wrap_stdio:
-        wrap_streams()
+        display.wrap_streams()
 
 
 def get_theme() -> yuio.theme.Theme:
@@ -755,7 +841,7 @@ def get_theme() -> yuio.theme.Theme:
 
     """
 
-    return _output().theme
+    return _stderr_channel().theme
 
 
 def get_term() -> yuio.term.InteractiveTerm:
@@ -765,9 +851,11 @@ def get_term() -> yuio.term.InteractiveTerm:
 
     Widget drivers take it: ``widget.run(yuio.io.get_term(), yuio.io.get_theme())``.
 
+    This never builds the task display and never queries the terminal.
+
     """
 
-    return _output().term
+    return _state().stderr_term
 
 
 def wrap_streams():
@@ -795,39 +883,7 @@ def wrap_streams():
 
     """
 
-    _wrap_streams(_output().term.ostream)
-
-
-def _wrap_streams(tasks: _t.TextIO):
-    global _STREAMS_WRAPPED, _ORIG_STDOUT, _ORIG_STDERR
-
-    if _STREAMS_WRAPPED:
-        return
-
-    with _IO_LOCK:
-        if _STREAMS_WRAPPED:  # pragma: no cover
-            return
-
-        def reaches_the_tasks(stream: _t.TextIO) -> bool:
-            # `_same_device` compares descriptors, so a wrapped stream answers
-            # for the stream underneath it.
-            return yuio.term._ostream_is_tty(stream) and yuio.term._same_device(
-                stream, tasks
-            )
-
-        # Don't nest wrappers: a caller may have reinstalled one after
-        # `restore_streams`.
-        if reaches_the_tasks(sys.stdout) and not isinstance(
-            sys.stdout, _YuioOutputWrapper
-        ):
-            _ORIG_STDOUT, sys.stdout = sys.stdout, _YuioOutputWrapper(sys.stdout)
-        if reaches_the_tasks(sys.stderr) and not isinstance(
-            sys.stderr, _YuioOutputWrapper
-        ):
-            _ORIG_STDERR, sys.stderr = sys.stderr, _YuioOutputWrapper(sys.stderr)
-        _STREAMS_WRAPPED = True
-
-        atexit.register(restore_streams)
+    _display().wrap_streams()
 
 
 def restore_streams():
@@ -841,22 +897,9 @@ def restore_streams():
 
     """
 
-    global _STREAMS_WRAPPED, _ORIG_STDOUT, _ORIG_STDERR
-
-    if not _STREAMS_WRAPPED:
-        return
-
-    with _IO_LOCK:
-        if not _STREAMS_WRAPPED:  # pragma: no cover
-            return
-
-        if _ORIG_STDOUT is not None:
-            sys.stdout = _ORIG_STDOUT
-            _ORIG_STDOUT = None
-        if _ORIG_STDERR is not None:
-            sys.stderr = _ORIG_STDERR
-            _ORIG_STDERR = None
-        _STREAMS_WRAPPED = False
+    state = _STATE
+    if state is not None and state.display is not None:
+        state.display.restore_streams()
 
 
 def streams_wrapped() -> bool:
@@ -874,7 +917,9 @@ def streams_wrapped() -> bool:
 
     """
 
-    return _STREAMS_WRAPPED
+    state = _STATE
+    display = state.display if state is not None else None
+    return display is not None and display.streams_wrapped
 
 
 def orig_stderr() -> _t.TextIO:
@@ -883,8 +928,10 @@ def orig_stderr() -> _t.TextIO:
 
     """
 
-    orig_stderr = _ORIG_STDERR
-    return sys.stderr if orig_stderr is None else orig_stderr
+    state = _STATE
+    display = state.display if state is not None else None
+    orig = display._orig_stderr if display is not None else None
+    return sys.stderr if orig is None else orig
 
 
 def orig_stdout() -> _t.TextIO:
@@ -893,8 +940,10 @@ def orig_stdout() -> _t.TextIO:
 
     """
 
-    orig_stdout = _ORIG_STDOUT
-    return sys.stdout if orig_stdout is None else orig_stdout
+    state = _STATE
+    display = state.display if state is not None else None
+    orig = display._orig_stdout if display is not None else None
+    return sys.stdout if orig is None else orig
 
 
 @_t.overload
@@ -1573,32 +1622,28 @@ class _PromptState(enum.Enum):
 
 
 def _prompt_state() -> _PromptState:
-    global _PROMPT_STATE
-
-    # No lock: racing threads compute the same answer.
-    if _PROMPT_STATE is None:
-        _PROMPT_STATE = _detect_prompt_state()
-
-    return _PROMPT_STATE
+    state = _state()
+    with _IO_LOCK:
+        if state._prompt_state is None:
+            state._prompt_state = _detect_prompt_state(state)
+        return state._prompt_state
 
 
-def _detect_prompt_state() -> _PromptState:
-    explicit = yuio.term._explicit_interactive()
-    if explicit is not None:
-        return _PromptState.FORCED if explicit else _PromptState.DISABLED
+def _detect_prompt_state(state: _IoState) -> _PromptState:
+    if state.interactive is not None:
+        return _PromptState.FORCED if state.interactive else _PromptState.DISABLED
 
     if not _console_is_attached():
         return _PromptState.NO_CONSOLE
     if yuio.term.detect_ci():
         return _PromptState.IN_CI
 
-    # Must not build the output layer or wrap streams.
-    istream, ostream = sys.stdin, orig_stderr()
-    if not yuio.term._istream_is_tty(istream):
+    term = state.stderr_term
+    if not term.istream_is_tty:
         return _PromptState.INPUT_NOT_A_TERMINAL
-    if not yuio.term._ostream_is_tty(ostream):
+    if not term.ostream_is_tty:
         return _PromptState.OUTPUT_NOT_A_TERMINAL
-    if not yuio.term._same_device(ostream, istream):
+    if not term.is_tty:
         return _PromptState.SPLIT_DEVICE
     return _PromptState.OK
 
@@ -1640,12 +1685,12 @@ class _PromptIo:
 def _prompt_io(prompt_state: _PromptState) -> _PromptIo:
     # `--interactive` moves the question to the tty when there is one;
     # otherwise it stays on stderr.
+    io_state = _state()
     if prompt_state is _PromptState.FORCED:
-        tty = yuio.term.get_tty()
+        tty = yuio.term.get_tty(color_support=io_state.color)
         if tty is not None:
             return _PromptIo(_DisplayChannel(tty, bypass_suspension=True), tty)
-    term = _output().term
-    return _PromptIo(_DisplayChannel(term, bypass_suspension=True), term)
+    return _PromptIo(_bypass_stderr_channel(), io_state.stderr_term)
 
 
 def _describe_value(parser: yuio.parse.Parser[_t.Any], value: _t.Any) -> str:
@@ -1970,8 +2015,8 @@ def interactive() -> bool:
     :flag:`--interactive` and :flag:`--no-interactive` override this check, the
     way :flag:`--color` overrides color detection.
 
-    The result is computed once and doesn't change for the rest of the process,
-    so a program can branch on it at startup.
+    The answer is computed once per :func:`setup`; a later
+    ``setup(interactive=...)`` changes it.
 
     """
 
@@ -2522,7 +2567,7 @@ class MessageChannelBase:
         """
 
         theme = self._theme
-        return theme if theme is not None else _output().theme
+        return theme if theme is not None else _state().theme
 
     def _is_enabled(self):
         """
@@ -2983,7 +3028,7 @@ class MessageChannel(MessageChannelBase):
 
     The write isn't sequenced against Yuio's task display, and
     :class:`SuspendOutput` doesn't hold it. There are two exceptions, both of
-    which go through the output layer, which hides the tasks before writing
+    which go through the task display, which hides the tasks before writing
     and holds the write during a pause: the built-in :data:`stderr` and
     :data:`stdout` when they go to the terminal that tasks are drawn on, and
     a channel over :data:`sys.stdout` or :data:`sys.stderr` while that stream
@@ -3120,7 +3165,7 @@ class _DisplayChannel(MessageChannel):
         ctx: yuio.string.ReprContext,
     ) -> None:
         term = ctx.term
-        _output().print(
+        _display().print(
             msg.as_code(term.color_support),
             term.ostream,
             bypass_suspension=self._bypass_suspension,
@@ -3128,27 +3173,19 @@ class _DisplayChannel(MessageChannel):
 
 
 def _stderr_channel() -> MessageChannelBase:
-    _build_output()
-    assert _STDERR_CHANNEL is not None
-    return _STDERR_CHANNEL
+    return _state().stderr_channel
 
 
 def _stdout_channel() -> MessageChannelBase:
-    _build_output()
-    assert _STDOUT_CHANNEL is not None
-    return _STDOUT_CHANNEL
+    return _state().stdout_channel
 
 
 def _bypass_stderr_channel() -> MessageChannelBase:
-    _build_output()
-    assert _BYPASS_STDERR_CHANNEL is not None
-    return _BYPASS_STDERR_CHANNEL
+    return _state().bypass_stderr
 
 
 def _bypass_stdout_channel() -> MessageChannelBase:
-    _build_output()
-    assert _BYPASS_STDOUT_CHANNEL is not None
-    return _BYPASS_STDOUT_CHANNEL
+    return _state().bypass_stdout
 
 
 if TYPE_CHECKING:
@@ -3209,7 +3246,7 @@ class SuspendOutput:
 
     def __init__(self):
         self._resumed = False
-        _output().suspend()
+        _display().suspend()
 
     @property
     def stderr(self) -> MessageChannelBase:
@@ -3238,7 +3275,7 @@ class SuspendOutput:
         with _IO_LOCK:
             if not self._resumed:
                 self._resumed = True
-                _output().resume()
+                _display().resume()
 
     def __enter__(self) -> SuspendOutput:
         return self
@@ -3471,7 +3508,7 @@ class TaskBase:
 
         with self._lock:
             if parent is None:
-                parent = _output().tasks_root
+                parent = _display().tasks_root
             if self.__parent is not None:
                 self.__parent.__children.remove(self)
             self.__parent = parent
@@ -3545,7 +3582,7 @@ class TaskBase:
 
         """
 
-        _output()._update_tasks(immediate_render or not streams_wrapped())
+        _display()._update_tasks(immediate_render or not streams_wrapped())
 
     def _widgets_are_displayed(self) -> bool:
         """
@@ -3561,7 +3598,7 @@ class TaskBase:
 
         """
 
-        return _output()._should_draw_interactive_tasks()
+        return _display()._should_draw_interactive_tasks()
 
     def _get_parent(self) -> TaskBase | None:
         """
@@ -3585,7 +3622,7 @@ class TaskBase:
 
         """
 
-        return self._get_parent() is _output().tasks_root
+        return self._get_parent() is _display().tasks_root
 
     def _get_children(self) -> _t.Sequence[TaskBase]:
         """
@@ -4849,9 +4886,9 @@ class Handler(logging.Handler):
     """
     A handler that redirects all log messages to Yuio.
 
-    Records go through Yuio's output layer to stderr, and :class:`SuspendOutput`
+    Records go through Yuio's task display to stderr, and :class:`SuspendOutput`
     holds them. If stderr is not the terminal that tasks are drawn on,
-    :data:`stderr` messages don't go through the output layer and are not held,
+    :data:`stderr` messages don't go through the task display and are not held,
     so records and messages can interleave, and a pause can let a message out
     ahead of a record logged before it.
 
@@ -4862,17 +4899,17 @@ class Handler(logging.Handler):
         self.setFormatter(Formatter())
 
     def emit(self, record: LogRecord):
-        output = _output()
-        output.print([self.format(record).rstrip() + "\n"], output.term.ostream)
+        display = _display()
+        display.print([self.format(record).rstrip() + "\n"], display.term.ostream)
 
 
 def _unwrapped(stream: _t.TextIO) -> _t.TextIO:
     return stream._wrapped if isinstance(stream, _YuioOutputWrapper) else stream
 
 
-class _Output:
-    # Process-wide output layer: the task terminal, the theme, and the task
-    # display.
+class _Display:
+    # The task display: the task terminal, the theme, the task tree, and the
+    # wrapping of the standard streams.
 
     # If we see that it took more than this time to render progress bars,
     # we assume that the process was suspended, meaning that we might've been moved
@@ -4914,6 +4951,10 @@ class _Output:
         self._sigcont_hook_declined: bool = False
         self._seen_sigcont: bool = False
 
+        self.streams_wrapped: bool = False
+        self._orig_stdout: _t.TextIO | None = None
+        self._orig_stderr: _t.TextIO | None = None
+
     @property
     def term(self) -> yuio.term.InteractiveTerm:
         return self._term
@@ -4922,21 +4963,66 @@ class _Output:
         with _IO_LOCK:
             self._ensure_bg_updates()
 
-    def set_theme(
-        self,
-        theme: yuio.theme.Theme | _t.Callable[[yuio.term.Term], yuio.theme.Theme],
-    ):
+    def reconfigure(self, term: yuio.term.InteractiveTerm, theme: yuio.theme.Theme):
         with _IO_LOCK:
+            # Cleared under the old terminal: the clear is gated on its capability.
             self._clear_tasks()
-
-            if isinstance(theme, yuio.theme.Theme):
-                self.theme = theme
-            else:
-                self.theme = yuio.theme.load(self._term, theme)
-
-            self.rc = yuio.widget.RenderContext(self._term, self.theme)
+            self._term = term
+            self.theme = theme
+            self.rc = yuio.widget.RenderContext(term, theme)
             self.__dict__.pop("_update_rate_us", None)
             self._update_tasks()
+
+    def wrap_streams(self):
+        if self.streams_wrapped:
+            return
+
+        with _IO_LOCK:
+            if self.streams_wrapped:  # pragma: no cover
+                return
+
+            tasks = self._term.ostream
+
+            def reaches_the_tasks(stream: _t.TextIO) -> bool:
+                # `_same_device` compares descriptors, so a wrapped stream answers
+                # for the stream underneath it.
+                return yuio.term._ostream_is_tty(stream) and yuio.term._same_device(
+                    stream, tasks
+                )
+
+            # Don't nest wrappers: a caller may have reinstalled one after
+            # `restore_streams`.
+            if reaches_the_tasks(sys.stdout) and not isinstance(
+                sys.stdout, _YuioOutputWrapper
+            ):
+                self._orig_stdout, sys.stdout = (
+                    sys.stdout,
+                    _YuioOutputWrapper(sys.stdout),
+                )
+            if reaches_the_tasks(sys.stderr) and not isinstance(
+                sys.stderr, _YuioOutputWrapper
+            ):
+                self._orig_stderr, sys.stderr = (
+                    sys.stderr,
+                    _YuioOutputWrapper(sys.stderr),
+                )
+            self.streams_wrapped = True
+
+    def restore_streams(self):
+        if not self.streams_wrapped:
+            return
+
+        with _IO_LOCK:
+            if not self.streams_wrapped:  # pragma: no cover
+                return
+
+            if self._orig_stdout is not None:
+                sys.stdout = self._orig_stdout
+                self._orig_stdout = None
+            if self._orig_stderr is not None:
+                sys.stderr = self._orig_stderr
+                self._orig_stderr = None
+            self.streams_wrapped = False
 
     def _setup_sigcont(self):
         import signal
@@ -5000,6 +5086,8 @@ class _Output:
     def stop(self):
         if self._stop:
             return
+
+        self.restore_streams()
 
         with _IO_LOCK:
             if self._stop:
@@ -5247,11 +5335,11 @@ class _YuioOutputWrapper(_t.TextIO):  # pragma: no cover
 
     def write(self, s: str, /) -> int:
         if s:
-            _output().print([s], self._wrapped)
+            _display().print([s], self._wrapped)
         return len(s)
 
     def writelines(self, lines: _t.Iterable[str], /):
-        _output().print(list(lines), self._wrapped)
+        _display().print(list(lines), self._wrapped)
 
     def readable(self) -> bool:
         return self._wrapped.readable()

@@ -559,14 +559,17 @@ Four sentinels live at the `yuio` package root (not `yuio.app`, not `yuio.cli`):
 `yuio/__init__.py`) and is **not** in `__all__` — use `COLLAPSE` in new code.
 
 Terminal-color environment overrides (`FORCE_COLOR`, `NO_COLOR`, `FORCE_NO_COLOR`) are
-read by `yuio.term`, not `yuio.app` — set any of them, or pass `--color`/`--no-color`
-(always present on root apps), to force color support detection one way or the other.
+read by `yuio.term` when it resolves the program's own standard streams. Pass
+`--color`/`--no-color` (always present on root apps) to force color support detection
+one way or the other.
 
 `--interactive`/`--no-interactive` are also always present on root apps and work the
-same way: `yuio.term` scans `sys.argv` for them before parsing, so they take effect
-before a parser exists. They override `yuio.io.interactive()`, which decides
-whether `ask`/`edit`/`shell`/`wait_for_user` do anything; see io-interaction.md.
-There is no environment variable counterpart.
+same way. `App.run` pre-scans `args` for both pairs before parsing and hands them to
+`yuio.io.setup(color=..., interactive=..., wrap_stdio=True)`, so they take effect
+before a parser exists; a script that uses `yuio.io` without `yuio.app` gets no flag
+handling and has to call `setup` itself. `--interactive` overrides
+`yuio.io.interactive()`, which decides whether `ask`/`edit`/`shell`/`wait_for_user`
+do anything; see io-interaction.md. There is no environment variable counterpart.
 
 `YUIO_DEBUG` / `YUIO_DEBUG_FILE` env vars, checked at import time, turn on yuio's own
 internal debug logging automatically; the same can be done programmatically with

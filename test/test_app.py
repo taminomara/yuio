@@ -1741,6 +1741,12 @@ class TestHelpWidthOffATerminal:
 
 
 class TestDocFormat:
+    @pytest.fixture(autouse=True)
+    def colored_help(self, install_output):
+        # A link is an escape only on a colour terminal. The recorded setting stays
+        # `None`, which is what `App.run` re-applies.
+        install_output(color=True, tty_color=None)
+
     def test_default_format_is_rst(self):
         @app
         def main():

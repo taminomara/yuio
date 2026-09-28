@@ -14,6 +14,21 @@ and run `poe lint` to replace:
 
 ## [Unreleased]
 
+- 💥 `NO_COLOR`, `FORCE_NO_COLOR`, `FORCE_COLOR`, `YUIO_FORCE_FULL_TERM_SUPPORT`
+  and `--color` now apply only to the program's own standard streams and to
+  `yuio.term.get_tty()`. A terminal you build with
+  `yuio.term.get_term_from_stream` or `yuio.io.MessageChannel.from_stream` is
+  plain, even over a terminal, unless you pass `color_support=`;
+  `allow_env_overrides` is gone. Only `yuio.app` reads the command line: a
+  script that uses `yuio.io` without `yuio.app` no longer picks up `--color`,
+  and `App.run(args=[...])` honours the flags in `args`. `yuio.io.setup` gained
+  `color=` and `interactive=` and re-applies them on every call, so
+  `prog --no-color` prints plain text from the moment `App.run` starts even if
+  something was printed at import time. Touching `yuio.io.stderr`, a channel,
+  `get_theme()` or `get_term()` no longer wraps the standard streams or opens
+  the terminal; only printing through the task display or calling `setup` does.
+  `yuio.term.get_interactive_term_from_streams(ostream, istream)` builds a
+  terminal over a pair of streams; `get_term_from_stream` takes one stream.
 - 💥 The command-line scan that resolves colors before argument parsing accepts
   only the spellings the help message shows: `--color`, `--color=<value>` and
   `--no-color`. The undocumented `--force-color`, `--force-no-color` and
@@ -59,19 +74,19 @@ and run `poe lint` to replace:
   the removed `_make_ctx` hook, and `_print` takes `(msg, ctx)` only.
   `yuio.io.stdout` and `yuio.io.stderr` are `MessageChannel` instances but are
   declared as `MessageChannelBase`, so annotate with the base.
-- 💥 `yuio.io.MessageChannel` takes its destination as a single required first
-  argument, either an output stream or a `yuio.term.Term`:
-  `MessageChannel(open("run.log", "w"), width=120)` or
-  `MessageChannel(term=some_term)`. The `to_stdout=` / `to_stderr=` shortcuts
-  are gone; use `yuio.io.stdout` and `yuio.io.stderr`.
-  `yuio.io.MessageChannel()` with no destination raises `TypeError`; pass
-  `yuio.io.stderr.term` to copy the default channel's destination. A stream is
-  queried through `yuio.term.get_term_from_stream` with its defaults, so
-  `--color` and the color environment variables don't apply to it; pass a `Term`
-  built with `allow_env_overrides=True` to honor them. The remaining arguments
-  (`theme`, `multiline`, `highlighted`, `max_depth`, `width`) are keyword-only,
-  and the signature now exists at runtime, so a misspelled or removed argument
-  raises `TypeError`.
+- 💥 `yuio.io.MessageChannel` takes a `yuio.term.Term` as its single required
+  first argument: `MessageChannel(some_term)`. To send messages to a stream,
+  build the channel with
+  `yuio.io.MessageChannel.from_stream(open("run.log", "w"), width=120)`. The
+  `to_stdout=` / `to_stderr=` shortcuts are gone; use `yuio.io.stdout` and
+  `yuio.io.stderr`. `yuio.io.MessageChannel()` with no destination raises
+  `TypeError`; pass `yuio.io.stderr.term` to copy the default channel's
+  destination. A stream is queried through `yuio.term.get_term_from_stream` with
+  its defaults, so `--color` and the color environment variables don't apply to
+  it; pass `color_support=` to enable colors. The remaining arguments (`theme`,
+  `multiline`, `highlighted`, `max_depth`, `width`) are keyword-only, and the
+  signature now exists at runtime, so a misspelled or removed argument raises
+  `TypeError`.
 - 💥 `yuio.io.MessageChannel` writes to its destination directly, under its own
   lock. Two channels over one file can interleave with each other. A write to
   the channel's own destination is not sequenced against the task display, and
@@ -426,6 +441,10 @@ the changes that need more than a substitution.
 | removed | `yuio.io.make_repr_context(...)`                                             | `channel.make_repr_context()`                                                                                                     |
 | removed | a `ctx=` on a message call                                                   | set the formatting on the channel, or override `make_repr_context` in a subclass                                                  |
 | removed | `yuio.io.setup(term=t)`                                                      | `yuio.io.MessageChannel(term=t)`                                                                                                  |
+| removed | `yuio.term.get_term_from_stream(ostream, istream, allow_env_overrides=True)` | `yuio.term.get_interactive_term_from_streams(ostream, istream, color_support=...)`; one stream keeps `get_term_from_stream`       |
+| added   | —                                                                            | `yuio.io.setup(color=..., interactive=...)`, re-applied on every call                                                             |
+| changed | `yuio.io` scanning `sys.argv` for `--color` / `--interactive`                | `yuio.app.App.run` pre-scans `args` and passes both to `yuio.io.setup`; call `setup` yourself without `yuio.app`                  |
+| changed | the color environment variables reaching every terminal you build            | they reach the program's own standard streams and `yuio.term.get_tty()` only; pass `color_support=` for anything else             |
 | removed | `yuio.io.SuspendOutput(channel)`                                             | `yuio.io.SuspendOutput()`                                                                                                         |
 | removed | `SuspendOutput().info(...)`, and every other message method on a suspender   | `SuspendOutput().stderr.info(...)`, or `.stdout` for the other stream                                                             |
 | removed | `yuio.io.MessageChannel()` with no destination                               | name the channel you meant, or pass `yuio.io.stderr.term`; the argument is required                                               |

@@ -17,6 +17,7 @@ def test_report():
     assert "System" in res
     assert "Versions" in res
     assert "Terminal and CLI" in res
+    assert "colors" in res
 
 
 def test_custom_collector():

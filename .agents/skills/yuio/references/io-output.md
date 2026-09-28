@@ -281,7 +281,7 @@ display, and a `SuspendOutput` does not hold it. Two channels over one file hold
 different locks and can interleave. The exceptions: the built-in
 `yuio.io.stderr`/`yuio.io.stdout` when they write to the terminal that tasks
 are drawn on, and any channel over `sys.stdout`/`sys.stderr` while that stream
-is wrapped. Those go through the output layer, which hides tasks before writing
+is wrapped. Those go through the task display, which hides tasks before writing
 and holds the write during a pause.
 
 `get_term_from_stream` lives in **`yuio.term`**, not `yuio.io`:
@@ -292,7 +292,20 @@ yuio.term.get_interactive_term_from_streams(ostream, istream, /, *, color_suppor
 ```
 
 `yuio.io.get_term() -> InteractiveTerm` is the terminal Yuio prints to, for
-widget drivers.
+widget drivers. It never builds the task display and never queries the terminal.
+
+`yuio.io.setup` configures the process-wide state:
+
+```python
+yuio.io.setup(*, theme=None, color=MISSING, interactive=MISSING, wrap_stdio=True) -> None
+```
+
+Every call re-applies what it is given; an omitted setting keeps its previous
+value and `None` returns it to autodetection. `color` takes `True` (at least
+ANSI), `False` (none), a `ColorSupport` or `None`; `interactive` takes
+`True`/`False`/`None` (see io-interaction.md). `sys.stdout`/`sys.stderr` are
+captured on the first use of `yuio.io`; a later `setup` re-resolves colors over
+those same streams.
 
 `raw()` on a channel goes `make_repr_context` → `_get_indent` → apply
 `wrap`/`Indent` → `_print`. To redirect a channel's output (e.g. into a rolling
@@ -323,7 +336,7 @@ be piped.
 **Prefer `yuio.io.stdout` over bare `print()`.** A `print()` gets no rendering:
 no tags, no wrapping, no width from the destination. A `print()` to a wrapped
 stream does cooperate with the task display, since the wrapper routes it
-through the output layer. Yuio wraps only the standard streams that reach the
+through the task display. Yuio wraps only the standard streams that reach the
 terminal tasks are drawn on, so a `print()` to a redirected stream, or to a
 terminal on another device, goes straight out. `yuio.io.streams_wrapped()`
 reports that the wrapping pass ran, not that a given stream is wrapped; compare
@@ -335,7 +348,11 @@ Env vars: `FORCE_COLOR` (force on), `NO_COLOR` / `FORCE_NO_COLOR` (force off) �
 checked in `yuio.term`. CLI: apps built with `yuio.app` get `--color[=VALUE]`/
 `--no-color` automatically (`VALUE` one of `true/false/ansi/ansi-256/
 ansi-true`), taking priority over env vars, which take priority over
-TTY-detected support. Output to a non-terminal is not wrapped; a terminal is
+TTY-detected support. Both apply only to the program's own standard streams
+(`yuio.io.get_term()`, `yuio.io.stdout`) and to `yuio.term.get_tty()`; a
+terminal you build with `get_term_from_stream` or `MessageChannel.from_stream`
+is plain unless you pass `color_support=`. Output to a non-terminal is not
+wrapped; a terminal is
 measured (80 if it cannot be); pass `width=` on the channel to pin one,
 `width=None` to disable wrapping.
 `yuio.term.detect_ci() -> bool` scans known CI env vars. It is not a TTY test;
@@ -375,7 +392,7 @@ routes records through yuio's print pipeline; `yuio.io.Formatter` is its
 `logging.Formatter` (colorizes each field via `log/{field}:{level}`, adds a
 `%(colMessage)s` placeholder).
 
-Records go through the output layer, so they land on stderr and a
+Records go through the task display, so they land on stderr and a
 `SuspendOutput` holds them. If stderr is not the terminal that tasks are drawn
 on, `yuio.io.stderr` writes to it directly and a pause does not hold it. Records
 and messages sharing one file can then interleave, and a pause can let a
