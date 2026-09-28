@@ -6,6 +6,7 @@ import pytest
 
 import yuio
 import yuio.app
+import yuio.color
 import yuio.config
 import yuio.doc
 import yuio.term
@@ -583,19 +584,146 @@ class TestEdgeCases:
         assert exc_info.value.code == 1
 
 
+@pytest.mark.parametrize("value", ["TRUE", "Yes"])
+def test_parse_color_setting_enables_colors(value):
+    assert yuio.app._parse_color_setting(value) is True
+
+
+@pytest.mark.parametrize("value", ["FALSE", "No"])
+def test_parse_color_setting_disables_colors(value):
+    assert yuio.app._parse_color_setting(value) is False
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("ansi", yuio.color.ColorSupport.ANSI),
+        ("ANSI", yuio.color.ColorSupport.ANSI),
+        ("ansi-256", yuio.color.ColorSupport.ANSI_256),
+        ("ansi256", yuio.color.ColorSupport.ANSI_256),
+        ("ansi_256", yuio.color.ColorSupport.ANSI_256),
+        ("Ansi-256", yuio.color.ColorSupport.ANSI_256),
+        ("ansi-true", yuio.color.ColorSupport.ANSI_TRUE),
+        ("ansitrue", yuio.color.ColorSupport.ANSI_TRUE),
+        ("ansi_true", yuio.color.ColorSupport.ANSI_TRUE),
+        ("Ansi-True", yuio.color.ColorSupport.ANSI_TRUE),
+    ],
+)
+def test_parse_color_setting_pins_an_exact_level(value, expected):
+    assert yuio.app._parse_color_setting(value) is expected
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "",
+        "ansi-1024",
+        "ansi-",
+        "a-n-s-i",
+        "ansi-2-5-6",
+        "--ansi",
+        "ansi 256",
+    ],
+)
+def test_parse_color_setting_rejects_unknown_values(value):
+    assert yuio.app._parse_color_setting(value) is None
+
+
+@pytest.mark.parametrize("value", ["TRUE", "Yes"])
+def test_parse_interactive_setting_enables_questions(value):
+    assert yuio.app._parse_interactive_setting(value) is True
+
+
+@pytest.mark.parametrize("value", ["FALSE", "No"])
+def test_parse_interactive_setting_disables_questions(value):
+    assert yuio.app._parse_interactive_setting(value) is False
+
+
+@pytest.mark.parametrize("value", ["", "ansi", "--yes", "yes no"])
+def test_parse_interactive_setting_rejects_unknown_values(value):
+    assert yuio.app._parse_interactive_setting(value) is None
+
+
+@pytest.mark.parametrize(
+    ("argv", "expected"),
+    [
+        (["--color"], True),
+        (["--no-color"], False),
+        (["--color=yes"], True),
+        (["--color=true"], True),
+        (["--color=1"], True),
+        (["--colors=false"], None),
+        (["--color=no"], False),
+        (["--color=0"], False),
+        (["--color=ansi"], yuio.color.ColorSupport.ANSI),
+        (["--color=ansi256"], yuio.color.ColorSupport.ANSI_256),
+        (["--color=ansi-256"], yuio.color.ColorSupport.ANSI_256),
+        (["--color=ansi-true"], yuio.color.ColorSupport.ANSI_TRUE),
+        (["--", "--color"], None),
+        (["--color=false", "--", "--color=true"], False),
+        (["--color", "false"], True),
+        (["--no-color", "true"], False),
+        (["--color=y"], True),
+        (["--color=n"], False),
+        (["--color=maybe"], None),
+        (["--color=t-r-u-e"], None),
+        (["--color=y_e_s"], None),
+        ([], None),
+    ],
+)
+def test_prescan_color(argv, expected):
+    assert yuio.app._prescan(argv)[0] is expected
+
+
+@pytest.mark.parametrize(
+    ("argv", "expected"),
+    [
+        ([], None),
+        (["--interactive"], True),
+        (["--no-interactive"], False),
+        (["--interactive=1"], True),
+        (["--interactive=y"], True),
+        (["--interactive=yes"], True),
+        (["--interactive=true"], True),
+        (["--interactive=0"], False),
+        (["--interactive=n"], False),
+        (["--interactive=no"], False),
+        (["--interactive=false"], False),
+        (["--interactive=TRUE"], True),
+        (["--no-interactive", "--interactive"], True),
+        (["--interactive", "--no-interactive"], False),
+        (["--interactive=maybe"], None),
+        (["--no-interactive", "--interactive=maybe"], False),
+        # The next token is not a value; only `=` joins one.
+        (["--interactive", "false"], True),
+        (["--no-interactive", "true"], False),
+        (["--", "--interactive"], None),
+        (["--interactive", "--", "--no-interactive"], True),
+    ],
+)
+def test_prescan_interactive(argv, expected):
+    assert yuio.app._prescan(argv)[1] is expected
+
+
+def test_prescan_reads_no_environment(monkeypatch):
+    monkeypatch.setenv("NO_COLOR", "1")
+    monkeypatch.setenv("FORCE_COLOR", "1")
+    assert yuio.app._prescan([]) == (None, None)
+
+
 @pytest.mark.parametrize(
     ("option", "flag", "negative_flag", "abbreviation"),
     [
         (
             yuio.app._ColorOption,
-            yuio.term._COLOR_FLAG,
-            yuio.term._NO_COLOR_FLAG,
+            yuio.app._COLOR_FLAG,
+            yuio.app._NO_COLOR_FLAG,
             "--colo",
         ),
         (
             yuio.app._InteractiveOption,
-            yuio.term._INTERACTIVE_FLAG,
-            yuio.term._NO_INTERACTIVE_FLAG,
+            yuio.app._INTERACTIVE_FLAG,
+            yuio.app._NO_INTERACTIVE_FLAG,
             "--interact",
         ),
     ],
@@ -641,7 +769,7 @@ class TestPreScannedFlags:
             main.run([f"{negative_flag}=true"])
         assert exc_info.value.code == 1
 
-    # The `sys.argv` scan matches flag names literally, so abbreviations are rejected.
+    # The pre-scan matches flag names literally, so abbreviations are rejected.
     def test_abbreviated_flag_is_reported(
         self, option, flag, negative_flag, abbreviation
     ):
@@ -677,7 +805,7 @@ class TestInteractiveFlag:
             main.run(["--interactive=ansi-256"])
         assert exc_info.value.code == 1
 
-    @pytest.mark.parametrize("value", sorted(yuio.term._INTERACTIVE_SETTINGS))
+    @pytest.mark.parametrize("value", sorted(yuio.app._INTERACTIVE_SETTINGS))
     def test_every_scanned_spelling_is_accepted(self, value):
         @app
         def main():

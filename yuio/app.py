@@ -428,6 +428,7 @@ from dataclasses import dataclass
 
 import yuio
 import yuio.cli
+import yuio.color
 import yuio.complete
 import yuio.config
 import yuio.dbg
@@ -1276,7 +1277,10 @@ class App(_t.Generic[C]):
             print_report(settings=self.bug_report, app=self)
             sys.exit(0)
 
-        yuio.io.setup(theme=self.theme, wrap_stdio=True)
+        color, interactive = _prescan(args)
+        yuio.io.setup(
+            theme=self.theme, color=color, interactive=interactive, wrap_stdio=True
+        )
 
         try:
             if self.is_dev_mode is None:
@@ -1567,11 +1571,84 @@ def _run_custom_completer(command: yuio.cli.Command[_t.Any], raw_data: str, word
 
 _ScannedSetting: _t.TypeAlias = "yuio.term.ColorSupport | bool"
 
+_COLOR_FLAG = "--color"
+_NO_COLOR_FLAG = "--no-color"
+_INTERACTIVE_FLAG = "--interactive"
+_NO_INTERACTIVE_FLAG = "--no-interactive"
+
+_COLOR_SETTINGS: dict[str, yuio.color.ColorSupport | bool] = {
+    "1": True,
+    "y": True,
+    "yes": True,
+    "true": True,
+    "0": False,
+    "n": False,
+    "no": False,
+    "false": False,
+    "ansi": yuio.color.ColorSupport.ANSI,
+    "ansi-256": yuio.color.ColorSupport.ANSI_256,
+    "ansi256": yuio.color.ColorSupport.ANSI_256,
+    "ansi_256": yuio.color.ColorSupport.ANSI_256,
+    "ansi-true": yuio.color.ColorSupport.ANSI_TRUE,
+    "ansitrue": yuio.color.ColorSupport.ANSI_TRUE,
+    "ansi_true": yuio.color.ColorSupport.ANSI_TRUE,
+}
+
+_INTERACTIVE_SETTINGS: dict[str, bool] = {
+    "1": True,
+    "y": True,
+    "yes": True,
+    "true": True,
+    "0": False,
+    "n": False,
+    "no": False,
+    "false": False,
+}
+
+
+def _parse_color_setting(value: str) -> yuio.color.ColorSupport | bool | None:
+    return _COLOR_SETTINGS.get(value.casefold())
+
+
+def _parse_interactive_setting(value: str) -> bool | None:
+    return _INTERACTIVE_SETTINGS.get(value.casefold())
+
+
+def _prescan(
+    args: list[str],
+) -> tuple[yuio.color.ColorSupport | bool | None, bool | None]:
+    # Can't use argparse: these settings apply before arguments are parsed,
+    # so that the parser's own errors are already printed the right way.
+    color: yuio.color.ColorSupport | bool | None = None
+    interactive: bool | None = None
+
+    for arg in args:
+        if arg == "--":
+            break
+        elif arg == _COLOR_FLAG:
+            color = True
+        elif arg == _NO_COLOR_FLAG:
+            color = False
+        elif arg.startswith(_COLOR_FLAG + "="):
+            value = _parse_color_setting(arg.split("=", maxsplit=1)[1])
+            if value is not None:
+                color = value
+        elif arg == _INTERACTIVE_FLAG:
+            interactive = True
+        elif arg == _NO_INTERACTIVE_FLAG:
+            interactive = False
+        elif arg.startswith(_INTERACTIVE_FLAG + "="):
+            value = _parse_interactive_setting(arg.split("=", maxsplit=1)[1])
+            if value is not None:
+                interactive = value
+
+    return color, interactive
+
 
 @dataclass(eq=False, kw_only=True)
 class _PreScannedOption(yuio.cli.Option[_t.Never]):
-    # `yuio.term` scans `sys.argv` for these settings on its own; these options
-    # only check format and add help entries.
+    # `_prescan` reads these settings before parsing; these options only check
+    # format and add help entries.
 
     _FLAG: _ClassVar[str]
     _NEGATIVE_FLAG: _ClassVar[str]
@@ -1579,7 +1656,7 @@ class _PreScannedOption(yuio.cli.Option[_t.Never]):
     _HELP: _ClassVar[str]
     _PARSE_ERROR: _ClassVar[_t.LiteralString]
 
-    # Values shown in help, errors, and completions; `yuio.term` accepts more.
+    # Values shown in help, errors, and completions; the settings tables accept more.
     _PUBLIC_VALUES: _ClassVar[tuple[tuple[str, str], ...]]
 
     def __init__(self):
@@ -1677,8 +1754,8 @@ class _PreScannedOption(yuio.cli.Option[_t.Never]):
 
 
 class _ColorOption(_PreScannedOption):
-    _FLAG = yuio.term._COLOR_FLAG
-    _NEGATIVE_FLAG = yuio.term._NO_COLOR_FLAG
+    _FLAG = _COLOR_FLAG
+    _NEGATIVE_FLAG = _NO_COLOR_FLAG
     _DEST = "_color"
     _HELP = "Enable or disable ANSI colors."
     _PARSE_ERROR = "Can't parse `%r` as color, should be %s"
@@ -1693,12 +1770,12 @@ class _ColorOption(_PreScannedOption):
 
     @staticmethod
     def _parse(value: str) -> _ScannedSetting | None:
-        return yuio.term._parse_color_setting(value)
+        return _parse_color_setting(value)
 
 
 class _InteractiveOption(_PreScannedOption):
-    _FLAG = yuio.term._INTERACTIVE_FLAG
-    _NEGATIVE_FLAG = yuio.term._NO_INTERACTIVE_FLAG
+    _FLAG = _INTERACTIVE_FLAG
+    _NEGATIVE_FLAG = _NO_INTERACTIVE_FLAG
     _DEST = "_interactive"
     _HELP = "Enable or disable questions asked on the terminal."
     _PARSE_ERROR = "Can't parse `%r` as interactivity, should be %s"
@@ -1710,4 +1787,4 @@ class _InteractiveOption(_PreScannedOption):
 
     @staticmethod
     def _parse(value: str) -> _ScannedSetting | None:
-        return yuio.term._parse_interactive_setting(value)
+        return _parse_interactive_setting(value)
