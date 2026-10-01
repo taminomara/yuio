@@ -354,12 +354,12 @@ def _install_io_state(
     # what the state records, which is what a forced prompt resolves the mocked
     # controlling terminal with.
     def build(ostream: _t.TextIO) -> yuio.term.InteractiveTerm:
-        support = yuio.term._resolve_term_support(color, ostream)
+        caps = yuio.term._resolve_term_capabilities(color, ostream)
         return yuio.term.get_interactive_term_from_streams(
             ostream,
             sys.stdin,
-            color_support=support.color_support,
-            is_unicode=support.is_unicode,
+            color_support=caps.color_support,
+            is_unicode=caps.is_unicode,
         )
 
     err_term = term or build(stderr)

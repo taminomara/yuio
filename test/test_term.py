@@ -535,7 +535,7 @@ def clean_color_env(monkeypatch: pytest.MonkeyPatch):
 
 
 @pytest.mark.usefixtures("clean_color_env")
-class TestResolveTermSupport:
+class TestResolveTermCapabilities:
     @pytest.mark.parametrize(
         ("env", "flag", "is_tty", "expected"),
         [
@@ -588,7 +588,7 @@ class TestResolveTermSupport:
     )
     def test_the_table(self, env, flag, is_tty, expected):
         with mock_term_io(o_tty=is_tty, env=env) as (ostream, _):
-            support = yuio.term._resolve_term_support(flag, ostream)
+            support = yuio.term._resolve_term_capabilities(flag, ostream)
 
         assert support.color_support is expected
         assert support.is_unicode is None
@@ -597,7 +597,7 @@ class TestResolveTermSupport:
     def test_full_term_support_wins_over_everything(self, flag):
         env = {"YUIO_FORCE_FULL_TERM_SUPPORT": "1", "NO_COLOR": "1"}
         with mock_term_io(o_tty=False, env=env) as (ostream, _):
-            support = yuio.term._resolve_term_support(flag, ostream)
+            support = yuio.term._resolve_term_capabilities(flag, ostream)
 
         assert support.color_support is yuio.color.ColorSupport.ANSI_TRUE
         assert support.is_unicode is True
@@ -605,16 +605,16 @@ class TestResolveTermSupport:
     def test_a_falsy_full_term_support_is_not_set(self):
         env = {"YUIO_FORCE_FULL_TERM_SUPPORT": "0"}
         with mock_term_io(o_tty=False, env=env) as (ostream, _):
-            support = yuio.term._resolve_term_support(None, ostream)
+            support = yuio.term._resolve_term_capabilities(None, ostream)
 
         assert support.color_support is yuio.color.ColorSupport.NONE
         assert support.is_unicode is None
 
     def test_nothing_is_cached_between_calls(self, monkeypatch: pytest.MonkeyPatch):
         with mock_term_io(o_tty=True) as (ostream, _):
-            first = yuio.term._resolve_term_support(None, ostream)
+            first = yuio.term._resolve_term_capabilities(None, ostream)
             monkeypatch.setenv("COLORTERM", "truecolor")
-            second = yuio.term._resolve_term_support(None, ostream)
+            second = yuio.term._resolve_term_capabilities(None, ostream)
 
         assert first.color_support is yuio.color.ColorSupport.NONE
         assert second.color_support is yuio.color.ColorSupport.ANSI_TRUE

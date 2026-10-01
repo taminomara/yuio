@@ -681,13 +681,13 @@ def _make_terms(
     istream = sys.stdin
     terms: list[yuio.term.InteractiveTerm] = []
     for ostream in (stderr_stream, stdout_stream):
-        support = yuio.term._resolve_term_support(color, ostream)
+        caps = yuio.term._resolve_term_capabilities(color, ostream)
         terms.append(
             yuio.term.get_interactive_term_from_streams(
                 ostream,
                 istream,
-                color_support=support.color_support,
-                is_unicode=support.is_unicode,
+                color_support=caps.color_support,
+                is_unicode=caps.is_unicode,
             )
         )
     return terms[0], terms[1]

@@ -2745,16 +2745,11 @@ class ReprContext:
             self.highlighted,
             (self.highlighted if highlighted is None else highlighted),
         )
-        old_width, self.width = (
-            self.width,
-            (
-                self.width
-                if width is yuio.MISSING
-                else None
-                if width is None
-                else max(width, 1)
-            ),
-        )
+        if width is yuio.MISSING:
+            width = self.width
+        elif width is not None:
+            width = max(width, 1)
+        old_width, self.width = self.width, width
         old_max_depth, self.max_depth = (
             self.max_depth,
             (self.max_depth if max_depth is None else max_depth),
