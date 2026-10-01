@@ -719,26 +719,26 @@ def query_terminal_palette(term: InteractiveTerm, /) -> TerminalPalette | None:
     """
     Ask a terminal for its colors.
 
-    Returns :data:`None` when the device cannot answer: the two ends are not
-    one terminal, OSC queries are disabled with ``YUIO_DISABLE_OSC_QUERIES``,
-    Windows without VT processing, either end is not in the foreground, or
-    the process's standard input is not a terminal, which is a sign of a
-    pipeline where several processes could share the terminal.
+    Returns :data:`None` when the terminal cannot answer: it can't run
+    widgets (see :attr:`InteractiveTerm.can_run_widgets`), either end is not
+    in the foreground, or OSC queries are disabled with
+    ``YUIO_DISABLE_OSC_QUERIES``.
 
     This writes escape sequences to the terminal and waits for the reply, so
     ask once and keep the answer; :mod:`yuio.io` does this for the terminal
     it prints to. Nothing is cached here, and errors propagate.
 
+    Only the terminal is checked, not the process around it. Don't ask where
+    nobody may be there to answer, or where the reply can land in another
+    program's input: in a continuous integration run, or in a pipeline whose
+    programs share the terminal. :mod:`yuio.io` asks only when the run
+    is :func:`interactive <yuio.io.interactive>`.
+
     """
 
-    if not term.is_tty:
-        return None
-    if os.name == "nt" and not _enable_vt_processing():
-        # Without VT processing, Windows prints the query as text.
+    if not term.can_run_widgets:
         return None
     if not _is_foreground(term.ostream) or not _is_foreground(term.istream):
-        return None
-    if not _stream_is_tty(__stdin):
         return None
     return _query_standard_colors(term.ostream, term.istream)
 

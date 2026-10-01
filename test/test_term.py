@@ -783,8 +783,6 @@ class TestQueryTerminalPalette:
     @pytest.fixture
     def answering_terminal(self, monkeypatch):
         monkeypatch.setattr(yuio.term, "_is_foreground", lambda *_, **__: True)
-        monkeypatch.setattr(yuio.term, "_stream_is_tty", lambda *_, **__: True)
-        monkeypatch.setattr(yuio.term, "_enable_vt_processing", lambda *_, **__: True)
         monkeypatch.setattr(
             yuio.term, "_enter_raw_mode", lambda *_, **__: contextlib.nullcontext()
         )
@@ -793,19 +791,68 @@ class TestQueryTerminalPalette:
         return yuio.term.InteractiveTerm(
             io.StringIO(),
             io.StringIO(),
+            color_support=yuio.color.ColorSupport.ANSI,
             ostream_is_tty=True,
             istream_is_tty=True,
             is_same_device=True,
         )
 
-    def test_a_split_terminal_is_not_asked(self, answering_terminal, monkeypatch):
+    @pytest.mark.parametrize(
+        "change",
+        [
+            dict(is_same_device=False),
+            dict(color_support=yuio.color.ColorSupport.NONE),
+        ],
+        ids=["split", "colorless"],
+    )
+    def test_a_terminal_that_cannot_run_widgets_is_not_asked(
+        self, change, answering_terminal, monkeypatch
+    ):
         called = []
         monkeypatch.setattr(
             yuio.term, "_query_standard_colors", lambda *a: called.append(a)
         )
-        split = dataclasses.replace(answering_terminal, is_same_device=False)
-        assert yuio.term.query_terminal_palette(split) is None
+        term = dataclasses.replace(answering_terminal, **change)
+        assert yuio.term.query_terminal_palette(term) is None
         assert called == []
+
+    def test_a_terminal_in_the_background_is_not_asked(
+        self, answering_terminal, monkeypatch
+    ):
+        called = []
+        monkeypatch.setattr(
+            yuio.term, "_query_standard_colors", lambda *a: called.append(a)
+        )
+        monkeypatch.setattr(yuio.term, "_is_foreground", lambda *_, **__: False)
+        assert yuio.term.query_terminal_palette(answering_terminal) is None
+        assert called == []
+
+    def test_the_processes_own_standard_input_is_not_consulted(
+        self, answering_terminal, monkeypatch
+    ):
+        monkeypatch.setattr("yuio.term.__stdin", io.StringIO())
+        monkeypatch.setattr(
+            yuio.term, "_query_standard_colors", lambda *_: palette_for_tests
+        )
+        assert yuio.term.query_terminal_palette(answering_terminal) is palette_for_tests
+
+    def test_a_reply_is_parsed_into_a_palette(self):
+        with mock_term_io(
+            i_tty=True,
+            o_tty=True,
+            should_query_osc=True,
+            is_foreground=True,
+            osc_response=None,
+        ) as (ostream, istream):
+            term = yuio.term.InteractiveTerm(
+                ostream,
+                istream,
+                color_support=yuio.color.ColorSupport.ANSI,
+                ostream_is_tty=True,
+                istream_is_tty=True,
+                is_same_device=True,
+            )
+            assert yuio.term.query_terminal_palette(term) == palette_for_tests
 
     def test_a_query_error_propagates(self, answering_terminal, monkeypatch):
         def refuse(*_, **__):
