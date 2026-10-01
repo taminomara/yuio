@@ -440,7 +440,6 @@ import asyncio
 import atexit
 import contextvars
 import datetime
-import enum
 import functools
 import logging
 import math
@@ -585,6 +584,44 @@ _IO_LOCK = threading.RLock()
 _STATE: _IoState | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class _TerminalPolicy:
+    # Whether Yuio may treat the terminal behind stderr and stdin as its own.
+
+    interactive: bool
+    skip_reason: str | None
+    may_query_palette: bool
+
+    @classmethod
+    def resolve(
+        cls, term: yuio.term.InteractiveTerm, interactive: bool | None
+    ) -> _TerminalPolicy:
+        # A skipped question names the first check that fails.
+        if not _console_is_attached():
+            problem = "no console is attached"
+        elif yuio.term.detect_ci():
+            problem = "a continuous integration environment was detected"
+        elif not term.istream_is_tty:
+            problem = "the input stream is not a terminal"
+        elif not term.ostream_is_tty:
+            problem = "the output stream is not a terminal"
+        elif not term.is_same_device:
+            problem = "the input and the output streams are different devices"
+        else:
+            problem = None
+
+        owns_terminal = problem is None
+        if interactive is None:
+            interactive = owns_terminal
+        elif not interactive:
+            problem = "interactive mode is turned off"
+        return cls(
+            interactive=interactive,
+            skip_reason=None if interactive else problem,
+            may_query_palette=(interactive and owns_terminal and term.can_run_widgets),
+        )
+
+
 @dataclass(eq=False)
 class _IoState:
     stderr_term: yuio.term.InteractiveTerm
@@ -597,31 +634,32 @@ class _IoState:
     bypass_stderr: MessageChannelBase
     bypass_stdout: MessageChannelBase
     display: _Display | None = None
-    _prompt_state: _PromptState | None = None
+    _policy: _TerminalPolicy | None = None
     _themes_adapted: bool = False
     _palette_value: yuio.term.TerminalPalette | None = None
     _palette_known: bool = False
+
+    @property
+    def policy(self) -> _TerminalPolicy:
+        policy = self._policy
+        if policy is None:
+            with _IO_LOCK:
+                policy = self._policy
+                if policy is None:
+                    policy = _TerminalPolicy.resolve(self.stderr_term, self.interactive)
+                    self._policy = policy
+        return policy
 
     def _palette(self) -> yuio.term.TerminalPalette | None:
         with _IO_LOCK:
             if not self._palette_known:
                 palette = None
                 error: Exception | None = None
-                term = self.stderr_term
-                # Only the controlling terminal answers, and only when it is
-                # where messages go; nothing is asked in CI.
-                if (
-                    term.color_support >= yuio.term.ColorSupport.ANSI
-                    and not yuio.term.detect_ci()
-                ):
-                    tty = yuio.term.get_tty(color_support=self.color)
-                    if tty is not None and yuio.term._same_device(
-                        term.ostream, tty.ostream
-                    ):
-                        try:
-                            palette = yuio.term.query_terminal_palette(tty)
-                        except Exception as e:
-                            error = e
+                if self.policy.may_query_palette:
+                    try:
+                        palette = yuio.term.query_terminal_palette(self.stderr_term)
+                    except Exception as e:
+                        error = e
                 # Value before flag: a re-entrant reader gets the cached answer.
                 self._palette_value = palette
                 self._palette_known = True
@@ -764,6 +802,7 @@ def _configure(
             state._adapt_themes()
             return state
 
+        reset_policy = False
         if color is not yuio.MISSING and not _same_setting(color, state.color):
             state.color = color
             # Over the streams captured when the state was built, not whatever
@@ -771,14 +810,18 @@ def _configure(
             state.stderr_term, state.stdout_term = _make_terms(
                 color, state.stderr_term.ostream, state.stdout_term.ostream
             )
-            state._themes_adapted = False
-            state._palette_known = False
-            state._palette_value = None
+            reset_policy = True
         if interactive is not yuio.MISSING and not _same_setting(
             interactive, state.interactive
         ):
             state.interactive = interactive
-            state._prompt_state = None
+            reset_policy = True
+        if reset_policy:
+            # The palette is asked for under the policy, and themes adapt to it.
+            state._policy = None
+            state._themes_adapted = False
+            state._palette_known = False
+            state._palette_value = None
         if theme is not None and theme is not state.theme:
             state.theme = theme
             state._themes_adapted = False
@@ -797,14 +840,14 @@ def _display() -> _Display:
         return state.display
 
 
+def _is_task_terminal(term: yuio.term.Term) -> bool:
+    # Tasks are never drawn in CI.
+    return term.ostream_is_tty and not yuio.term.detect_ci()
+
+
 def _make_channel(term: yuio.term.Term, task_ostream: _t.TextIO) -> MessageChannelBase:
-    # Only writes to the task terminal go through the display, and tasks are
-    # never drawn in CI.
-    if (
-        term.ostream_is_tty
-        and not yuio.term.detect_ci()
-        and yuio.term._same_device(term.ostream, task_ostream)
-    ):
+    # Only writes to the task terminal go through the display.
+    if _is_task_terminal(term) and yuio.term._same_device(term.ostream, task_ostream):
         return _DisplayChannel(term)
     return MessageChannel(term)
 
@@ -843,11 +886,11 @@ def setup(
     Setup doesn't decide where messages go; to send messages somewhere else,
     make a :class:`MessageChannel` over that stream.
 
-    When the theme or the color setting changes, the theme is adapted for the
-    two standard streams through :meth:`yuio.theme.Theme.for_term`, asking the
-    controlling terminal for its colors when the error stream is that terminal.
-    Without a call, the same happens on the first use of :data:`stderr` or
-    :data:`stdout`.
+    When the theme or a setting changes, the theme is adapted for the two
+    standard streams through :meth:`yuio.theme.Theme.for_term`. The terminal
+    behind the error stream is asked for its colors if the run
+    is :func:`interactive` and the terminal supports colors. Without a call,
+    the same happens on the first use of :data:`stderr` or :data:`stdout`.
 
     :param theme:
         theme used for output, adapted per destination. If not passed, the
@@ -1671,7 +1714,7 @@ def _wait_for_foreground(io: _PromptIo):
     # If the program is in the background, stop until `fg` brings it back.
     # Only makes sense when the question is on a terminal.
     term = io.term
-    if not term.istream_is_tty or not term.ostream_is_tty:
+    if not term.is_tty:
         return
 
     # Stopping with nothing that can resume the program is a hang.
@@ -1684,62 +1727,6 @@ def _wait_for_foreground(io: _PromptIo):
         os.getpid(),
     )
     yuio.term._pause()
-
-
-class _PromptState(enum.Enum):
-    OK = enum.auto()
-    FORCED = enum.auto()
-    DISABLED = enum.auto()
-    NO_CONSOLE = enum.auto()
-    IN_CI = enum.auto()
-    INPUT_NOT_A_TERMINAL = enum.auto()
-    OUTPUT_NOT_A_TERMINAL = enum.auto()
-    SPLIT_DEVICE = enum.auto()
-
-
-def _prompt_state() -> _PromptState:
-    state = _state()
-    with _IO_LOCK:
-        if state._prompt_state is None:
-            state._prompt_state = _detect_prompt_state(state)
-        return state._prompt_state
-
-
-def _detect_prompt_state(state: _IoState) -> _PromptState:
-    if state.interactive is not None:
-        return _PromptState.FORCED if state.interactive else _PromptState.DISABLED
-
-    if not _console_is_attached():
-        return _PromptState.NO_CONSOLE
-    if yuio.term.detect_ci():
-        return _PromptState.IN_CI
-
-    term = state.stderr_term
-    if not term.istream_is_tty:
-        return _PromptState.INPUT_NOT_A_TERMINAL
-    if not term.ostream_is_tty:
-        return _PromptState.OUTPUT_NOT_A_TERMINAL
-    if not term.is_tty:
-        return _PromptState.SPLIT_DEVICE
-    return _PromptState.OK
-
-
-def _skip_reason(state: _PromptState) -> str:
-    if state is _PromptState.DISABLED:
-        return "interactive mode is turned off"
-    if state is _PromptState.NO_CONSOLE:
-        return "no console is attached"
-    if state is _PromptState.IN_CI:
-        return "a continuous integration environment was detected"
-    if state is _PromptState.INPUT_NOT_A_TERMINAL:
-        return "the input stream is not a terminal"
-    if state is _PromptState.OUTPUT_NOT_A_TERMINAL:
-        return "the output stream is not a terminal"
-    if state is _PromptState.SPLIT_DEVICE:
-        return "the input and the output streams are different devices"
-    if state is _PromptState.OK or state is _PromptState.FORCED:  # pragma: no cover
-        raise AssertionError("a question that can be asked has no skip reason")
-    _t.assert_never(state)  # pragma: no cover
 
 
 @dataclass(frozen=True, slots=True)
@@ -1758,11 +1745,11 @@ class _PromptIo:
     """
 
 
-def _prompt_io(prompt_state: _PromptState) -> _PromptIo:
+def _prompt_io() -> _PromptIo:
     # `--interactive` moves the question to the tty when there is one;
     # otherwise it stays on stderr.
     io_state = _state()
-    if prompt_state is _PromptState.FORCED:
+    if io_state.interactive:
         tty = yuio.term.get_tty(color_support=io_state.color)
         if tty is not None:
             return _PromptIo(
@@ -1840,9 +1827,7 @@ def _ask(
     else:
         needs_colon = msg and msg[-1] not in string.punctuation
 
-    state = _prompt_state()
-    if not interactive():
-        reason = _skip_reason(state)
+    if reason := _state().policy.skip_reason:
         if default is yuio.MISSING:
             raise UserIoError(f"Can't ask a question because {reason}")
         _report_skipped_question(
@@ -1855,7 +1840,7 @@ def _ask(
         )
         return default
 
-    io = _prompt_io(state)
+    io = _prompt_io()
     channel = io.channel
     ctx = channel.make_repr_context()
 
@@ -2101,7 +2086,7 @@ def interactive() -> bool:
 
     """
 
-    return _prompt_state() in (_PromptState.OK, _PromptState.FORCED)
+    return _state().policy.interactive
 
 
 def _console_is_attached():
@@ -2153,7 +2138,7 @@ def wait_for_user(
     if not interactive():
         return
 
-    io = _prompt_io(_prompt_state())
+    io = _prompt_io()
     ctx = io.channel.make_repr_context()
 
     _wait_for_foreground(io)
@@ -2301,7 +2286,7 @@ def edit(
     if not interactive():
         raise UserIoError("Can't run editor in non-interactive environment")
 
-    io = _prompt_io(_prompt_state())
+    io = _prompt_io()
     term = io.term
 
     if editor is None:
@@ -2444,7 +2429,7 @@ def shell(
     if not interactive():
         raise UserIoError("Can't run shell in non-interactive environment")
 
-    io = _prompt_io(_prompt_state())
+    io = _prompt_io()
     term = io.term
 
     if shell is None:
@@ -5312,9 +5297,8 @@ class _Display:
 
     def _should_draw_interactive_tasks(self):
         should_draw_interactive_tasks = (
-            self._term.color_support >= yuio.term.ColorSupport.ANSI
-            and self._term.ostream_is_tty
-            and not yuio.term.detect_ci()
+            self._term.supports_colors
+            and _is_task_terminal(self._term)
             and yuio.term._is_foreground(self._term.ostream)
         )
 

@@ -35,6 +35,7 @@ from yuio import _t
 from .conftest import (
     IOMocker,
     MergedOStreams,
+    PromptState,
     RcCompare,
     _install_io_state,
     _MockedIStream,
@@ -43,6 +44,7 @@ from .conftest import (
     clean_child_env,
     make_palette,
     make_term,
+    pin_prompt_state,
     run_isolated_snippet,
 )
 
@@ -51,10 +53,8 @@ _PALETTE = make_palette()
 InstallOutput = _t.Callable[..., yuio.io._IoState]
 
 
-def _pin_prompt_state(
-    monkeypatch: pytest.MonkeyPatch, prompt_state: yuio.io._PromptState
-):
-    monkeypatch.setattr(yuio.io._state(), "_prompt_state", prompt_state)
+def _pin_prompt_state(monkeypatch: pytest.MonkeyPatch, prompt_state: PromptState):
+    pin_prompt_state(yuio.io._state(), prompt_state, monkeypatch.setattr)
 
 
 @pytest.mark.usefixtures("fresh_output_layer")
@@ -647,6 +647,60 @@ class TestThemeAdaptation:
         yuio.io.setup(color=False, wrap_stdio=False)
         assert self.queries == []
 
+    def test_the_terminal_asked_is_the_one_messages_go_to(self):
+        self._redirect()
+
+        yuio.io.setup(color=True, wrap_stdio=False)
+        assert self.queries == [yuio.io.get_term()]
+
+    def test_in_ci_nothing_is_queried(self, monkeypatch: pytest.MonkeyPatch):
+        self._redirect()
+
+        monkeypatch.setenv("GITHUB_ACTIONS", "true")
+        monkeypatch.setattr(yuio.term, "_IN_CI", None)
+        yuio.io.setup(color=True, wrap_stdio=False)
+        assert self.queries == []
+
+    def test_with_stdin_redirected_nothing_is_queried(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        self._redirect()
+
+        monkeypatch.setattr("sys.stdin", io.StringIO())
+        yuio.io.setup(color=True, wrap_stdio=False)
+        assert self.queries == []
+
+    def test_with_interactivity_turned_off_nothing_is_queried(self):
+        self._redirect()
+
+        yuio.io.setup(color=True, interactive=False, wrap_stdio=False)
+        assert self.queries == []
+
+    def test_forced_interactivity_still_queries_a_terminal(self):
+        self._redirect()
+
+        yuio.io.setup(color=True, interactive=True, wrap_stdio=False)
+        assert len(self.queries) == 1
+
+    def test_forced_interactivity_does_not_query_past_a_redirected_stdin(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        self._redirect()
+
+        monkeypatch.setattr("sys.stdin", io.StringIO())
+        yuio.io.setup(color=True, interactive=True, wrap_stdio=False)
+        assert self.queries == []
+
+    def test_a_changed_interactive_setting_asks_again(self):
+        self._redirect()
+
+        theme = self.Marking()
+        theme.calls.clear()
+        yuio.io.setup(theme=theme, color=True, interactive=False, wrap_stdio=False)
+        yuio.io.setup(interactive=None, wrap_stdio=False)
+
+        assert [palette for _, palette in theme.calls][::2] == [None, _PALETTE]
+
     def test_two_threads_touching_the_channels_both_see_adapted_themes(self):
         self._redirect()
 
@@ -691,7 +745,7 @@ class TestThemeAdaptation:
         theme.calls.clear()
         yuio.io._configure(theme=theme, color=yuio.MISSING, interactive=yuio.MISSING)
         yuio.io._state()._themes_adapted = False
-        yuio.io._state()._prompt_state = yuio.io._PromptState.INPUT_NOT_A_TERMINAL
+        pin_prompt_state(yuio.io._state(), PromptState.INPUT_NOT_A_TERMINAL)
 
         assert yuio.io.ask("Q?", default="d") == "d"
         assert getattr(yuio.io.stderr.theme, "marked", False)
@@ -2249,8 +2303,8 @@ class TestForcedInteractiveDestination(_SeparateDestinations):
     # handing out `ostream`/`istream`.
 
     @pytest.fixture
-    def prompt_state(self) -> yuio.io._PromptState:
-        return yuio.io._PromptState.FORCED
+    def prompt_state(self) -> PromptState:
+        return PromptState.FORCED
 
     def test_a_question_and_its_record_go_to_the_terminal_device(
         self,
@@ -2437,8 +2491,8 @@ class _ADestinationThatCannotBeWritten(_SeparateDestinations):
 
 class TestAReportThatCannotBePlaced(_ADestinationThatCannotBeWritten):
     @pytest.fixture
-    def prompt_state(self) -> yuio.io._PromptState:
-        return yuio.io._PromptState.IN_CI
+    def prompt_state(self) -> PromptState:
+        return PromptState.IN_CI
 
     def test_a_skipped_question_still_returns_its_value(
         self,
@@ -2492,24 +2546,20 @@ class _UnmaskedSecret(yuio.parse.Str):
 # Every gate but the default channel's own (`INPUT_NOT_A_TERMINAL`, pinned by the
 # class below), with the reason the report names for it.
 _SKIP_REASONS = [
+    pytest.param(PromptState.DISABLED, "interactive mode is turned off", id="disabled"),
+    pytest.param(PromptState.NO_CONSOLE, "no console is attached", id="no-console"),
     pytest.param(
-        yuio.io._PromptState.DISABLED, "interactive mode is turned off", id="disabled"
-    ),
-    pytest.param(
-        yuio.io._PromptState.NO_CONSOLE, "no console is attached", id="no-console"
-    ),
-    pytest.param(
-        yuio.io._PromptState.IN_CI,
+        PromptState.IN_CI,
         "a continuous integration environment was detected",
         id="ci",
     ),
     pytest.param(
-        yuio.io._PromptState.OUTPUT_NOT_A_TERMINAL,
+        PromptState.OUTPUT_NOT_A_TERMINAL,
         "the output stream is not a terminal",
         id="output-not-a-terminal",
     ),
     pytest.param(
-        yuio.io._PromptState.SPLIT_DEVICE,
+        PromptState.SPLIT_DEVICE,
         "the input and the output streams are different devices",
         id="split-device",
     ),
@@ -2526,8 +2576,8 @@ class TestSkippedQuestionReport(_SeparateDestinations):
         return make_term(default_ostream, default_istream, **_NOT_A_TERMINAL)
 
     @pytest.fixture
-    def prompt_state(self) -> yuio.io._PromptState:
-        return yuio.io._PromptState.INPUT_NOT_A_TERMINAL
+    def prompt_state(self) -> PromptState:
+        return PromptState.INPUT_NOT_A_TERMINAL
 
     @pytest.fixture
     def default_istream(self) -> _t.TextIO:
@@ -2550,7 +2600,7 @@ class TestSkippedQuestionReport(_SeparateDestinations):
     @staticmethod
     def _let_the_question_through(monkeypatch: pytest.MonkeyPatch):
         # Past the gate, so the end-of-input report site is reached.
-        _pin_prompt_state(monkeypatch, yuio.io._PromptState.OK)
+        _pin_prompt_state(monkeypatch, PromptState.OK)
 
     def test_the_report_goes_to_the_destination_the_question_would_have_used(
         self,
@@ -2596,7 +2646,7 @@ class TestSkippedQuestionReport(_SeparateDestinations):
     @pytest.mark.parametrize(("state", "reason"), _SKIP_REASONS)
     def test_the_report_names_the_question_and_the_reason(
         self,
-        state: yuio.io._PromptState,
+        state: PromptState,
         reason: str,
         default_ostream: io.StringIO,
         monkeypatch: pytest.MonkeyPatch,
@@ -2612,7 +2662,7 @@ class TestSkippedQuestionReport(_SeparateDestinations):
 
     @pytest.mark.parametrize(("state", "reason"), _SKIP_REASONS)
     def test_a_question_that_fails_names_the_condition_that_shut_the_gate(
-        self, state: yuio.io._PromptState, reason: str, monkeypatch: pytest.MonkeyPatch
+        self, state: PromptState, reason: str, monkeypatch: pytest.MonkeyPatch
     ):
         _pin_prompt_state(monkeypatch, state)
 
@@ -2623,7 +2673,7 @@ class TestSkippedQuestionReport(_SeparateDestinations):
         self, default_ostream: io.StringIO, monkeypatch: pytest.MonkeyPatch
     ):
         # The whole report is 91 characters wide.
-        _pin_prompt_state(monkeypatch, yuio.io._PromptState.IN_CI)
+        _pin_prompt_state(monkeypatch, PromptState.IN_CI)
 
         yuio.io.ask("Region?", default="us-east")
 
@@ -2669,7 +2719,7 @@ class TestSkippedQuestionReport(_SeparateDestinations):
     def test_a_secret_questions_report_omits_the_value(
         self, default_ostream: io.StringIO, monkeypatch: pytest.MonkeyPatch
     ):
-        _pin_prompt_state(monkeypatch, yuio.io._PromptState.IN_CI)
+        _pin_prompt_state(monkeypatch, PromptState.IN_CI)
 
         yuio.io.ask("Token?", parser=_UnmaskedSecret(), default="s3cret")
 
@@ -2713,8 +2763,8 @@ class TestTheSkipReportUnderASuspension(_SeparateDestinations):
         )
 
     @pytest.fixture
-    def prompt_state(self) -> yuio.io._PromptState:
-        return yuio.io._PromptState.INPUT_NOT_A_TERMINAL
+    def prompt_state(self) -> PromptState:
+        return PromptState.INPUT_NOT_A_TERMINAL
 
     @pytest.fixture
     def width(self) -> int:
@@ -2741,7 +2791,7 @@ class TestTheSkipReportUnderASuspension(_SeparateDestinations):
     def test_an_end_of_input_report_is_not_held_by_the_suspension(
         self, default_ostream: io.StringIO, monkeypatch: pytest.MonkeyPatch
     ):
-        _pin_prompt_state(monkeypatch, yuio.io._PromptState.OK)
+        _pin_prompt_state(monkeypatch, PromptState.OK)
 
         with yuio.io.SuspendOutput():
             yuio.io.ask("Region?", default="us-east")
@@ -2751,8 +2801,8 @@ class TestTheSkipReportUnderASuspension(_SeparateDestinations):
 
 class TestTheSkipReportIsPaintedAsAWarning(_SeparateDestinations):
     @pytest.fixture
-    def prompt_state(self) -> yuio.io._PromptState:
-        return yuio.io._PromptState.INPUT_NOT_A_TERMINAL
+    def prompt_state(self) -> PromptState:
+        return PromptState.INPUT_NOT_A_TERMINAL
 
     @pytest.mark.parametrize(
         "parser",
@@ -2778,7 +2828,7 @@ class TestWhichConditionTheReportNames(_SeparateDestinations):
         return make_term(default_ostream, default_istream, **_NOT_A_TERMINAL)
 
     @pytest.fixture
-    def prompt_state(self) -> yuio.io._PromptState | None:
+    def prompt_state(self) -> PromptState | None:
         # Worked out from the streams each test installs.
         return None
 
@@ -3433,7 +3483,7 @@ def _install_run(
 
 class TestInteractive:
     @pytest.fixture
-    def prompt_state(self) -> yuio.io._PromptState | None:
+    def prompt_state(self) -> PromptState | None:
         return None
 
     @pytest.mark.parametrize(
@@ -4656,7 +4706,7 @@ class TestPromptStyleLadder:
     def test_a_destination_that_is_not_a_terminal_is_not_asked_at_all(
         self, monkeypatch: pytest.MonkeyPatch
     ):
-        _pin_prompt_state(monkeypatch, yuio.io._PromptState.OUTPUT_NOT_A_TERMINAL)
+        _pin_prompt_state(monkeypatch, PromptState.OUTPUT_NOT_A_TERMINAL)
 
         assert (
             yuio.io.ask(
@@ -5080,8 +5130,8 @@ class TestAskWhereNobodyIsWatching:
         return make_term(ostream, istream, color_support=yuio.term.ColorSupport.NONE)
 
     @pytest.fixture
-    def prompt_state(self) -> yuio.io._PromptState:
-        return yuio.io._PromptState.INPUT_NOT_A_TERMINAL
+    def prompt_state(self) -> PromptState:
+        return PromptState.INPUT_NOT_A_TERMINAL
 
     @pytest.fixture
     def answers(self, term_device: int) -> io.StringIO:
@@ -5331,8 +5381,8 @@ class TestAskWithRedirectedDestination(_SeparateDestinations):
         return make_term(default_ostream, default_istream, **_REDIRECTED_OUTPUT)
 
     @pytest.fixture
-    def prompt_state(self) -> yuio.io._PromptState:
-        return yuio.io._PromptState.OUTPUT_NOT_A_TERMINAL
+    def prompt_state(self) -> PromptState:
+        return PromptState.OUTPUT_NOT_A_TERMINAL
 
     @pytest.fixture
     def width(self) -> int:
@@ -5361,8 +5411,8 @@ class TestForcedAskWithRedirectedDestination(_SeparateDestinations):
         return make_term(default_ostream, default_istream, **_REDIRECTED_OUTPUT)
 
     @pytest.fixture
-    def prompt_state(self) -> yuio.io._PromptState:
-        return yuio.io._PromptState.FORCED
+    def prompt_state(self) -> PromptState:
+        return PromptState.FORCED
 
     @pytest.fixture
     def width(self) -> int:
@@ -5507,7 +5557,7 @@ class _ForcedPromptWithNoTerminalToMoveTo(_BackgroundedPrompt):
     def forced_with_no_terminal_to_move_to(
         self, pauses: list[tuple[str, str]], monkeypatch: pytest.MonkeyPatch
     ):
-        _pin_prompt_state(monkeypatch, yuio.io._PromptState.FORCED)
+        _pin_prompt_state(monkeypatch, PromptState.FORCED)
         # No input side, so `yuio.term.get_tty` declines.
         monkeypatch.setattr("yuio.term._TTY_ISTREAM", None)
 
@@ -5811,6 +5861,102 @@ def _run_as_a_job(
         b"".join(output_shown).decode("utf-8", errors="replace"),
         b"".join(input_shown).decode("utf-8", errors="replace"),
     )
+
+
+# Runs a script with a pseudo-terminal as its controlling terminal and all three
+# standard streams, answers the colour query the way a terminal would, and
+# prints what the terminal was sent.
+_TERMINAL_EMULATOR = r"""
+import os
+import pty
+import sys
+
+script, stdin_path = sys.argv[1:]
+
+reply = (
+    "\x1b]10;rgb:bfbf/bfbf/bfbf\x1b\\"
+    + "\x1b]11;rgb:0000/0000/0000\x1b\\"
+    + "".join(f"\x1b]4;{i};rgb:8080/8080/8080\x1b\\" for i in range(16))
+    + "\x1b[?c"
+).encode()
+
+pid, terminal = pty.fork()
+if pid == 0:
+    if stdin_path != "-":
+        os.dup2(os.open(stdin_path, os.O_RDONLY), 0)
+    os.execv(sys.executable, [sys.executable, script])
+
+shown = b""
+answered = False
+while True:
+    try:
+        chunk = os.read(terminal, 4096)
+    except OSError:
+        break
+    if not chunk:
+        break
+    shown += chunk
+    if not answered and b"\x1b[c" in shown:
+        os.write(terminal, reply)
+        answered = True
+os.waitpid(pid, 0)
+sys.stdout.buffer.write(shown)
+"""
+
+_REPORT_THE_PALETTE = """
+import yuio.io
+import yuio.theme
+
+seen = []
+
+
+class Recording(yuio.theme.Theme):
+    def for_term(self, term, palette, /):
+        seen.append(palette)
+        return super().for_term(term, palette)
+
+
+yuio.io.setup(theme=Recording())
+with open("result", "w") as result:
+    result.write("palette" if seen[0] is not None else "no palette")
+"""
+
+
+@pytest.mark.linux
+@pytest.mark.darwin
+class TestThePaletteOnARealTerminal:
+    @staticmethod
+    def _run(tmp_path: pathlib.Path, *, stdin: str = "-") -> tuple[str, bytes]:
+        (tmp_path / "emulator.py").write_text(_TERMINAL_EMULATOR, encoding="utf-8")
+        (tmp_path / "script.py").write_text(_REPORT_THE_PALETTE, encoding="utf-8")
+        env = clean_child_env({"TERM": "xterm-256color"})
+        for name in ("NO_COLOR", "FORCE_NO_COLOR", "YUIO_DISABLE_OSC_QUERIES"):
+            env.pop(name, None)
+        proc = subprocess.run(
+            [sys.executable, "emulator.py", "script.py", stdin],
+            cwd=tmp_path,
+            env=env,
+            capture_output=True,
+            timeout=60,
+        )
+        assert proc.returncode == 0, proc.stderr
+        return (tmp_path / "result").read_text(encoding="utf-8"), proc.stdout
+
+    def test_a_program_on_a_terminal_gets_the_terminals_palette(
+        self, tmp_path: pathlib.Path
+    ):
+        result, shown = self._run(tmp_path)
+
+        assert b"\x1b]11;?" in shown
+        assert result == "palette"
+
+    def test_a_program_with_redirected_input_does_not_ask(self, tmp_path: pathlib.Path):
+        (tmp_path / "answers").write_text("", encoding="utf-8")
+
+        result, shown = self._run(tmp_path, stdin="answers")
+
+        assert b"\x1b]" not in shown
+        assert result == "no palette"
 
 
 @pytest.mark.linux
@@ -6265,8 +6411,8 @@ class TestWaitForUserNoColor:
 
 class TestWaitForUserWhereNobodyIsWatching:
     @pytest.fixture
-    def prompt_state(self) -> yuio.io._PromptState:
-        return yuio.io._PromptState.INPUT_NOT_A_TERMINAL
+    def prompt_state(self) -> PromptState:
+        return PromptState.INPUT_NOT_A_TERMINAL
 
     def test_wait(self, io_mocker: IOMocker, ostream: io.StringIO):
         io_mocker.expect_screen([])
@@ -6574,8 +6720,8 @@ class TestChildWithNonDescriptorFileno(_StreamsWithoutDescriptors):
 @pytest.mark.parametrize(("detector", "launch_child"), _CHILD_LAUNCHES)
 class TestChildProcessWhereNobodyIsWatching:
     @pytest.fixture
-    def prompt_state(self) -> yuio.io._PromptState:
-        return yuio.io._PromptState.INPUT_NOT_A_TERMINAL
+    def prompt_state(self) -> PromptState:
+        return PromptState.INPUT_NOT_A_TERMINAL
 
     def test_the_child_is_not_launched(
         self,
@@ -9497,7 +9643,7 @@ class TestProgressFollowsDefaultChannel:
         monkeypatch.setattr("yuio.term._TTY_ISTREAM", tty_istream)
         redirected = self._redirected_stream()
         renders = progress(stderr=redirected).renders
-        _pin_prompt_state(monkeypatch, yuio.io._PromptState.FORCED)
+        _pin_prompt_state(monkeypatch, PromptState.FORCED)
 
         with yuio.io.Task("Fetching"):
             answer = yuio.io.ask("Which region")

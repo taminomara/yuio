@@ -17,7 +17,7 @@ if sys.version_info >= (3, 14):
     _sybil_monkeypatch = pytest.MonkeyPatch()
 
     def _setup(*_args, **_kwargs):
-        from test.conftest import _install_io_state
+        from test.conftest import PromptState, _install_io_state, pin_prompt_state
 
         assert yuio.io._STATE is None, "previous test didn't clean up"
 
@@ -36,7 +36,7 @@ if sys.version_info >= (3, 14):
             color=False,
         )
         # Pinned so examples behave the same under capture and `pytest -s`.
-        state._prompt_state = yuio.io._PromptState.INPUT_NOT_A_TERMINAL
+        pin_prompt_state(state, PromptState.INPUT_NOT_A_TERMINAL)
 
     def _teardown(*_args, **_kwargs):
         from test.conftest import _reset_terminal_resolution

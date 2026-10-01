@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import contextlib
 import dataclasses
+import enum
 import io
 import json
 import os
@@ -252,11 +253,43 @@ def enable_bg_updates() -> bool:
     return False
 
 
+class PromptState(enum.Enum):
+    # What a test pins in place of the io state's own detection: an
+    # `interactive` setting, or the first check the terminal fails.
+    OK = enum.auto()
+    FORCED = enum.auto()
+    DISABLED = "interactive mode is turned off"
+    NO_CONSOLE = "no console is attached"
+    IN_CI = "a continuous integration environment was detected"
+    INPUT_NOT_A_TERMINAL = "the input stream is not a terminal"
+    OUTPUT_NOT_A_TERMINAL = "the output stream is not a terminal"
+    SPLIT_DEVICE = "the input and the output streams are different devices"
+
+
+def pin_prompt_state(
+    state: yuio.io._IoState,
+    prompt_state: PromptState,
+    setattr: _t.Callable[[object, str, object], None] = setattr,
+):
+    interactive = prompt_state in (PromptState.OK, PromptState.FORCED)
+    if prompt_state in (PromptState.FORCED, PromptState.DISABLED):
+        setattr(state, "interactive", interactive)
+    setattr(
+        state,
+        "_policy",
+        yuio.io._TerminalPolicy(
+            interactive=interactive,
+            skip_reason=None if interactive else prompt_state.value,
+            may_query_palette=False,
+        ),
+    )
+
+
 @pytest.fixture
-def prompt_state() -> yuio.io._PromptState | None:
+def prompt_state() -> PromptState | None:
     # `None` leaves it unresolved, so `yuio.io.interactive` detects it from the
     # installed streams.
-    return yuio.io._PromptState.OK
+    return PromptState.OK
 
 
 @pytest.fixture
@@ -281,7 +314,7 @@ def install_output(
     stdout: io.StringIO,
     stderr: io.StringIO,
     enable_bg_updates: bool,
-    prompt_state: yuio.io._PromptState | None,
+    prompt_state: PromptState | None,
     monkeypatch: pytest.MonkeyPatch,
 ) -> _t.Iterator[_t.Callable[..., yuio.io._IoState]]:
     # Replaces the io state for the rest of the test; stops what it built.
@@ -309,7 +342,8 @@ def install_output(
             interactive=interactive,
             tty_color=tty_color,
         )
-        state._prompt_state = prompt_state
+        if prompt_state is not None:
+            pin_prompt_state(state, prompt_state)
         built.append(state)
         return state
 
@@ -398,7 +432,7 @@ def setup_io(
     height: int,
     stderr: io.StringIO,
     stdout: io.StringIO,
-    prompt_state: yuio.io._PromptState | None,
+    prompt_state: PromptState | None,
 ):
     if request.node.get_closest_marker("no_io_setup") is not None:
         yield
@@ -442,7 +476,8 @@ def setup_io(
             stderr=stderr,
             enable_bg_updates=enable_bg_updates,
         )
-        state._prompt_state = prompt_state
+        if prompt_state is not None:
+            pin_prompt_state(state, prompt_state)
 
         yuio.term._IN_CI = None
 

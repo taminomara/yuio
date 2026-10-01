@@ -25,10 +25,11 @@ and run `poe lint` to replace:
   longer lives on `Term`, and `yuio.term.query_terminal_palette(term)` asks a
   terminal for it. Yuio adapts the theme when the theme or the color setting
   changes — inside `setup()`, or on the first use of `yuio.io.stderr`/`stdout` —
-  and asks the controlling terminal for its colors when the color setting
-  changes and stderr is that terminal; a channel over any other stream gets no
-  palette, and under `prog 2>log` nothing is queried. `get_theme()` returns the
-  theme adapted for stderr.
+  and asks the terminal behind stderr for its colors when the run is
+  interactive, that is, stderr and stdin are one terminal, outside CI, and
+  `--no-interactive` isn't given; a channel over any other stream gets no
+  palette, and under `prog 2>log` or `prog <file` nothing is queried.
+  `get_theme()` returns the theme adapted for stderr.
 - 💥 `NO_COLOR`, `FORCE_NO_COLOR`, `FORCE_COLOR`, `YUIO_FORCE_FULL_TERM_SUPPORT`
   and `--color` now apply only to the program's own standard streams and to
   `yuio.term.get_tty()`. A terminal you build with
@@ -606,9 +607,11 @@ main.theme = MyTheme()
 `for_term` must return a copy; `super().for_term(...)` gives you one, and
 `Theme.copy()` makes one on its own. `palette` is a `yuio.term.TerminalPalette`
 — the old `yuio.term.TerminalTheme`, no longer an attribute of `Term` — or
-`None` when the destination reported no colors. Yuio asks the controlling
-terminal for its palette once per `yuio.io.setup()`, and only when the error
-stream is that terminal, so under `prog 2>log` every `for_term` gets `None`;
+`None` when the destination reported no colors. Yuio asks the terminal behind
+the error stream for its palette, and only when the run is interactive (the
+error stream and the input stream are one terminal, outside CI, without
+`--no-interactive`), so under `prog 2>log` or `prog <file` every `for_term`
+gets `None`;
 `yuio.term.query_terminal_palette(term)` asks a terminal of your own.
 
 `yuio.io.get_theme()` returns the copy adapted for the error stream, not the

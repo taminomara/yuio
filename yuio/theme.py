@@ -943,8 +943,9 @@ class Theme(metaclass=_ThemeMeta):
         :param term:
             destination the theme is for.
         :param palette:
-            colors the terminal reported, if it is the controlling terminal
-            and it answered; see :func:`yuio.term.query_terminal_palette`.
+            colors the terminal reported, if it was asked and it answered;
+            see :func:`yuio.io.setup` and
+            :func:`yuio.term.query_terminal_palette`.
 
         """
 
