@@ -297,6 +297,67 @@ class TestSetup:
         assert yuio.io.orig_stdout() is ostream
         assert yuio.io.orig_stderr() is ostream
 
+    def test_a_task_without_setup_wraps_the_streams(
+        self, monkeypatch: pytest.MonkeyPatch, ostream
+    ):
+        monkeypatch.setattr("sys.stdout", ostream)
+        monkeypatch.setattr("sys.stderr", ostream)
+
+        with yuio.io.Task("Task"):
+            assert yuio.io.streams_wrapped()
+            assert getattr(sys.stdout, "_wrapped") is ostream
+            assert getattr(sys.stderr, "_wrapped") is ostream
+
+    def test_a_message_on_the_terminal_without_setup_wraps_the_streams(
+        self, monkeypatch: pytest.MonkeyPatch, ostream
+    ):
+        monkeypatch.setattr("sys.stdout", ostream)
+        monkeypatch.setattr("sys.stderr", ostream)
+
+        yuio.io.info("meow")
+
+        assert yuio.io.streams_wrapped()
+        assert getattr(sys.stdout, "_wrapped") is ostream
+
+    def test_setup_leaves_the_streams_as_they_are_unless_told(
+        self, monkeypatch: pytest.MonkeyPatch, ostream
+    ):
+        monkeypatch.setattr("sys.stdout", ostream)
+        monkeypatch.setattr("sys.stderr", ostream)
+
+        # The first one builds the task display, which wraps.
+        yuio.io.setup()
+        assert yuio.io.streams_wrapped()
+
+        yuio.io.setup()
+        assert yuio.io.streams_wrapped()
+
+        yuio.io.restore_streams()
+        yuio.io.setup()
+        assert not yuio.io.streams_wrapped()
+        assert sys.stdout is ostream
+
+    def test_setup_wraps_and_unwraps_when_told(
+        self, monkeypatch: pytest.MonkeyPatch, ostream
+    ):
+        monkeypatch.setattr("sys.stdout", ostream)
+        monkeypatch.setattr("sys.stderr", ostream)
+
+        yuio.io.setup(wrap_stdio=True)
+        assert yuio.io.streams_wrapped()
+
+        yuio.io.setup(wrap_stdio=False)
+        assert not yuio.io.streams_wrapped()
+        assert sys.stdout is ostream
+        assert sys.stderr is ostream
+
+        # Unwrapped by request stays unwrapped.
+        with yuio.io.Task("Task"):
+            assert not yuio.io.streams_wrapped()
+
+        yuio.io.setup(wrap_stdio=True)
+        assert getattr(sys.stdout, "_wrapped") is ostream
+
     def test_no_wrap_streams_on_a_cold_process(
         self, monkeypatch: pytest.MonkeyPatch, ostream
     ):
@@ -1351,19 +1412,23 @@ _TAKEOVER_SNIPPET = textwrap.dedent("""
 """)
 
 
-class TestWrappingIsSetupsJob:
-    def test_only_an_explicit_setup_takes_over_the_programs_streams(
-        self, tmp_path: pathlib.Path
+class TestWhoWrapsTheStreams:
+    @pytest.mark.parametrize(
+        ("setup", "wrapped"),
+        [
+            ("", True),
+            ("yuio.io.setup()", True),
+            ("yuio.io.setup(wrap_stdio=False)", False),
+        ],
+        ids=["no-setup", "setup", "setup-declines"],
+    )
+    def test_a_task_takes_over_the_programs_streams_unless_setup_declined(
+        self, setup: str, wrapped: bool, tmp_path: pathlib.Path
     ):
-        explicit = run_isolated_snippet(
-            _TAKEOVER_SNIPPET.format(setup="yuio.io.setup()"), tmp_path
-        )
-        implicit = run_isolated_snippet(_TAKEOVER_SNIPPET.format(setup=""), tmp_path)
+        output = run_isolated_snippet(_TAKEOVER_SNIPPET.format(setup=setup), tmp_path)
 
-        assert "wrapped: True" in explicit
-        assert "landed: True" in explicit
-        assert "wrapped: False" in implicit
-        assert "landed: True" in implicit
+        assert f"wrapped: {wrapped}" in output
+        assert "landed: True" in output
 
 
 class TestDegradedConfiguration:

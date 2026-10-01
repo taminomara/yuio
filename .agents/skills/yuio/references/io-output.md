@@ -297,7 +297,7 @@ widget drivers. It never builds the task display and never queries the terminal.
 `yuio.io.setup` configures the process-wide state:
 
 ```python
-yuio.io.setup(*, theme=None, color=MISSING, interactive=MISSING, wrap_stdio=True) -> None
+yuio.io.setup(*, theme=None, color=MISSING, interactive=MISSING, wrap_stdio=MISSING) -> None
 ```
 
 Every call re-applies what it is given; an omitted setting keeps its previous
@@ -305,7 +305,11 @@ value and `None` returns it to autodetection. `color` takes `True` (at least
 ANSI), `False` (none), a `ColorSupport` or `None`; `interactive` takes
 `True`/`False`/`None` (see io-interaction.md). `sys.stdout`/`sys.stderr` are
 captured on the first use of `yuio.io`; a later `setup` re-resolves colors over
-those same streams.
+those same streams. `wrap_stdio=True` wraps the standard streams that reach the
+task terminal, `False` puts the originals back, and leaving it out keeps them as
+they are. Yuio wraps them on its own the first time it needs the task display
+(a task, a question, a message to the terminal, or the first `setup`), so
+`setup(wrap_stdio=False)` has to be the first call into `yuio.io` to prevent it.
 
 `raw()` on a channel goes `make_repr_context` → `_get_indent` → apply
 `wrap`/`Indent` → `_print`. To redirect a channel's output (e.g. into a rolling

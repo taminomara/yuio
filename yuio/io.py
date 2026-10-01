@@ -826,7 +826,7 @@ def _state() -> _IoState:
     return state
 
 
-def _display() -> _Display:
+def _display(*, wrap_stdio: bool = True) -> _Display:
     with _IO_LOCK:
         state = _state()
         # Reading the theme adapts it. That can log, and a record printed
@@ -834,6 +834,8 @@ def _display() -> _Display:
         theme = state.stderr_theme
         if state.display is None:
             state.display = _Display(state.stderr_term, theme)
+            if wrap_stdio:
+                state.display.wrap_streams()
         return state.display
 
 
@@ -854,7 +856,7 @@ def setup(
     theme: yuio.theme.Theme | None = None,
     color: yuio.term.ColorSupport | bool | None | yuio.Missing = yuio.MISSING,
     interactive: bool | None | yuio.Missing = yuio.MISSING,
-    wrap_stdio: bool = True,
+    wrap_stdio: bool | yuio.Missing = yuio.MISSING,
 ):
     """
     Configure :mod:`yuio.io`: the theme, the color and interactivity settings,
@@ -890,17 +892,20 @@ def setup(
         see :func:`interactive`. :class:`yuio.app.App` passes
         :flag:`--interactive`.
     :param wrap_stdio:
-        if set to :data:`True`, wraps the standard streams that go to the
-        terminal that tasks are drawn on, so that they don't interfere with
-        Yuio's progress bars and widgets; see :func:`wrap_streams`.
+        :data:`True` wraps the standard streams that go to the terminal that
+        tasks are drawn on, so that they don't interfere with Yuio's progress
+        bars and widgets; see :func:`wrap_streams`. :data:`False` puts the
+        originals back, as :func:`restore_streams` does.
 
-        If :data:`False`, the streams are left as they are: unwrapped if this
-        call builds the state, otherwise in whatever state an earlier use of
-        :mod:`yuio.io` left them in. Use :func:`restore_streams` to put
-        the originals back. A :func:`print` to an unwrapped stream, or
-        a :class:`MessageChannel` built over one, writes straight through:
-        it isn't sequenced against the task display, and :class:`SuspendOutput`
-        doesn't hold it.
+        If not given, the streams are left as they are. Yuio wraps them on its
+        own the first time it needs the task display: for a task, a question,
+        or a message that goes to the terminal. This call needs it too, so
+        the first use of :mod:`yuio.io` wraps the streams unless it is
+        a ``setup(wrap_stdio=False)``.
+
+        A :func:`print` to an unwrapped stream, or a :class:`MessageChannel`
+        built over one, writes straight through: it isn't sequenced against
+        the task display, and :class:`SuspendOutput` doesn't hold it.
 
         .. note::
 
@@ -934,11 +939,13 @@ def setup(
     # needs them; `setup` does both now. The display installs no `SIGCONT`
     # handler and starts no refresh thread on its own either, and `setup`
     # usually runs on the main thread, the only one `signal.signal` accepts.
-    display = _display()
+    display = _display(wrap_stdio=wrap_stdio is not False)
     display.ensure_bg_updates()
 
-    if wrap_stdio:
+    if wrap_stdio is True:
         display.wrap_streams()
+    elif wrap_stdio is False:
+        display.restore_streams()
 
 
 def get_theme() -> yuio.theme.Theme:
@@ -979,6 +986,10 @@ def wrap_streams():
     so that they honor Yuio tasks and widgets. A standard stream that goes
     elsewhere is left alone. If streams are already wrapped, this function has
     no effect.
+
+    Yuio does this on its own the first time it needs the task display, see
+    :func:`setup`; call it to wrap the streams again after
+    :func:`restore_streams`.
 
     A :func:`print` to an unwrapped stream, or a :class:`MessageChannel` built
     over one, writes straight through: it isn't sequenced against the task

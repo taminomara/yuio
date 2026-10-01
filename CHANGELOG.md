@@ -42,9 +42,9 @@ and run `poe lint` to replace:
   `color=` and `interactive=` and re-applies them on every call, so
   `prog --no-color` prints plain text from the moment `App.run` starts even if
   something was printed at import time. Touching `yuio.io.stderr`, a channel,
-  `get_theme()` or `get_term()` no longer wraps the standard streams: only
-  `yuio.io.setup()` and `yuio.io.wrap_streams()` wrap them. `get_term()` never
-  opens the controlling terminal either.
+  `get_theme()` or `get_term()` no longer wraps the standard streams; they are
+  wrapped when Yuio first needs its task display. `get_term()` never opens the
+  controlling terminal either.
   `yuio.term.get_interactive_term_from_streams(ostream, istream)` builds a
   terminal over a pair of streams; `get_term_from_stream` takes one stream.
 - 💥 The command-line scan that resolves colors before argument parsing accepts
@@ -165,17 +165,22 @@ and run `poe lint` to replace:
   changes meaning: it now applies `X` when the run is not interactive and offers
   nothing at the prompt.** Rename it to `default_interactive=X` to keep the
   prompt behavior, or pass both. `yuio.io.wait_for_user` is unaffected.
-- 💥 The standard streams are wrapped by `yuio.io.setup()` and by
-  `yuio.io.wrap_streams()`, and by nothing else: a message, a task, a question,
-  a channel, `yuio.io.get_theme()` or `yuio.io.get_term()` leaves them alone,
-  and a program that never calls either keeps its own streams. Importing
-  `yuio.io` still wraps nothing. `sys.stdout` and `sys.stderr` are captured on
-  the first use of `yuio.io`, though, so anything of your own that wraps or
-  replaces them (colorama, a capture harness, a logging shim) has to go in
-  before that first call, not only before `yuio.io.setup()`. Pass
-  `wrap_stdio=False` to `yuio.io.setup()` to configure Yuio without wrapping.
-  `yuio.io.orig_stdout` and `yuio.io.orig_stderr` return the originals, and
-  `yuio.io.restore_streams()` puts them back.
+- 💥 The standard streams are wrapped the first time Yuio needs its task
+  display, not on the first touch of `yuio.io`: at `yuio.io.setup()` or
+  `yuio.io.wrap_streams()`, or at the first task, question,
+  `yuio.io.SuspendOutput`, or message that goes to the terminal that tasks are
+  drawn on. A channel of your own, `yuio.io.get_theme()`, `yuio.io.get_term()`
+  and a message to a redirected stream leave them alone, and importing
+  `yuio.io` still wraps nothing. `yuio.io.setup(wrap_stdio=)` is three-way:
+  `True` wraps, `False` puts the originals back, and leaving it out keeps the
+  streams as they are, so a later `setup(theme=...)` no longer re-wraps streams
+  you restored. To keep Yuio from wrapping them at all, make
+  `yuio.io.setup(wrap_stdio=False)` the first call into `yuio.io`.
+  `sys.stdout` and `sys.stderr` are captured on the first use of `yuio.io`, so
+  anything of your own that wraps or replaces them (colorama, a capture
+  harness, a logging shim) has to go in before that first call, not only before
+  `yuio.io.setup()`. `yuio.io.orig_stdout` and `yuio.io.orig_stderr` return the
+  originals, and `yuio.io.restore_streams()` puts them back.
 - 💥 `yuio.term.Term` now describes only the output side of a terminal
   (`ostream`, `color_support`, `ostream_is_tty`, `is_unicode`). The input side
   lives on the new `yuio.term.InteractiveTerm` (`istream`, `istream_is_tty`,
@@ -764,31 +769,31 @@ reach the terminal rather than the stream you redirected. Under `prog 2>log`
 there is no child at all unless you pass `--interactive`.
 
 **The standard streams are captured on the first touch of `yuio.io`, and wrapped
-only by `setup`.**
+when the task display is first needed.**
 
 Yuio captures `sys.stdout` and `sys.stderr` and binds the built-in channels to
 them on the first use of `yuio.io`: at `yuio.io.setup()` if you call it first,
 otherwise at the first message, task, or question. Importing `yuio.io` captures
 nothing.
 
-Wrapping the ones that reach the terminal it draws tasks on is a separate step,
-and `yuio.io.setup()` and `yuio.io.wrap_streams()` are the only things that do
-it. A program that never calls either keeps its own streams, whatever it prints.
-`wrap_stdio` says whether `setup` wraps them:
+Wrapping the ones that reach the terminal it draws tasks on is a separate step.
+It happens the first time Yuio needs its task display: at `yuio.io.setup()` or
+`yuio.io.wrap_streams()`, or at the first task, question, or message that goes
+to that terminal. A program that only prints to redirected streams, builds
+channels of its own, or reads `yuio.io.get_theme()` keeps its own streams.
+`wrap_stdio` tells `setup` what to do with them; leave it out to keep them as
+they are:
 
 ```python
-yuio.io.setup(wrap_stdio=False) # configure yuio, leave the streams alone
+yuio.io.setup(wrap_stdio=False) # configure yuio, put the original streams back
+yuio.io.setup(wrap_stdio=True)  # wrap them (again)
+yuio.io.setup(theme=MyTheme())  # leave them as they are
 ```
 
-It also says whether to wrap them again, after restoring the originals:
-
-```python
-yuio.io.restore_streams()      # put the originals back
-yuio.io.setup(wrap_stdio=True) # wrap them again
-```
-
-Use `yuio.io.orig_stdout()` and `yuio.io.orig_stderr()` for the originals, or
-`yuio.io.restore_streams()` to unwrap them for good.
+To keep Yuio from wrapping the streams at all, make
+`yuio.io.setup(wrap_stdio=False)` the first call into `yuio.io`. Use
+`yuio.io.orig_stdout()` and `yuio.io.orig_stderr()` for the originals, or
+`yuio.io.restore_streams()` to unwrap them.
 
 Reassigning `sys.stdout` or `sys.stderr` after the capture does not move the
 default channel, and a later `yuio.io.setup()` does not re-capture them. A
