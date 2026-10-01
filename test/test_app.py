@@ -9,6 +9,7 @@ import yuio.app
 import yuio.color
 import yuio.config
 import yuio.doc
+import yuio.io
 import yuio.term
 from yuio.app import App, CommandInfo, app, field, inline, positional
 
@@ -793,8 +794,28 @@ class TestColorFlag:
             main.run([f"--color={value}"])
         assert exc_info.value.code == 0
 
+    def test_no_color_reaches_the_terminal_messages_go_to(self):
+        @app
+        def main():
+            pass
+
+        assert yuio.io.get_term().supports_colors
+        with pytest.raises(SystemExit):
+            main.run(["--no-color"])
+        assert not yuio.io.get_term().supports_colors
+
 
 class TestInteractiveFlag:
+    def test_no_interactive_turns_questions_off(self):
+        @app
+        def main():
+            pass
+
+        assert yuio.io.interactive()
+        with pytest.raises(SystemExit):
+            main.run(["--no-interactive"])
+        assert not yuio.io.interactive()
+
     # `ansi-256` is a color value, not an interactive one.
     def test_color_level_is_reported(self):
         @app
