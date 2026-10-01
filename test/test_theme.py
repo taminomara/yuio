@@ -585,6 +585,22 @@ class TestCopyAndForTerm:
         default = yuio.theme.DefaultTheme()
         assert default.for_term(yuio.term.Term(io.StringIO()), None) is not default
 
+    def test_a_for_term_that_returns_the_theme_it_was_called_on_is_rejected(self):
+        class InPlace(yuio.theme.Theme):
+            def for_term(self, term, palette, /):
+                return self
+
+        with pytest.raises(TypeError, match="InPlace.for_term must return a copy"):
+            InPlace().for_term(yuio.term.Term(io.StringIO()), None)
+
+    def test_a_for_term_that_returns_nothing_is_rejected(self):
+        class Forgetful(yuio.theme.Theme):
+            def for_term(self, term, palette, /):
+                super().for_term(term, palette)
+
+        with pytest.raises(TypeError, match="Forgetful.for_term must return a copy"):
+            Forgetful().for_term(yuio.term.Term(io.StringIO()), None)  # type: ignore
+
     def test_a_copy_keeps_its_type(self):
         class MyTheme(yuio.theme.DefaultTheme):
             pass

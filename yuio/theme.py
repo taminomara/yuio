@@ -763,6 +763,11 @@ class _ThemeMeta(type):
                     result = for_term(self, *args, **kwargs)
                 finally:
                     self._Theme__expected_source = prev_expected_source
+                if result is self or not issubclass(type(result), Theme):
+                    raise TypeError(
+                        f"{cls.__name__}.for_term must return a copy of the theme, "
+                        f"such as the result of super().for_term(term, palette)"
+                    )
                 result._Theme__expected_source = prev_expected_source
                 return result
 
