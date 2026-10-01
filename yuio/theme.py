@@ -752,8 +752,7 @@ class _ThemeMeta(type):
 
             setattr(cls, "__init__", _wrapped_init)
 
-        # Patch `for_term` so that colors set inside it record this class, and
-        # so the copy it returns records the caller's class next.
+        # Patch `for_term` so that it handles `__expected_source`.
         if for_term := cls.__dict__.get("for_term", None):
 
             @functools.wraps(for_term)

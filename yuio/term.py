@@ -116,7 +116,6 @@ __all__ = [
 
 T = _t.TypeVar("T")
 
-# Reentrant: enabling VT processing opens the tty, and both take this lock.
 _LOCK = threading.RLock()
 
 # Each `_*_PERFORMED` flag is set after the globals it guards are assigned.
@@ -930,7 +929,10 @@ def _detect_color_support_from_env() -> ColorSupport:
         return detect_ci_color_support()
     elif os.name == "nt":
         return ColorSupport.NONE
-    elif colorterm in ("truecolor", "24bit") or term == "xterm-kitty":
+    elif colorterm in ("truecolor", "24bit") or term in (
+        "xterm-kitty",
+        "xterm-ghostty",
+    ):
         return ColorSupport.ANSI_TRUE
     elif colorterm in ("yes", "true") or "256color" in term or term == "screen":
         if os.name == "posix" and term == "xterm-256color" and shutil.which("wslinfo"):

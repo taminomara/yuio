@@ -321,6 +321,7 @@ class TestTermSplit:
         ({"COLORTERM": "truecolor"}, "posix", False, yuio.color.ColorSupport.ANSI_TRUE),
         ({"COLORTERM": "24bit"}, "posix", False, yuio.color.ColorSupport.ANSI_TRUE),
         ({"TERM": "xterm-kitty"}, "posix", False, yuio.color.ColorSupport.ANSI_TRUE),
+        ({"TERM": "xterm-ghostty"}, "posix", False, yuio.color.ColorSupport.ANSI_TRUE),
         ({"COLORTERM": "yes"}, "posix", False, yuio.color.ColorSupport.ANSI_256),
         ({"TERM": "xterm-256color"}, "posix", False, yuio.color.ColorSupport.ANSI_256),
         ({"TERM": "screen"}, "posix", False, yuio.color.ColorSupport.ANSI_256),

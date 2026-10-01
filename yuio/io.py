@@ -587,10 +587,6 @@ _STATE: _IoState | None = None
 
 @dataclass(eq=False)
 class _IoState:
-    # Everything `yuio.io` knows about the process: the two default terminals,
-    # the settings they were resolved with, the base theme, the four default
-    # channels, and the task display once something printed through it.
-
     stderr_term: yuio.term.InteractiveTerm
     stdout_term: yuio.term.InteractiveTerm
     color: yuio.term.ColorSupport | bool | None
