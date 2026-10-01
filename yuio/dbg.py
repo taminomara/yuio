@@ -329,7 +329,7 @@ def _terminal() -> Report:
             report.items.append(("unicode", repr(term.is_unicode)))
         with report_exc(report, "palette"):
             report.items.append(
-                ("has terminal palette", repr(state._palette() is not None))
+                ("has terminal palette", repr(state.palette() is not None))
             )
 
     report.items.append("TTY")

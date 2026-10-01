@@ -23,12 +23,13 @@ and run `poe lint` to replace:
   `_set_color_if_not_overridden`. `Theme.copy()` is new.
   `yuio.term.TerminalTheme` is renamed to `yuio.term.TerminalPalette`, it no
   longer lives on `Term`, and `yuio.term.query_terminal_palette(term)` asks a
-  terminal for it. Yuio adapts the theme when the theme or the color setting
-  changes — inside `setup()`, or on the first use of `yuio.io.stderr`/`stdout` —
-  and asks the terminal behind stderr for its colors when the run is
-  interactive, that is, stderr and stdin are one terminal, outside CI, and
-  `--no-interactive` isn't given; a channel over any other stream gets no
-  palette, and under `prog 2>log` or `prog <file` nothing is queried.
+  terminal for it. Yuio adapts the theme when the theme, the color setting or
+  the interactive setting changes — inside `setup()`, or when
+  `yuio.io.stderr`/`stdout` first format a message — and asks the terminal
+  behind stderr for its colors when the run is interactive, that is, stderr
+  and stdin are one terminal, outside CI, and `--no-interactive` isn't given;
+  a channel over any other stream gets no palette, and under `prog 2>log` or
+  `prog <file` nothing is queried.
   `get_theme()` returns the theme adapted for stderr.
 - 💥 `NO_COLOR`, `FORCE_NO_COLOR`, `FORCE_COLOR`, `YUIO_FORCE_FULL_TERM_SUPPORT`
   and `--color` now apply only to the program's own standard streams and to

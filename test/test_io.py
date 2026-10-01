@@ -183,7 +183,7 @@ class TestSetup:
         built: list[yuio.io._IoState] = []
         applied: list[object] = []
 
-        real_build_state = yuio.io._build_state
+        real_build_state = yuio.io._IoState.from_std_streams
 
         def slow_build_state(**kwargs: _t.Any) -> yuio.io._IoState:
             # Keep the winner inside the build while the others queue behind it.
@@ -201,7 +201,7 @@ class TestSetup:
                     applied.append(value)
             real_setattr(self, name, value)
 
-        monkeypatch.setattr("yuio.io._build_state", slow_build_state)
+        monkeypatch.setattr(yuio.io._IoState, "from_std_streams", slow_build_state)
         monkeypatch.setattr(yuio.io._IoState, "__setattr__", spy_setattr)
 
         themes = [yuio.theme.Theme() for _ in range(8)]
@@ -390,6 +390,19 @@ class TestSetupKnobs(_RedirectedStandardStreams):
 
         assert yuio.io.get_term().color_support is yuio.term.ColorSupport.ANSI
 
+    def test_true_and_a_pinned_ansi_level_are_different_settings(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        self._redirect()
+
+        # `True` lets the environment raise the level; the enum pins it.
+        monkeypatch.setenv("COLORTERM", "truecolor")
+        yuio.io.setup(color=True, wrap_stdio=False)
+        assert yuio.io.get_term().color_support is yuio.term.ColorSupport.ANSI_TRUE
+
+        yuio.io.setup(color=yuio.term.ColorSupport.ANSI, wrap_stdio=False)
+        assert yuio.io.get_term().color_support is yuio.term.ColorSupport.ANSI
+
     def test_the_environment_and_the_flag_combine_as_before(self):
         self._redirect()
 
@@ -545,6 +558,14 @@ class TestThemeAdaptation:
         self._monkeypatch.setattr("sys.stdout", self.stdout)
         self._monkeypatch.setattr("sys.stdin", self.stdin)
 
+    def _first_touch(self, theme: yuio.theme.Theme) -> yuio.io._IoState:
+        # The state a first touch builds, with a theme of the test's choosing.
+        state = yuio.io._IoState.from_std_streams(
+            theme=theme, color=None, interactive=None
+        )
+        self._monkeypatch.setattr("yuio.io._STATE", state)
+        return state
+
     class Marking(yuio.theme.Theme):
         calls: list[tuple[object, object]] = []
 
@@ -596,12 +617,16 @@ class TestThemeAdaptation:
         yuio.io.info("x")
         assert len(self.queries) == 1
 
-    def test_without_setup_the_palette_is_queried_on_first_use(self):
+    def test_without_setup_the_palette_is_queried_when_a_theme_is_first_read(self):
         self._redirect()
 
         yuio.io.get_term()
+        yuio.io.interactive()
+        yuio.io.stderr.term
         assert self.queries == []
-        yuio.io.stderr
+        yuio.io.info("x")
+        assert len(self.queries) == 1
+        yuio.io.stdout.info("x")
         assert len(self.queries) == 1
 
     def test_a_file_channel_triggers_no_query(self):
@@ -709,19 +734,7 @@ class TestThemeAdaptation:
                 time.sleep(0.05)
                 return super().for_term(term, palette)
 
-        state = yuio.io._configure(
-            theme=Slow(), color=yuio.MISSING, interactive=yuio.MISSING
-        )
-        state._themes_adapted = False
-        # Undo the push as well, so a thread that returns early reads the
-        # unmarked base theme.
-        for channel in (
-            state.stderr_channel,
-            state.stdout_channel,
-            state.bypass_stderr,
-            state.bypass_stdout,
-        ):
-            channel._theme = None
+        self._first_touch(Slow())
         seen: list[bool] = []
 
         def touch(name: str):
@@ -743,9 +756,7 @@ class TestThemeAdaptation:
 
         theme = self.Marking()
         theme.calls.clear()
-        yuio.io._configure(theme=theme, color=yuio.MISSING, interactive=yuio.MISSING)
-        yuio.io._state()._themes_adapted = False
-        pin_prompt_state(yuio.io._state(), PromptState.INPUT_NOT_A_TERMINAL)
+        pin_prompt_state(self._first_touch(theme), PromptState.INPUT_NOT_A_TERMINAL)
 
         assert yuio.io.ask("Q?", default="d") == "d"
         assert getattr(yuio.io.stderr.theme, "marked", False)
@@ -758,15 +769,33 @@ class TestThemeAdaptation:
                 raise RuntimeError("boom from for_term")
 
         with pytest.raises(RuntimeError, match="boom from for_term"):
-            yuio.io._configure(
-                theme=Broken(), color=yuio.MISSING, interactive=yuio.MISSING
-            )
+            yuio.io.setup(theme=Broken(), wrap_stdio=False)
 
         with pytest.raises(RuntimeError, match="boom from for_term"):
             yuio.io.info("x")
         with pytest.raises(RuntimeError, match="boom from for_term"):
             yuio.io.info("x")
-        assert yuio.io._state()._themes_adapted is False
+
+    def test_a_reconfigure_whose_theme_raises_leaves_one_terminal_everywhere(self):
+        self._redirect()
+
+        class Broken(yuio.theme.Theme):
+            def for_term(self, term, palette, /):
+                raise RuntimeError("boom from for_term")
+
+        yuio.io.setup(wrap_stdio=False)
+        with pytest.raises(RuntimeError, match="boom from for_term"):
+            yuio.io.setup(
+                theme=Broken(),
+                color=yuio.term.ColorSupport.ANSI_256,
+                wrap_stdio=False,
+            )
+
+        state = yuio.io._state()
+        assert yuio.io.get_term().color_support is yuio.term.ColorSupport.ANSI_256
+        assert yuio.io.stderr.term is yuio.io.get_term()
+        assert state.bypass_stderr.term is yuio.io.get_term()
+        assert yuio.io.stdout.term is state.stdout_term
 
     def test_a_for_term_that_asks_for_the_theme_gets_the_base(self):
         self._redirect()
@@ -795,11 +824,8 @@ class TestThemeAdaptation:
         handler = yuio.io.Handler()
         yuio._logger.addHandler(handler)
         try:
-            yuio.io._configure(
-                theme=Logging(), color=yuio.MISSING, interactive=yuio.MISSING
-            )
-            yuio.io._state()._themes_adapted = False
-            yuio.io.stderr
+            self._first_touch(Logging())
+            yuio.io.get_theme()
         finally:
             yuio._logger.removeHandler(handler)
 
@@ -832,7 +858,7 @@ class TestThemeAdaptation:
             yuio._logger.removeHandler(handler)
             yuio._logger.removeHandler(capture)
 
-        assert yuio.io._state()._palette() is None
+        assert yuio.io._state().palette() is None
         assert len(records) == 1
         assert records[0].exc_info is not None
 
@@ -955,23 +981,23 @@ class TestFirstTouch:
         monkeypatch.setattr("sys.stderr", io.StringIO())
         monkeypatch.setattr("sys.stdin", io.StringIO())
 
-        make_channel = yuio.io._make_channel
+        make_std_channels = yuio.io._make_std_channels
         building = threading.Event()
         finish = threading.Event()
 
-        def slow_make_channel(term, task_ostream):
+        def slow_make_std_channels(term, task_ostream, **kwargs):
             building.set()
             finish.wait(5)
-            return make_channel(term, task_ostream)
+            return make_std_channels(term, task_ostream, **kwargs)
 
-        monkeypatch.setattr("yuio.io._make_channel", slow_make_channel)
+        monkeypatch.setattr("yuio.io._make_std_channels", slow_make_std_channels)
 
         def touch():
             assert building.wait(5)
-            return yuio.io._stdout_channel()
+            return yuio.io.stdout
 
         with concurrent.futures.ThreadPoolExecutor(2) as executor:
-            builder = executor.submit(yuio.io._stderr_channel)
+            builder = executor.submit(lambda: yuio.io.stderr)
             late = executor.submit(touch)
             assert building.wait(5)
             # Let the late arrival reach the accessor while the builder is mid-publish.
@@ -1555,7 +1581,7 @@ class TestSuspendResumeRedraw:
         monkeypatch.setattr(destination, "_ensure_bg_updates", lambda: None)
         # Settle the themes, which replaces the render context, before a test
         # instruments it.
-        yuio.io._state()._adapt_themes()
+        yuio.io._state().adapted_themes()
         return destination
 
     def test_suspension_is_detected_when_the_update_is_rate_limited(
@@ -3019,23 +3045,38 @@ class TestWhichChannelsReachTheTaskTerminal:
 
 
 class TestCiRuleAtTheChannel:
-    def test_in_ci_a_terminal_stream_still_gets_a_plain_channel(
-        self, term: yuio.term.InteractiveTerm, monkeypatch: pytest.MonkeyPatch
+    def test_in_ci_a_channel_on_a_terminal_stream_cannot_be_paused(
+        self,
+        term: yuio.term.InteractiveTerm,
+        ostream: io.StringIO,
+        monkeypatch: pytest.MonkeyPatch,
     ):
         monkeypatch.setenv("GITHUB_ACTIONS", "true")
         monkeypatch.setattr(yuio.term, "_IN_CI", None)
 
         assert term.ostream_is_tty is True
-        channel = yuio.io._make_channel(term, term.ostream)
+        channel, bypass = yuio.io._make_std_channels(
+            term, term.ostream, for_stdout=False
+        )
 
-        assert type(channel) is yuio.io.MessageChannel
+        assert bypass is channel
+        with yuio.io.SuspendOutput():
+            channel.info("meow")
+            assert "meow" in ostream.getvalue()
 
-    def test_outside_ci_the_same_stream_gets_a_display_channel(
-        self, term: yuio.term.InteractiveTerm
+    def test_outside_ci_a_channel_on_the_same_stream_is_paused(
+        self, term: yuio.term.InteractiveTerm, ostream: io.StringIO
     ):
-        channel = yuio.io._make_channel(term, term.ostream)
+        channel, bypass = yuio.io._make_std_channels(
+            term, term.ostream, for_stdout=False
+        )
 
-        assert isinstance(channel, yuio.io._DisplayChannel)
+        with yuio.io.SuspendOutput():
+            channel.info("held")
+            bypass.info("meow")
+            assert "held" not in ostream.getvalue()
+            assert "meow" in ostream.getvalue()
+        assert "held" in ostream.getvalue()
 
 
 class TestGetTerm:
@@ -9424,8 +9465,9 @@ class TestProgressClearing:
         self, ostream: io.StringIO
     ):
         elsewhere = _MockedOStream()
-        channel = yuio.io._DisplayChannel(
+        channel = yuio.io._StdChannel(
             yuio.term.get_interactive_term_from_streams(elsewhere, _MockedIStream()),
+            on_display=True,
             bypass_suspension=True,
         )
 
@@ -9456,7 +9498,7 @@ class TestProgressFollowsDefaultChannel:
             destination = install_output(term, **kwargs).display
             # Settle the themes, which replaces the render context, before the
             # counter goes on it.
-            yuio.io._state()._adapt_themes()
+            yuio.io._state().adapted_themes()
             clock = _FrozenClock(monkeypatch)
             renders = _count_renders(destination, monkeypatch)
             return _Progress(destination, clock, renders)
@@ -9775,12 +9817,13 @@ class TestLog:
                 seen.append(theme)
                 return theme
 
-        yuio.io._configure(
-            theme=Marking(),
-            color=yuio.term.ColorSupport.ANSI,
-            interactive=yuio.MISSING,
+        # The state a first touch builds, but with a theme and colours.
+        monkeypatch.setattr(
+            "yuio.io._STATE",
+            yuio.io._IoState.from_std_streams(
+                theme=Marking(), color=yuio.term.ColorSupport.ANSI, interactive=None
+            ),
         )
-        yuio.io._state()._themes_adapted = False
 
         self.logger.info("first")
 

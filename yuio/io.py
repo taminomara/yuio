@@ -622,22 +622,89 @@ class _TerminalPolicy:
         )
 
 
-@dataclass(eq=False)
 class _IoState:
-    stderr_term: yuio.term.InteractiveTerm
-    stdout_term: yuio.term.InteractiveTerm
-    color: yuio.term.ColorSupport | bool | None
-    interactive: bool | None
-    theme: yuio.theme.Theme
-    stderr_channel: MessageChannelBase
-    stdout_channel: MessageChannelBase
-    bypass_stderr: MessageChannelBase
-    bypass_stdout: MessageChannelBase
-    display: _Display | None = None
-    _policy: _TerminalPolicy | None = None
-    _themes_adapted: bool = False
-    _palette_value: yuio.term.TerminalPalette | None = None
-    _palette_known: bool = False
+    def __init__(
+        self,
+        stderr_term: yuio.term.InteractiveTerm,
+        stdout_term: yuio.term.InteractiveTerm,
+        *,
+        theme: yuio.theme.Theme,
+        color: yuio.term.ColorSupport | bool | None,
+        interactive: bool | None,
+    ):
+        self.stderr_term = stderr_term
+        self.stdout_term = stdout_term
+        self.theme = theme
+        self.color = color
+        self.interactive = interactive
+
+        task_ostream = stderr_term.ostream
+        self.stderr_channel, self.bypass_stderr = _make_std_channels(
+            stderr_term, task_ostream, for_stdout=False
+        )
+        self.stdout_channel, self.bypass_stdout = _make_std_channels(
+            stdout_term, task_ostream, for_stdout=True
+        )
+        self.display: _Display | None = None
+
+        # Resolved on first read and dropped when a setting they depend on changes.
+        self._policy: _TerminalPolicy | None = None
+        self._palette: yuio.term.TerminalPalette | None | yuio.Missing = yuio.MISSING
+        self._themes: tuple[yuio.theme.Theme, yuio.theme.Theme] | None = None
+        self._adapting = False
+
+    @classmethod
+    def from_std_streams(
+        cls,
+        *,
+        theme: yuio.theme.Theme | None,
+        color: yuio.term.ColorSupport | bool | None,
+        interactive: bool | None,
+    ) -> _IoState:
+        if theme is None:
+            try:
+                theme = yuio.theme.load()
+            except Exception:
+                theme = yuio.theme.DefaultTheme()
+        stderr_term, stdout_term = _make_terms(color, orig_stderr(), orig_stdout())
+        return cls(
+            stderr_term, stdout_term, theme=theme, color=color, interactive=interactive
+        )
+
+    def configure(
+        self,
+        *,
+        theme: yuio.theme.Theme | None,
+        color: yuio.term.ColorSupport | bool | None | yuio.Missing,
+        interactive: bool | None | yuio.Missing,
+    ):
+        with _IO_LOCK:
+            policy_changed = False
+            if color is not yuio.MISSING and not _same_setting(color, self.color):
+                self.color = color
+                # Over the streams captured when the state was built, not whatever
+                # `sys.stderr` and `sys.stdout` hold now.
+                self.stderr_term, self.stdout_term = _make_terms(
+                    color, self.stderr_term.ostream, self.stdout_term.ostream
+                )
+                for channel in (self.stderr_channel, self.bypass_stderr):
+                    channel.term = self.stderr_term
+                for channel in (self.stdout_channel, self.bypass_stdout):
+                    channel.term = self.stdout_term
+                policy_changed = True
+            if interactive is not yuio.MISSING and not _same_setting(
+                interactive, self.interactive
+            ):
+                self.interactive = interactive
+                policy_changed = True
+            if policy_changed:
+                # The palette is asked for under the policy, and themes adapt to it.
+                self._policy = None
+                self._palette = yuio.MISSING
+                self._themes = None
+            if theme is not None and theme is not self.theme:
+                self.theme = theme
+                self._themes = None
 
     @property
     def policy(self) -> _TerminalPolicy:
@@ -650,57 +717,61 @@ class _IoState:
                     self._policy = policy
         return policy
 
-    def _palette(self) -> yuio.term.TerminalPalette | None:
+    def palette(self) -> yuio.term.TerminalPalette | None:
         with _IO_LOCK:
-            if not self._palette_known:
-                palette = None
-                error: Exception | None = None
+            palette = self._palette
+            if palette is yuio.MISSING:
+                # Stored before the query: a failure is logged, and a `Handler`
+                # that prints the record reads the palette again.
+                palette = self._palette = None
                 if self.policy.may_query_palette:
                     try:
                         palette = yuio.term.query_terminal_palette(self.stderr_term)
-                    except Exception as e:
-                        error = e
-                # Value before flag: a re-entrant reader gets the cached answer.
-                self._palette_value = palette
-                self._palette_known = True
-                if error is not None:
-                    try:
-                        yuio._logger.warning(
-                            "terminal palette query error", exc_info=error
-                        )
+                        self._palette = palette
                     except Exception:
-                        # A failed warning must not raise.
-                        pass
-            return self._palette_value
+                        try:
+                            yuio._logger.warning(
+                                "terminal palette query error", exc_info=True
+                            )
+                        except Exception:
+                            # A failed warning must not raise.
+                            pass
+            return palette
 
-    def _adapt_themes(self) -> None:
-        with _IO_LOCK:
-            if self._themes_adapted:
-                return
-            # Set first, so a `for_term` that reaches `get_theme()` sees the
-            # base theme instead of re-entering.
-            self._themes_adapted = True
-            try:
-                stderr_theme = self.theme.for_term(self.stderr_term, self._palette())
-                same = yuio.term._same_device(
-                    self.stdout_term.ostream, self.stderr_term.ostream
-                )
-                stdout_theme = (
-                    stderr_theme
-                    if same
-                    else self.theme.for_term(self.stdout_term, None)
-                )
-            except BaseException:
-                self._themes_adapted = False
-                raise
-            for channel in (self.stderr_channel, self.bypass_stderr):
-                channel.term = self.stderr_term
-                channel._theme = stderr_theme
-            for channel in (self.stdout_channel, self.bypass_stdout):
-                channel.term = self.stdout_term
-                channel._theme = stdout_theme
-            if self.display is not None:
-                self.display.reconfigure(self.stderr_term, stderr_theme)
+    @property
+    def stderr_theme(self) -> yuio.theme.Theme:
+        return self.adapted_themes()[0]
+
+    @property
+    def stdout_theme(self) -> yuio.theme.Theme:
+        return self.adapted_themes()[1]
+
+    def adapted_themes(self) -> tuple[yuio.theme.Theme, yuio.theme.Theme]:
+        themes = self._themes
+        if themes is None:
+            with _IO_LOCK:
+                themes = self._themes
+                if themes is None:
+                    if self._adapting:
+                        # A `for_term` that reads the theme back gets the base one.
+                        return self.theme, self.theme
+                    self._adapting = True
+                    try:
+                        stderr_theme = self.theme.for_term(
+                            self.stderr_term, self.palette()
+                        )
+                        if yuio.term._same_device(
+                            self.stdout_term.ostream, self.stderr_term.ostream
+                        ):
+                            stdout_theme = stderr_theme
+                        else:
+                            stdout_theme = self.theme.for_term(self.stdout_term, None)
+                    finally:
+                        self._adapting = False
+                    themes = self._themes = stderr_theme, stdout_theme
+                    if self.display is not None:
+                        self.display.reconfigure(self.stderr_term, stderr_theme)
+        return themes
 
 
 def _place_notice(channel: MessageChannelBase, msg: _t.LiteralString, *args) -> None:
@@ -731,35 +802,10 @@ def _make_terms(
     return terms[0], terms[1]
 
 
-def _load_theme(theme: yuio.theme.Theme | None) -> yuio.theme.Theme:
-    if theme is not None:
-        return theme
-    try:
-        return yuio.theme.load()
-    except Exception:
-        return yuio.theme.DefaultTheme()
-
-
-def _build_state(
-    *,
-    theme: yuio.theme.Theme | None,
-    color: yuio.term.ColorSupport | bool | None,
-    interactive: bool | None,
-) -> _IoState:
-    stderr_term, stdout_term = _make_terms(color, orig_stderr(), orig_stdout())
-    stderr_channel = _make_channel(stderr_term, stderr_term.ostream)
-    stdout_channel = _make_channel(stdout_term, stderr_term.ostream)
-    return _IoState(
-        stderr_term=stderr_term,
-        stdout_term=stdout_term,
-        color=color,
-        interactive=interactive,
-        theme=_load_theme(theme),
-        stderr_channel=stderr_channel,
-        stdout_channel=stdout_channel,
-        bypass_stderr=_bypass_twin(stderr_channel),
-        bypass_stdout=_bypass_twin(stdout_channel),
-    )
+def _same_setting(a: object, b: object) -> bool:
+    # `True == ColorSupport.ANSI` under IntEnum; a bool and a level are
+    # different settings.
+    return type(a) is type(b) and a == b
 
 
 def _state() -> _IoState:
@@ -770,93 +816,28 @@ def _state() -> _IoState:
         with _IO_LOCK:
             state = _STATE
             if state is None:
-                state = _build_state(theme=None, color=None, interactive=None)
+                state = _IoState.from_std_streams(
+                    theme=None, color=None, interactive=None
+                )
                 # Assigned last: other threads check `_STATE` without the lock.
                 _STATE = state
     return state
 
 
-def _same_setting(a: object, b: object) -> bool:
-    # `True == ColorSupport.ANSI` under IntEnum; a bool and a level are
-    # different settings.
-    return type(a) is type(b) and a == b
-
-
-def _configure(
-    *,
-    theme: yuio.theme.Theme | None,
-    color: yuio.term.ColorSupport | bool | None | yuio.Missing,
-    interactive: bool | None | yuio.Missing,
-) -> _IoState:
-    global _STATE
-
-    with _IO_LOCK:
-        state = _STATE
-        if state is None:
-            state = _build_state(
-                theme=theme,
-                color=None if color is yuio.MISSING else color,
-                interactive=None if interactive is yuio.MISSING else interactive,
-            )
-            _STATE = state
-            state._adapt_themes()
-            return state
-
-        reset_policy = False
-        if color is not yuio.MISSING and not _same_setting(color, state.color):
-            state.color = color
-            # Over the streams captured when the state was built, not whatever
-            # `sys.stderr` and `sys.stdout` hold now.
-            state.stderr_term, state.stdout_term = _make_terms(
-                color, state.stderr_term.ostream, state.stdout_term.ostream
-            )
-            reset_policy = True
-        if interactive is not yuio.MISSING and not _same_setting(
-            interactive, state.interactive
-        ):
-            state.interactive = interactive
-            reset_policy = True
-        if reset_policy:
-            # The palette is asked for under the policy, and themes adapt to it.
-            state._policy = None
-            state._themes_adapted = False
-            state._palette_known = False
-            state._palette_value = None
-        if theme is not None and theme is not state.theme:
-            state.theme = theme
-            state._themes_adapted = False
-        state._adapt_themes()
-        return state
-
-
 def _display() -> _Display:
     with _IO_LOCK:
         state = _state()
-        # The push can build a display re-entrantly through a log handler, so
-        # the absence check comes after it.
-        state._adapt_themes()
+        # Reading the theme adapts it. That can log, and a record printed
+        # through a `Handler` builds the display first.
+        theme = state.stderr_theme
         if state.display is None:
-            state.display = _Display(state.stderr_term, state.stderr_channel.theme)
+            state.display = _Display(state.stderr_term, theme)
         return state.display
 
 
 def _is_task_terminal(term: yuio.term.Term) -> bool:
     # Tasks are never drawn in CI.
     return term.ostream_is_tty and not yuio.term.detect_ci()
-
-
-def _make_channel(term: yuio.term.Term, task_ostream: _t.TextIO) -> MessageChannelBase:
-    # Only writes to the task terminal go through the display.
-    if _is_task_terminal(term) and yuio.term._same_device(term.ostream, task_ostream):
-        return _DisplayChannel(term)
-    return MessageChannel(term)
-
-
-def _bypass_twin(channel: MessageChannelBase) -> MessageChannelBase:
-    # Only a display channel can be paused, so only it needs a bypassing twin.
-    if isinstance(channel, _DisplayChannel):
-        return _DisplayChannel(channel.term, bypass_suspension=True)
-    return channel
 
 
 class UserIoError(yuio.PrettyException, IOError):
@@ -890,7 +871,8 @@ def setup(
     standard streams through :meth:`yuio.theme.Theme.for_term`. The terminal
     behind the error stream is asked for its colors if the run
     is :func:`interactive` and the terminal supports colors. Without a call,
-    the same happens on the first use of :data:`stderr` or :data:`stdout`.
+    the same happens when :data:`stderr` or :data:`stdout` first formats
+    a message, or on the first :func:`get_theme`.
 
     :param theme:
         theme used for output, adapted per destination. If not passed, the
@@ -933,12 +915,24 @@ def setup(
 
     """
 
-    _configure(theme=theme, color=color, interactive=interactive)
+    global _STATE
 
+    with _IO_LOCK:
+        state = _STATE
+        if state is None:
+            _STATE = _IoState.from_std_streams(
+                theme=theme,
+                color=None if color is yuio.MISSING else color,
+                interactive=None if interactive is yuio.MISSING else interactive,
+            )
+        else:
+            state.configure(theme=theme, color=color, interactive=interactive)
+
+    # Anything else adapts the theme and builds the display when it first
+    # needs them; `setup` does both now. The display installs no `SIGCONT`
+    # handler and starts no refresh thread on its own either, and `setup`
+    # usually runs on the main thread, the only one `signal.signal` accepts.
     display = _display()
-    # Building the display installs no `SIGCONT` handler and starts no refresh
-    # thread; `setup` does, and it usually runs on the main thread, the only one
-    # `signal.signal` accepts.
     display.ensure_bg_updates()
 
     if wrap_stdio:
@@ -960,7 +954,7 @@ def get_theme() -> yuio.theme.Theme:
 
     """
 
-    return _stderr_channel().theme
+    return _state().stderr_theme
 
 
 def get_term() -> yuio.term.InteractiveTerm:
@@ -1085,7 +1079,7 @@ def info(msg: yuio.string.ToColorable, /, *args, **kwargs):
 
     """
 
-    _stderr_channel().info(msg, *args, **kwargs)
+    _state().stderr_channel.info(msg, *args, **kwargs)
 
 
 @_t.overload
@@ -1108,7 +1102,7 @@ def warning(msg: yuio.string.ToColorable, /, *args, **kwargs):
 
     """
 
-    _stderr_channel().warning(msg, *args, **kwargs)
+    _state().stderr_channel.warning(msg, *args, **kwargs)
 
 
 @_t.overload
@@ -1131,7 +1125,7 @@ def success(msg: yuio.string.ToColorable, /, *args, **kwargs):
 
     """
 
-    _stderr_channel().success(msg, *args, **kwargs)
+    _state().stderr_channel.success(msg, *args, **kwargs)
 
 
 @_t.overload
@@ -1154,7 +1148,7 @@ def error(msg: yuio.string.ToColorable, /, *args, **kwargs):
 
     """
 
-    _stderr_channel().error(msg, *args, **kwargs)
+    _state().stderr_channel.error(msg, *args, **kwargs)
 
 
 @_t.overload
@@ -1199,7 +1193,7 @@ def error_with_tb(
 
     """
 
-    _stderr_channel().error_with_tb(msg, *args, exc_info=exc_info, **kwargs)
+    _state().stderr_channel.error_with_tb(msg, *args, exc_info=exc_info, **kwargs)
 
 
 @_t.overload
@@ -1222,7 +1216,7 @@ def failure(msg: yuio.string.ToColorable, /, *args, **kwargs):
 
     """
 
-    _stderr_channel().failure(msg, *args, **kwargs)
+    _state().stderr_channel.failure(msg, *args, **kwargs)
 
 
 @_t.overload
@@ -1267,7 +1261,7 @@ def failure_with_tb(
 
     """
 
-    _stderr_channel().failure_with_tb(msg, *args, exc_info=exc_info, **kwargs)
+    _state().stderr_channel.failure_with_tb(msg, *args, exc_info=exc_info, **kwargs)
 
 
 @_t.overload
@@ -1292,7 +1286,7 @@ def heading(msg: yuio.string.ToColorable, /, *args, level: int = 1, **kwargs):
 
     """
 
-    _stderr_channel().heading(msg, *args, level=level, **kwargs)
+    _state().stderr_channel.heading(msg, *args, level=level, **kwargs)
 
 
 def md(msg: str, /, *, dedent: bool = True, allow_headings: bool = True, **kwargs):
@@ -1313,7 +1307,9 @@ def md(msg: str, /, *, dedent: bool = True, allow_headings: bool = True, **kwarg
 
     """
 
-    _stderr_channel().md(msg, dedent=dedent, allow_headings=allow_headings, **kwargs)
+    _state().stderr_channel.md(
+        msg, dedent=dedent, allow_headings=allow_headings, **kwargs
+    )
 
 
 def rst(msg: str, /, *, dedent: bool = True, allow_headings: bool = True, **kwargs):
@@ -1334,7 +1330,9 @@ def rst(msg: str, /, *, dedent: bool = True, allow_headings: bool = True, **kwar
 
     """
 
-    _stderr_channel().rst(msg, dedent=dedent, allow_headings=allow_headings, **kwargs)
+    _state().stderr_channel.rst(
+        msg, dedent=dedent, allow_headings=allow_headings, **kwargs
+    )
 
 
 def br(**kwargs):
@@ -1346,7 +1344,7 @@ def br(**kwargs):
 
     """
 
-    _stderr_channel().br(**kwargs)
+    _state().stderr_channel.br(**kwargs)
 
 
 @_t.overload
@@ -1378,7 +1376,7 @@ def hr(msg: yuio.string.ToColorable = "", /, *args, weight: int | str = 1, **kwa
 
     """
 
-    _stderr_channel().hr(msg, *args, weight=weight, **kwargs)
+    _state().stderr_channel.hr(msg, *args, weight=weight, **kwargs)
 
 
 @_t.overload
@@ -1426,7 +1424,7 @@ def hl(
 
     """
 
-    _stderr_channel().hl(msg, *args, syntax=syntax, dedent=dedent, **kwargs)
+    _state().stderr_channel.hl(msg, *args, syntax=syntax, dedent=dedent, **kwargs)
 
 
 def raw(
@@ -1464,7 +1462,7 @@ def raw(
 
     """
 
-    _stderr_channel().raw(
+    _state().stderr_channel.raw(
         msg,
         tag=tag,
         exc_info=exc_info,
@@ -1753,12 +1751,9 @@ def _prompt_io() -> _PromptIo:
         tty = yuio.term.get_tty(color_support=io_state.color)
         if tty is not None:
             return _PromptIo(
-                _DisplayChannel(
-                    tty, bypass_suspension=True, theme=_stderr_channel().theme
-                ),
-                tty,
+                _StdChannel(tty, on_display=True, bypass_suspension=True), tty
             )
-    return _PromptIo(_bypass_stderr_channel(), io_state.stderr_term)
+    return _PromptIo(io_state.bypass_stderr, io_state.stderr_term)
 
 
 def _describe_value(parser: yuio.parse.Parser[_t.Any], value: _t.Any) -> str:
@@ -1831,7 +1826,7 @@ def _ask(
         if default is yuio.MISSING:
             raise UserIoError(f"Can't ask a question because {reason}")
         _report_skipped_question(
-            _stderr_channel(),
+            _state().stderr_channel,
             msg,
             args,
             parser=parser,
@@ -3215,25 +3210,38 @@ class MessageChannel(MessageChannelBase):
             stream.flush()
 
 
-class _DisplayChannel(MessageChannel):
-    # Prints through the task display, which sequences writes to the task
-    # terminal against the tasks and holds them while output is suspended.
+class _StdChannel(MessageChannel):
+    # A channel the io state owns. Its theme is the state's, adapted for
+    # stderr or for stdout on first read.
 
     def __init__(
         self,
-        term: yuio.term.Term,
+        term: yuio.term.InteractiveTerm,
         *,
+        for_stdout: bool = False,
+        on_display: bool,
         bypass_suspension: bool = False,
-        **kwargs: _t.Any,
     ):
-        super().__init__(term, **kwargs)
+        super().__init__(term)
+        self._for_stdout = for_stdout
+        self._on_display = on_display
         self._bypass_suspension = bypass_suspension
+
+    @property
+    def theme(self) -> yuio.theme.Theme:
+        state = _state()
+        return state.stdout_theme if self._for_stdout else state.stderr_theme
 
     def _print(
         self,
         msg: yuio.string.ColorizedString,
         ctx: yuio.string.ReprContext,
     ) -> None:
+        if not self._on_display:
+            super()._print(msg, ctx)
+            return
+        # The display sequences the write against the tasks and holds it
+        # while output is suspended.
         term = ctx.term
         _display().print(
             msg.as_code(term.color_support),
@@ -3242,28 +3250,20 @@ class _DisplayChannel(MessageChannel):
         )
 
 
-def _stderr_channel() -> MessageChannelBase:
-    state = _state()
-    state._adapt_themes()
-    return state.stderr_channel
-
-
-def _stdout_channel() -> MessageChannelBase:
-    state = _state()
-    state._adapt_themes()
-    return state.stdout_channel
-
-
-def _bypass_stderr_channel() -> MessageChannelBase:
-    state = _state()
-    state._adapt_themes()
-    return state.bypass_stderr
-
-
-def _bypass_stdout_channel() -> MessageChannelBase:
-    state = _state()
-    state._adapt_themes()
-    return state.bypass_stdout
+def _make_std_channels(
+    term: yuio.term.InteractiveTerm, task_ostream: _t.TextIO, *, for_stdout: bool
+) -> tuple[_StdChannel, _StdChannel]:
+    # A channel and the one that prints past a pause. Only writes to the task
+    # terminal go through the display; the rest are never paused.
+    if _is_task_terminal(term) and yuio.term._same_device(term.ostream, task_ostream):
+        return (
+            _StdChannel(term, for_stdout=for_stdout, on_display=True),
+            _StdChannel(
+                term, for_stdout=for_stdout, on_display=True, bypass_suspension=True
+            ),
+        )
+    channel = _StdChannel(term, for_stdout=for_stdout, on_display=False)
+    return channel, channel
 
 
 if TYPE_CHECKING:
@@ -3275,9 +3275,9 @@ else:
 
     def __getattr__(name: str) -> MessageChannelBase:
         if name == "stderr":
-            return _stderr_channel()
+            return _state().stderr_channel
         if name == "stdout":
-            return _stdout_channel()
+            return _state().stdout_channel
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
     def __dir__() -> list[str]:
@@ -3332,7 +3332,7 @@ class SuspendOutput:
 
         """
 
-        return _bypass_stderr_channel()
+        return _state().bypass_stderr
 
     @property
     def stdout(self) -> MessageChannelBase:
@@ -3341,7 +3341,7 @@ class SuspendOutput:
 
         """
 
-        return _bypass_stdout_channel()
+        return _state().bypass_stdout
 
     def resume(self):
         """
@@ -4328,7 +4328,7 @@ class Task(TaskBase):
 
 class _LogTaskChannel(MessageChannelBase):
     def __init__(self, owner: LogTask):
-        channel = _stderr_channel()
+        channel = _state().stderr_channel
         super().__init__(channel.term)
         self._channel: MessageChannelBase = channel
         self._owner = owner
@@ -4919,7 +4919,7 @@ class Formatter(logging.Formatter):
     def formatMessage(self, record):
         level = record.levelname.lower()
 
-        ctx = _stderr_channel().make_repr_context()
+        ctx = _state().stderr_channel.make_repr_context()
 
         if not hasattr(record, "colMessage"):
             msg = str(record.msg)
@@ -4950,7 +4950,7 @@ class Formatter(logging.Formatter):
         return self.formatStack(tb)
 
     def formatStack(self, stack_info):
-        ctx = _stderr_channel().make_repr_context()
+        ctx = _state().stderr_channel.make_repr_context()
         highlighter, syntax_name = yuio.hl.get_highlighter("python-traceback")
         return "".join(
             highlighter.highlight(stack_info, theme=ctx.theme, syntax=syntax_name)
@@ -4974,7 +4974,7 @@ class Handler(logging.Handler):
         self.setFormatter(Formatter())
 
     def emit(self, record: LogRecord):
-        channel = _stderr_channel()
+        channel = _state().stderr_channel
         msg = yuio.string.ColorizedString(self.format(record).rstrip() + "\n")
         channel._print(msg, channel.make_repr_context())
 

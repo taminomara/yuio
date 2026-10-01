@@ -398,22 +398,15 @@ def _install_io_state(
 
     err_term = term or build(stderr)
     out_term = build(stdout)
-    stderr_channel = yuio.io._make_channel(err_term, err_term.ostream)
-    stdout_channel = yuio.io._make_channel(out_term, err_term.ostream)
     state = yuio.io._IoState(
-        stderr_term=err_term,
-        stdout_term=out_term,
+        err_term,
+        out_term,
+        theme=theme if theme is not None else yuio.theme.load(),
         color=color if tty_color is yuio.MISSING else tty_color,
         interactive=interactive,
-        theme=theme if theme is not None else yuio.theme.load(),
-        stderr_channel=stderr_channel,
-        stdout_channel=stdout_channel,
-        bypass_stderr=yuio.io._bypass_twin(stderr_channel),
-        bypass_stdout=yuio.io._bypass_twin(stdout_channel),
     )
     # The mocked terminal is never asked for its palette.
-    state._palette_value = None
-    state._palette_known = True
+    state._palette = None
     # Built eagerly so tasks render into the mocked terminal.
     state.display = yuio.io._Display(
         err_term, state.theme, enable_bg_updates=enable_bg_updates
