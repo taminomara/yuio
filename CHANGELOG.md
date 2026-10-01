@@ -26,11 +26,11 @@ and run `poe lint` to replace:
   terminal for it. Yuio adapts the theme when the theme, the color setting or
   the interactive setting changes — inside `setup()`, or when
   `yuio.io.stderr`/`stdout` first format a message — and asks the terminal
-  behind stderr for its colors when the run is interactive, that is, stderr
-  and stdin are one terminal, outside CI, and `--no-interactive` isn't given;
-  a channel over any other stream gets no palette, and under `prog 2>log` or
-  `prog <file` nothing is queried.
-  `get_theme()` returns the theme adapted for stderr.
+  behind stderr for its colors when the run is interactive, that is, stderr and
+  stdin are one terminal, outside CI, and `--no-interactive` isn't given; a
+  channel over any other stream gets no palette, and under `prog 2>log` or
+  `prog <file` nothing is queried. `get_theme()` returns the theme adapted for
+  stderr.
 - 💥 `NO_COLOR`, `FORCE_NO_COLOR`, `FORCE_COLOR`, `YUIO_FORCE_FULL_TERM_SUPPORT`
   and `--color` now apply only to the program's own standard streams and to
   `yuio.term.get_tty()`. A terminal you build with
@@ -165,22 +165,22 @@ and run `poe lint` to replace:
   changes meaning: it now applies `X` when the run is not interactive and offers
   nothing at the prompt.** Rename it to `default_interactive=X` to keep the
   prompt behavior, or pass both. `yuio.io.wait_for_user` is unaffected.
-- 💥 The standard streams are wrapped the first time Yuio needs its task
-  display, not on the first touch of `yuio.io`: at `yuio.io.setup()` or
+- 💥 The standard streams are wrapped the first time Yuio needs its task display,
+  not on the first touch of `yuio.io`: at `yuio.io.setup()` or
   `yuio.io.wrap_streams()`, or at the first task, question,
   `yuio.io.SuspendOutput`, or message that goes to the terminal that tasks are
   drawn on. A channel of your own, `yuio.io.get_theme()`, `yuio.io.get_term()`
-  and a message to a redirected stream leave them alone, and importing
-  `yuio.io` still wraps nothing. `yuio.io.setup(wrap_stdio=)` is three-way:
-  `True` wraps, `False` puts the originals back, and leaving it out keeps the
-  streams as they are, so a later `setup(theme=...)` no longer re-wraps streams
-  you restored. To keep Yuio from wrapping them at all, make
-  `yuio.io.setup(wrap_stdio=False)` the first call into `yuio.io`.
-  `sys.stdout` and `sys.stderr` are captured on the first use of `yuio.io`, so
-  anything of your own that wraps or replaces them (colorama, a capture
-  harness, a logging shim) has to go in before that first call, not only before
-  `yuio.io.setup()`. `yuio.io.orig_stdout` and `yuio.io.orig_stderr` return the
-  originals, and `yuio.io.restore_streams()` puts them back.
+  and a message to a redirected stream leave them alone, and importing `yuio.io`
+  still wraps nothing. `yuio.io.setup(wrap_stdio=)` is three-way: `True` wraps,
+  `False` puts the originals back, and leaving it out keeps the streams as they
+  are, so a later `setup(theme=...)` no longer re-wraps streams you restored. To
+  keep Yuio from wrapping them at all, make `yuio.io.setup(wrap_stdio=False)`
+  the first call into `yuio.io`. `sys.stdout` and `sys.stderr` are captured on
+  the first use of `yuio.io`, so anything of your own that wraps or replaces
+  them (colorama, a capture harness, a logging shim) has to go in before that
+  first call, not only before `yuio.io.setup()`. `yuio.io.orig_stdout` and
+  `yuio.io.orig_stderr` return the originals, and `yuio.io.restore_streams()`
+  puts them back.
 - 💥 `yuio.term.Term` now describes only the output side of a terminal
   (`ostream`, `color_support`, `ostream_is_tty`, `is_unicode`). The input side
   lives on the new `yuio.term.InteractiveTerm` (`istream`, `istream_is_tty`,
@@ -210,8 +210,11 @@ and run `poe lint` to replace:
   `width=None` on `MessageChannel`, `Wrap`, `Md`, `Rst`, `Hr`,
   `ReprContext.with_settings`, `str`, `repr`, `convert` and
   `RenderContext.make_repr_context` now means "no wrapping"; leaving the
-  argument out inherits as before. Horizontal rules with no width draw 80
-  columns. `--help` piped to a file still wraps at 80.
+  argument out inherits as before. A
+  `yuio.string.ReprContext(term=..., theme=...)` built by hand is the exception:
+  with no `width` it used to wrap at the theme's fallback width and now doesn't
+  wrap at all, so pass `width=` to keep wrapping. Horizontal rules with no width
+  draw 80 columns. `--help` piped to a file still wraps at 80.
 - 💥 `yuio.theme.Theme.separate_headings` is gone, along with its `ThemeData`
   field, and `yuio.io.raw` / `yuio.io.MessageChannelBase.raw` no longer take
   `heading=`. A heading is printed with no blank line before or after it;
@@ -228,9 +231,9 @@ and run `poe lint` to replace:
   into `log`, with no opt-out. A question under `--interactive` is the only
   output that goes to a terminal the default channel doesn't point at.
 - 💥 `_repr_ctx_kwargs` lives on `yuio.io.MessageChannel` rather than on
-  `yuio.io.MessageChannelBase`, and no longer holds `ignore_suspended` or
-  `term`. The `_update_kwargs` hook is gone. A channel deriving from the base
-  directly, such as `yuio.io.LogTask.channel`, has no `_repr_ctx_kwargs`.
+  `yuio.io.MessageChannelBase`, and no longer holds `ignore_suspended`, `term`
+  or `theme`. The `_update_kwargs` hook is gone. A channel deriving from the
+  base directly, such as `yuio.io.LogTask.channel`, has no `_repr_ctx_kwargs`.
 - 💥 `yuio.io.MessageChannelBase.term` is a plain attribute set by the base
   constructor from its first argument. A subclass deriving from the base
   directly passes the terminal its `_print` writes to; a subclass with a `term`
@@ -487,6 +490,7 @@ the changes that need more than a substitution.
 | removed | `yuio.term.Term.make_dummy()`                                                | `yuio.string.ReprContext.make_dummy()` for formatting, or a `Term` over a stream of your own                                      |
 | removed | `yuio.theme.Theme.separate_headings`                                         | nothing; a theme file setting it is ignored without complaint                                                                     |
 | removed | `yuio.theme.Theme.fallback_width`, and the `fallback_width` theme-file key   | `yuio.io.MessageChannel(dest, width=120)`; a theme file setting it is ignored without complaint                                   |
+| changed | `yuio.string.ReprContext(...)` with no `width` wrapping at 80 columns        | it doesn't wrap; pass `width=`, for example `yuio.term.get_tty_size(stream).columns`                                              |
 | removed | `yuio.term.Term.terminal_theme`                                              | the `palette` argument of `yuio.theme.Theme.for_term`, or `yuio.term.query_terminal_palette(term)` for a terminal of your own     |
 | removed | `yuio.theme.DefaultTheme(term)`, and every other theme taking a `Term`       | `yuio.theme.DefaultTheme()`; override `for_term(term, palette)` to adapt to a destination; see below                              |
 | renamed | `yuio.term.TerminalTheme`                                                    | `yuio.term.TerminalPalette`                                                                                                       |
@@ -616,9 +620,8 @@ main.theme = MyTheme()
 `None` when the destination reported no colors. Yuio asks the terminal behind
 the error stream for its palette, and only when the run is interactive (the
 error stream and the input stream are one terminal, outside CI, without
-`--no-interactive`), so under `prog 2>log` or `prog <file` every `for_term`
-gets `None`;
-`yuio.term.query_terminal_palette(term)` asks a terminal of your own.
+`--no-interactive`), so under `prog 2>log` or `prog <file` every `for_term` gets
+`None`; `yuio.term.query_terminal_palette(term)` asks a terminal of your own.
 
 `yuio.io.get_theme()` returns the copy adapted for the error stream, not the
 instance you passed to `setup`, so a mutation you make through `get_theme()`

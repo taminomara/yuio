@@ -229,7 +229,8 @@ class MessageChannel(MessageChannelBase):
         self, term: yuio.term.Term, *,
         theme: yuio.theme.Theme | None = None,
         multiline: bool | None = None, highlighted: bool | None = None,
-        max_depth: int | None = None, width: int | None = None,
+        max_depth: int | None = None,
+        width: int | None | yuio.Missing = yuio.MISSING,
     ): ...
 
     @classmethod
@@ -247,6 +248,8 @@ builds the `Term` for you through `yuio.term.get_term_from_stream(...)`, so
 stays plain. Pass `color_support=` to `from_stream` to color it anyway. Every
 other argument is keyword-only. The formatting ones (`theme`, `multiline`,
 `highlighted`, `max_depth`, `width`) apply to every message the channel renders.
+`width` left out (`yuio.MISSING`) measures a terminal and leaves anything else
+unwrapped; `width=None` turns wrapping off even on a terminal; an integer pins it.
 `channel.enabled = False` mutes it (nothing prints, `_is_enabled()` override
 hook). `channel.term` is where it writes; assign to it to retarget.
 
