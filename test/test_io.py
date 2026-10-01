@@ -470,6 +470,42 @@ class TestSetupKnobs(_RedirectedStandardStreams):
         assert calls == []
 
 
+class TestNoStandardInput(_RedirectedStandardStreams):
+    # As under `pythonw.exe` or a windowed frozen build.
+
+    def _redirect(self):
+        super()._redirect()
+        self._monkeypatch.setattr("sys.stdin", None)
+        # No controlling terminal for a forced question to move to.
+        self._monkeypatch.setattr("yuio.term._TTY_ISTREAM", None)
+
+    def test_the_terminal_gets_a_closed_input_stream(self):
+        self._redirect()
+
+        term = yuio.io.get_term()
+
+        assert term.istream.closed
+        assert not term.istream_is_tty
+        assert not yuio.io.interactive()
+
+    def test_a_question_falls_back_to_its_default(self):
+        self._redirect()
+
+        assert yuio.io.ask("Region?", default="us-east") == "us-east"
+        assert "the input stream is not a terminal" in self.stderr.getvalue()
+
+    def test_a_forced_question_runs_out_of_input(self):
+        self._redirect()
+
+        yuio.io.setup(interactive=True, wrap_stdio=False)
+
+        with pytest.raises(yuio.io.UserIoError, match="Unexpected end of input"):
+            yuio.io.ask("Region?")
+        assert yuio.io.ask("Region?", default="us-east") == "us-east"
+        assert "the input stream ran out" in self.stderr.getvalue()
+        yuio.io.wait_for_user()
+
+
 class TestStateSideEffects(_RedirectedStandardStreams):
     def _unwrapped(self):
         return sys.stderr is self.stderr and sys.stdout is self.stdout

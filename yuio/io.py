@@ -464,6 +464,7 @@ import yuio.parse
 import yuio.string
 import yuio.term
 import yuio.theme
+import yuio.util
 import yuio.widget
 from yuio._dist.dsu import DisjointSet as _DisjointSet
 from yuio.string import (
@@ -787,7 +788,8 @@ def _make_terms(
     stderr_stream: _t.TextIO,
     stdout_stream: _t.TextIO,
 ) -> tuple[yuio.term.InteractiveTerm, yuio.term.InteractiveTerm]:
-    istream = sys.stdin
+    # A windowed program has no standard input.
+    istream = sys.stdin if sys.stdin is not None else yuio.util.ClosedIO()
     terms: list[yuio.term.InteractiveTerm] = []
     for ostream in (stderr_stream, stdout_stream):
         caps = yuio.term._resolve_term_capabilities(color, ostream)
@@ -1931,7 +1933,8 @@ def _ask(
 
 def _readline(channel: _StdChannel) -> str:
     # Empty string means EOF; a blank line still has its line ending.
-    line = channel.interactive_term.istream.readline()
+    istream = channel.interactive_term.istream
+    line = "" if istream.closed else istream.readline()
     if not line:
         raise EOFError("end of input")
     return line.rstrip("\r\n")
