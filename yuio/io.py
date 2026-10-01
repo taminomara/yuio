@@ -1708,10 +1708,10 @@ class _Ask:
 ask = _Ask()
 
 
-def _wait_for_foreground(io: _PromptIo):
+def _wait_for_foreground(channel: _StdChannel):
     # If the program is in the background, stop until `fg` brings it back.
     # Only makes sense when the question is on a terminal.
-    term = io.term
+    term = channel.interactive_term
     if not term.is_tty:
         return
 
@@ -1720,40 +1720,24 @@ def _wait_for_foreground(io: _PromptIo):
         return
 
     _place_notice(
-        io.channel,
+        channel,
         "User input is requested in background process, use `fg %s` to resume",
         os.getpid(),
     )
     yuio.term._pause()
 
 
-@dataclass(frozen=True, slots=True)
-class _PromptIo:
-    channel: MessageChannelBase
-    """
-    Where the prompt and the notices around it go. Prints past a pause:
-    a queued prompt can't be answered.
-
-    """
-
-    term: yuio.term.InteractiveTerm
-    """
-    Where the answer is read from.
-
-    """
-
-
-def _prompt_io() -> _PromptIo:
+def _prompt_channel() -> _StdChannel:
+    # Where a prompt and the notices around it go; the answer is read from
+    # its terminal. Prints past a pause: a queued prompt can't be answered.
     # `--interactive` moves the question to the tty when there is one;
     # otherwise it stays on stderr.
-    io_state = _state()
-    if io_state.interactive:
-        tty = yuio.term.get_tty(color_support=io_state.color)
+    state = _state()
+    if state.interactive:
+        tty = yuio.term.get_tty(color_support=state.color)
         if tty is not None:
-            return _PromptIo(
-                _StdChannel(tty, on_display=True, bypass_suspension=True), tty
-            )
-    return _PromptIo(io_state.bypass_stderr, io_state.stderr_term)
+            return _StdChannel(tty, on_display=True, bypass_suspension=True)
+    return state.bypass_stderr
 
 
 def _describe_value(parser: yuio.parse.Parser[_t.Any], value: _t.Any) -> str:
@@ -1835,8 +1819,8 @@ def _ask(
         )
         return default
 
-    io = _prompt_io()
-    channel = io.channel
+    channel = _prompt_channel()
+    term = channel.interactive_term
     ctx = channel.make_repr_context()
 
     if default_interactive is None and not yuio.parse._is_optional_parser(parser):
@@ -1845,7 +1829,7 @@ def _ask(
     base_color = ctx.get_color("msg/text:question")
     prompt = yuio.string.colorize(msg, *args, default_color=base_color, ctx=ctx)
 
-    use_widget = io.term.can_run_widgets
+    use_widget = term.can_run_widgets
 
     if not input_description:
         if use_widget:
@@ -1857,7 +1841,7 @@ def _ask(
     if default_interactive is not yuio.MISSING and default_description is None:
         default_description = _describe_value(parser, default_interactive)
 
-    _wait_for_foreground(io)
+    _wait_for_foreground(channel)
 
     if use_widget:
         # Use widget.
@@ -1878,7 +1862,7 @@ def _ask(
         widget = _AskWidget(prompt, inner_widget)
         with SuspendOutput():
             try:
-                result = widget.run(io.term, ctx.theme)
+                result = widget.run(term, ctx.theme)
             except EOFError as e:  # pragma: no cover
                 raise UserIoError("Unexpected end of input") from e
             except OSError as e:  # pragma: no cover
@@ -1919,7 +1903,7 @@ def _ask(
         with SuspendOutput():
             while True:
                 try:
-                    answer = do_input(io, prompt)
+                    answer = do_input(channel, prompt)
                 except EOFError as e:
                     if default is yuio.MISSING:
                         raise UserIoError("Unexpected end of input") from e
@@ -1945,9 +1929,9 @@ def _ask(
                         channel.error(e)
 
 
-def _readline(io: _PromptIo) -> str:
+def _readline(channel: _StdChannel) -> str:
     # Empty string means EOF; a blank line still has its line ending.
-    line = io.term.istream.readline()
+    line = channel.interactive_term.istream.readline()
     if not line:
         raise EOFError("end of input")
     return line.rstrip("\r\n")
@@ -1957,24 +1941,26 @@ if os.name == "posix":
     # Getpass implementation is based on the standard `getpass` module, with a few
     # Yuio-specific modifications.
 
-    def _getpass_fallback(io: _PromptIo, prompt: yuio.string.ColorizedString) -> str:
-        io.channel.warning("Warning: Password input may be echoed.")
-        return _read(io, prompt)
+    def _getpass_fallback(
+        channel: _StdChannel, prompt: yuio.string.ColorizedString
+    ) -> str:
+        channel.warning("Warning: Password input may be echoed.")
+        return _read(channel, prompt)
 
-    def _read(io: _PromptIo, prompt: yuio.string.ColorizedString) -> str:
-        io.channel.info(prompt, add_newline=False, tag="question")
-        return _readline(io)
+    def _read(channel: _StdChannel, prompt: yuio.string.ColorizedString) -> str:
+        channel.info(prompt, add_newline=False, tag="question")
+        return _readline(channel)
 
-    def _getpass(io: _PromptIo, prompt: yuio.string.ColorizedString) -> str:
+    def _getpass(channel: _StdChannel, prompt: yuio.string.ColorizedString) -> str:
         import termios
 
-        term = io.term
+        term = channel.interactive_term
 
         try:
             fd = term.istream.fileno()
         except (AttributeError, ValueError):
             # We can't control the tty or stdin. Give up and use normal IO.
-            return _getpass_fallback(io, prompt)
+            return _getpass_fallback(channel, prompt)
 
         result: str | None = None
 
@@ -1985,8 +1971,8 @@ if os.name == "posix":
             tcsetattr_flags = termios.TCSAFLUSH | getattr(termios, "TCSASOFT", 0)
             try:
                 termios.tcsetattr(fd, tcsetattr_flags, new_mode)
-                io.channel.info(prompt, add_newline=False, tag="question")
-                result = _readline(io)
+                channel.info(prompt, add_newline=False, tag="question")
+                result = _readline(channel)
                 term.ostream.write("\n")
                 term.ostream.flush()
             finally:
@@ -1998,24 +1984,26 @@ if os.name == "posix":
                 raise
             else:
                 # We can't control the tty or stdin. Give up and use normal IO.
-                return _getpass_fallback(io, prompt)
+                return _getpass_fallback(channel, prompt)
 
         assert result is not None
         return result
 
 elif os.name == "nt":
 
-    def _do_read(io: _PromptIo, prompt: yuio.string.ColorizedString, echo: bool) -> str:
+    def _do_read(
+        channel: _StdChannel, prompt: yuio.string.ColorizedString, echo: bool
+    ) -> str:
         import msvcrt
 
-        if io.term.ostream_is_tty:
-            io.channel.info(prompt, add_newline=False, tag="question")
+        if channel.term.ostream_is_tty:
+            channel.info(prompt, add_newline=False, tag="question")
         else:
             for c in str(prompt):
                 msvcrt.putwch(c)
 
-        if io.term.ostream_is_tty and echo:
-            return _readline(io)
+        if channel.term.ostream_is_tty and echo:
+            return _readline(channel)
         else:
             result = ""
             while True:
@@ -2045,21 +2033,21 @@ elif os.name == "nt":
 
         return result
 
-    def _read(io: _PromptIo, prompt: yuio.string.ColorizedString):
-        return _do_read(io, prompt, echo=True)
+    def _read(channel: _StdChannel, prompt: yuio.string.ColorizedString):
+        return _do_read(channel, prompt, echo=True)
 
-    def _getpass(io: _PromptIo, prompt: yuio.string.ColorizedString):
-        return _do_read(io, prompt, echo=False)
+    def _getpass(channel: _StdChannel, prompt: yuio.string.ColorizedString):
+        return _do_read(channel, prompt, echo=False)
 
 else:
 
-    def _getpass(io: _PromptIo, prompt: yuio.string.ColorizedString) -> str:
-        io.channel.warning("Warning: Password input may be echoed.")
-        return _read(io, prompt)
+    def _getpass(channel: _StdChannel, prompt: yuio.string.ColorizedString) -> str:
+        channel.warning("Warning: Password input may be echoed.")
+        return _read(channel, prompt)
 
-    def _read(io: _PromptIo, prompt: yuio.string.ColorizedString) -> str:
-        io.channel.info(prompt, add_newline=False, tag="question")
-        return _readline(io)
+    def _read(channel: _StdChannel, prompt: yuio.string.ColorizedString) -> str:
+        channel.info(prompt, add_newline=False, tag="question")
+        return _readline(channel)
 
 
 def interactive() -> bool:
@@ -2133,10 +2121,11 @@ def wait_for_user(
     if not interactive():
         return
 
-    io = _prompt_io()
-    ctx = io.channel.make_repr_context()
+    channel = _prompt_channel()
+    term = channel.interactive_term
+    ctx = channel.make_repr_context()
 
-    _wait_for_foreground(io)
+    _wait_for_foreground(channel)
 
     prompt = yuio.string.colorize(
         msg.rstrip(), *args, default_color="msg/text:question", ctx=ctx
@@ -2145,10 +2134,10 @@ def wait_for_user(
 
     with SuspendOutput():
         try:
-            if io.term.can_run_widgets:
-                _WaitForUserWidget(prompt).run(io.term, ctx.theme)
+            if term.can_run_widgets:
+                _WaitForUserWidget(prompt).run(term, ctx.theme)
             else:
-                _read(io, prompt)
+                _read(channel, prompt)
         except (OSError, EOFError):
             return
 
@@ -2281,8 +2270,8 @@ def edit(
     if not interactive():
         raise UserIoError("Can't run editor in non-interactive environment")
 
-    io = _prompt_io()
-    term = io.term
+    channel = _prompt_channel()
+    term = channel.interactive_term
 
     if editor is None:
         editor = detect_editor(fallbacks)
@@ -2308,7 +2297,7 @@ def edit(
     if dedent:
         text = _dedent(text)
 
-    _wait_for_foreground(io)
+    _wait_for_foreground(channel)
 
     fd, filepath = tempfile.mkstemp(text=True, suffix=file_ext)
     try:
@@ -2424,8 +2413,8 @@ def shell(
     if not interactive():
         raise UserIoError("Can't run shell in non-interactive environment")
 
-    io = _prompt_io()
-    term = io.term
+    channel = _prompt_channel()
+    term = channel.interactive_term
 
     if shell is None:
         shell = detect_shell(fallbacks=fallbacks)
@@ -2448,7 +2437,7 @@ def shell(
             "Can't run shell: terminal streams don't have file descriptors"
         )
 
-    _wait_for_foreground(io)
+    _wait_for_foreground(channel)
 
     args = [shell]
     env = os.environ.copy()
@@ -3226,6 +3215,11 @@ class _StdChannel(MessageChannel):
         self._for_stdout = for_stdout
         self._on_display = on_display
         self._bypass_suspension = bypass_suspension
+
+    @property
+    def interactive_term(self) -> yuio.term.InteractiveTerm:
+        # `term`, as the type this channel is built and re-targeted with.
+        return _t.cast(yuio.term.InteractiveTerm, self.term)
 
     @property
     def theme(self) -> yuio.theme.Theme:
