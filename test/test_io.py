@@ -46,6 +46,7 @@ from .conftest import (
     make_term,
     pin_prompt_state,
     run_isolated_snippet,
+    run_on_a_terminal,
 )
 
 _PALETTE = make_palette()
@@ -6005,46 +6006,6 @@ def _run_as_a_job(
     )
 
 
-# Runs a script with a pseudo-terminal as its controlling terminal and all three
-# standard streams, answers the colour query the way a terminal would, and
-# prints what the terminal was sent.
-_TERMINAL_EMULATOR = r"""
-import os
-import pty
-import sys
-
-script, stdin_path = sys.argv[1:]
-
-reply = (
-    "\x1b]10;rgb:bfbf/bfbf/bfbf\x1b\\"
-    + "\x1b]11;rgb:0000/0000/0000\x1b\\"
-    + "".join(f"\x1b]4;{i};rgb:8080/8080/8080\x1b\\" for i in range(16))
-    + "\x1b[?c"
-).encode()
-
-pid, terminal = pty.fork()
-if pid == 0:
-    if stdin_path != "-":
-        os.dup2(os.open(stdin_path, os.O_RDONLY), 0)
-    os.execv(sys.executable, [sys.executable, script])
-
-shown = b""
-answered = False
-while True:
-    try:
-        chunk = os.read(terminal, 4096)
-    except OSError:
-        break
-    if not chunk:
-        break
-    shown += chunk
-    if not answered and b"\x1b[c" in shown:
-        os.write(terminal, reply)
-        answered = True
-os.waitpid(pid, 0)
-sys.stdout.buffer.write(shown)
-"""
-
 _REPORT_THE_PALETTE = """
 import yuio.io
 import yuio.theme
@@ -6067,27 +6028,10 @@ with open("result", "w") as result:
 @pytest.mark.linux
 @pytest.mark.darwin
 class TestThePaletteOnARealTerminal:
-    @staticmethod
-    def _run(tmp_path: pathlib.Path, *, stdin: str = "-") -> tuple[str, bytes]:
-        (tmp_path / "emulator.py").write_text(_TERMINAL_EMULATOR, encoding="utf-8")
-        (tmp_path / "script.py").write_text(_REPORT_THE_PALETTE, encoding="utf-8")
-        env = clean_child_env({"TERM": "xterm-256color"})
-        for name in ("NO_COLOR", "FORCE_NO_COLOR", "YUIO_DISABLE_OSC_QUERIES"):
-            env.pop(name, None)
-        proc = subprocess.run(
-            [sys.executable, "emulator.py", "script.py", stdin],
-            cwd=tmp_path,
-            env=env,
-            capture_output=True,
-            timeout=60,
-        )
-        assert proc.returncode == 0, proc.stderr
-        return (tmp_path / "result").read_text(encoding="utf-8"), proc.stdout
-
     def test_a_program_on_a_terminal_gets_the_terminals_palette(
         self, tmp_path: pathlib.Path
     ):
-        result, shown = self._run(tmp_path)
+        result, shown = run_on_a_terminal(_REPORT_THE_PALETTE, tmp_path)
 
         assert b"\x1b]11;?" in shown
         assert result == "palette"
@@ -6095,7 +6039,9 @@ class TestThePaletteOnARealTerminal:
     def test_a_program_with_redirected_input_does_not_ask(self, tmp_path: pathlib.Path):
         (tmp_path / "answers").write_text("", encoding="utf-8")
 
-        result, shown = self._run(tmp_path, stdin="answers")
+        result, shown = run_on_a_terminal(
+            _REPORT_THE_PALETTE, tmp_path, stdin="answers"
+        )
 
         assert b"\x1b]" not in shown
         assert result == "no palette"

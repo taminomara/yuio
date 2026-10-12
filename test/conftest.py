@@ -536,6 +536,85 @@ def run_isolated_snippet(
     return proc.stdout
 
 
+# Runs a script with a pseudo-terminal as its controlling terminal and all three
+# standard streams, answers the colour query the way a terminal would, and
+# prints what the terminal was sent.
+_TERMINAL_EMULATOR = r"""
+import os
+import pty
+import sys
+
+script, stdin_path = sys.argv[1:]
+
+reply = (
+    "\x1b]10;rgb:bfbf/bfbf/bfbf\x1b\\"
+    + "\x1b]11;rgb:0000/0000/0000\x1b\\"
+    + "".join(f"\x1b]4;{i};rgb:8080/8080/8080\x1b\\" for i in range(16))
+    + "\x1b[?c"
+).encode()
+
+pid, terminal = pty.fork()
+if pid == 0:
+    if stdin_path != "-":
+        os.dup2(os.open(stdin_path, os.O_RDONLY), 0)
+    os.execv(sys.executable, [sys.executable, script])
+
+shown = b""
+answered = False
+while True:
+    try:
+        chunk = os.read(terminal, 4096)
+    except OSError:
+        break
+    if not chunk:
+        break
+    shown += chunk
+    if not answered and b"\x1b[c" in shown:
+        os.write(terminal, reply)
+        answered = True
+os.waitpid(pid, 0)
+sys.stdout.buffer.write(shown)
+"""
+
+
+def run_on_a_terminal(
+    script: str,
+    tmp_path: pathlib.Path,
+    *,
+    stdin: str = "-",
+    extra_env: dict[str, str] | None = None,
+) -> tuple[str, bytes]:
+    """
+    Run `script` with a pseudo-terminal as its controlling terminal and all
+    three standard streams. `stdin` names a file to redirect standard input
+    from. Returns what the script wrote to the file ``result`` and what the
+    terminal was sent.
+
+    """
+
+    (tmp_path / "emulator.py").write_text(_TERMINAL_EMULATOR, encoding="utf-8")
+    (tmp_path / "script.py").write_text(textwrap.dedent(script), encoding="utf-8")
+    env = clean_child_env()
+    for name in (
+        "NO_COLOR",
+        "FORCE_NO_COLOR",
+        "FORCE_COLOR",
+        "COLORTERM",
+        "YUIO_DISABLE_OSC_QUERIES",
+    ):
+        env.pop(name, None)
+    env.update({"TERM": "xterm-256color", **(extra_env or {})})
+    proc = subprocess.run(
+        [sys.executable, "emulator.py", "script.py", stdin],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        timeout=60,
+    )
+    assert proc.returncode == 0, proc.stderr
+    return (tmp_path / "result").read_text(encoding="utf-8"), proc.stdout
+
+
 # A diagnostic pinned as `(line, rule-code)`: the line the error is reported on
 # and the checker's own rule name (e.g. "reportArgumentType" / "invalid-argument-type").
 Diagnostic = tuple[int, str]

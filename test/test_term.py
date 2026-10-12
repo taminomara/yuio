@@ -13,7 +13,7 @@ import yuio
 import yuio.color
 import yuio.term
 
-from .conftest import _TtyStream
+from .conftest import _TtyStream, run_on_a_terminal
 
 
 class WindowsConsoleIO(io.BytesIO):
@@ -732,6 +732,79 @@ def test_detect_ci_color_support(env_vars, expected, monkeypatch: pytest.MonkeyP
     for k, v in env_vars.items():
         monkeypatch.setenv(k, v)
     assert yuio.term.detect_ci_color_support() == expected
+
+
+_CTTY_PROBE = """
+    import io
+    import os
+    import pty
+    import subprocess
+    import sys
+
+    import yuio.term
+
+    facts = {"stderr": yuio.term._is_ctty(sys.stderr)}
+    with open("/dev/tty", "w") as tty:
+        facts["dev tty"] = yuio.term._is_ctty(tty)
+    primary, secondary = pty.openpty()
+    with open(secondary, "w") as other:
+        facts["other terminal"] = yuio.term._is_ctty(other)
+    os.close(primary)
+    read_end, write_end = os.pipe()
+    with open(write_end, "w") as pipe:
+        facts["pipe"] = yuio.term._is_ctty(pipe)
+    os.close(read_end)
+    with open("plain.txt", "w") as file:
+        facts["file"] = yuio.term._is_ctty(file)
+    detached = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import sys, yuio.term; print(yuio.term._is_ctty(sys.stderr))",
+        ],
+        start_new_session=True,
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    facts["new session"] = detached.stdout.strip() == "True"
+    with open("result", "w") as result:
+        result.write(repr(facts))
+"""
+
+
+class TestIsCtty:
+    @pytest.mark.linux
+    @pytest.mark.darwin
+    def test_only_the_controlling_terminal_is_ours(self, tmp_path):
+        result, _ = run_on_a_terminal(_CTTY_PROBE, tmp_path)
+
+        assert ast.literal_eval(result) == {
+            "stderr": True,
+            "dev tty": True,
+            "other terminal": False,
+            "pipe": False,
+            "file": False,
+            "new session": False,
+        }
+
+    def test_a_stream_with_no_descriptor_is_not_ours(self):
+        assert yuio.term._is_ctty(io.StringIO()) is False
+
+    def test_a_stream_whose_descriptor_is_not_a_number_is_not_ours(self):
+        class Odd(io.StringIO):
+            def fileno(self):
+                return None
+
+        assert yuio.term._is_ctty(Odd()) is False
+
+    def test_a_file_is_not_ours(self, tmp_path):
+        with open(tmp_path / "plain.txt", "w") as file:
+            assert yuio.term._is_ctty(file) is False
+
+    @pytest.mark.windows
+    def test_the_null_device_is_not_the_console(self):
+        with open(os.devnull, "w") as null:
+            assert yuio.term._is_ctty(null) is False
 
 
 class TestCiDetectionReadsValues:

@@ -1016,6 +1016,14 @@ if os.name == "posix":
         except Exception:  # pragma: no cover
             return False
 
+    def _is_ctty(stream: _t.TextIO) -> bool:
+        # `tcgetpgrp` answers only for our controlling terminal.
+        try:
+            os.tcgetpgrp(stream.fileno())
+            return True
+        except Exception:
+            return False
+
     def _parent_of(pid: int) -> int:
         # The command name in parentheses can contain spaces, so count fields
         # from the last `)`. Raises without `/proc`.
@@ -1142,6 +1150,15 @@ elif os.name == "nt":
             return False
         return _IsWindowVisible(window)
 
+    def _is_ctty(stream: _t.TextIO) -> bool:
+        # A process has at most one console, and only a console handle has a
+        # mode; `isatty` is also true for `NUL`.
+        try:
+            handle = msvcrt.get_osfhandle(stream.fileno())
+            return bool(_GetConsoleMode(handle, ctypes.byref(ctypes.wintypes.DWORD())))
+        except Exception:
+            return False
+
     def _may_stop_on(ostream: _t.TextIO) -> bool:
         # No job control on Windows.
         return False
@@ -1252,6 +1269,9 @@ elif os.name == "nt":
 else:  # pragma: no cover
 
     def _is_foreground(stream: _t.TextIO | None) -> bool:
+        return False
+
+    def _is_ctty(stream: _t.TextIO) -> bool:
         return False
 
     def _may_stop_on(ostream: _t.TextIO) -> bool:
