@@ -402,21 +402,9 @@ class InteractiveTerm(Term):
         return self.color_support >= ColorSupport.ANSI and self.is_tty
 
 
-_CI_ENV_VARS = [
-    "TRAVIS",
-    "CIRCLECI",
-    "APPVEYOR",
-    "GITLAB_CI",
-    "BUILDKITE",
-    "DRONE",
-    "TEAMCITY_VERSION",
-    "GITHUB_ACTIONS",
-]
-
-
 def stream_is_unicode(stream: _t.TextIO, /) -> bool:
     """
-    Determine of stream's encoding is some version of unicode.
+    Determine if stream's encoding is some version of unicode.
 
     """
 
@@ -469,7 +457,16 @@ def get_tty_size(
 
 
 _IN_CI = None
-
+_CI_ENV_VARS = [
+    "TRAVIS",
+    "CIRCLECI",
+    "APPVEYOR",
+    "GITLAB_CI",
+    "BUILDKITE",
+    "DRONE",
+    "TEAMCITY_VERSION",
+    "GITHUB_ACTIONS",
+]
 _FALSEY_ENV_VALUES = frozenset({"", "0", "false", "no", "off"})
 
 
@@ -567,8 +564,6 @@ def get_tty_ostream() -> _t.TextIO | None:
     On Unix, this is a stream connected to ``/dev/tty``. On Windows, it is a stream
     connected to ``CONOUT$``. Returns :data:`None` if there is no such stream.
 
-    Pass the result to :func:`get_term_from_stream` to get its capabilities.
-
     """
 
     _prepare_tty()
@@ -581,9 +576,6 @@ def get_tty_istream() -> _t.TextIO | None:
 
     On Unix, this is a stream connected to ``/dev/tty``. On Windows, it is a stream
     connected to ``CONIN$``. Returns :data:`None` if there is no such stream.
-
-    Pass the result to :func:`get_interactive_term_from_streams` as ``istream``
-    to get its capabilities.
 
     """
 
