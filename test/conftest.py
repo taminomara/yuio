@@ -367,8 +367,6 @@ def _reset_terminal_resolution():
     yuio.term._TTY_SETUP_PERFORMED = False
     yuio.term._TTY_OSTREAM = None
     yuio.term._TTY_ISTREAM = None
-    yuio.term._VT_PROCESSING_PERFORMED = False
-    yuio.term._VT_PROCESSING = False
     yuio.term._IN_CI = None
 
 
@@ -433,7 +431,6 @@ def setup_io(
         return
 
     assert yuio.term._TTY_SETUP_PERFORMED is False, "previous test didn't clean up"
-    assert yuio.term._VT_PROCESSING_PERFORMED is False, "previous test didn't clean up"
     assert yuio.term._TTY_OSTREAM is None, "previous test didn't clean up"
     assert yuio.term._TTY_ISTREAM is None, "previous test didn't clean up"
     assert yuio.io._STATE is None, "previous test didn't clean up"

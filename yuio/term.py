@@ -118,13 +118,10 @@ T = _t.TypeVar("T")
 
 _LOCK = threading.RLock()
 
-# Each `_*_PERFORMED` flag is set after the globals it guards are assigned.
+# The `_PERFORMED` flag is set after the globals it guards are assigned.
 _TTY_SETUP_PERFORMED: bool = False
 _TTY_OSTREAM: _t.TextIO | None = None
 _TTY_ISTREAM: _t.TextIO | None = None
-
-_VT_PROCESSING_PERFORMED: bool = False
-_VT_PROCESSING: bool = False
 
 
 # Redefine canonical streams so that we don't monkeypatch `sys.__std*__` in tests.
@@ -612,7 +609,7 @@ def get_term_from_stream(
     """
 
     if os.name == "nt":
-        _enable_vt_processing()
+        _enable_vt_processing(ostream)
     return Term(
         ostream,
         color_support=_as_color_support(color_support),
@@ -682,7 +679,7 @@ def _resolve_term_capabilities(
         level = color_support
 
     # Always enable VT processing, but only raise a level we detected ourselves.
-    vt_processing = os.name == "nt" and _enable_vt_processing()
+    vt_processing = os.name == "nt" and _enable_vt_processing(ostream)
     if vt_processing and (color_support is None or color_support is True):
         level = ColorSupport.ANSI_TRUE
 
@@ -1096,7 +1093,7 @@ if os.name == "posix":
         except (OSError, ValueError, termios.error):
             pass
 
-    def _enable_vt_processing() -> bool:
+    def _enable_vt_processing(ostream: _t.TextIO) -> bool:
         return False  # This is a windows functionality
 
     def _pause():
@@ -1142,8 +1139,6 @@ elif os.name == "nt":
     _ENABLE_VIRTUAL_TERMINAL_PROCESSING = 0x0004
     _ENABLE_VIRTUAL_TERMINAL_INPUT = 0x0200
 
-    _ISTREAM_HANDLE = None
-
     def _is_foreground(stream: _t.TextIO | None) -> bool:
         window = _GetConsoleWindow()
         if not window:
@@ -1170,21 +1165,13 @@ elif os.name == "nt":
         bracketed_paste: bool = False,
         modify_keyboard: bool = False,
     ):
-        global _ISTREAM_HANDLE
-
-        if _ISTREAM_HANDLE is None:
-            _prepare_tty()
-            if _TTY_ISTREAM is None:
-                raise RuntimeError(
-                    "can't enter raw mode: no controlling terminal input"
-                )
-            _ISTREAM_HANDLE = msvcrt.get_osfhandle(_TTY_ISTREAM.fileno())
+        handle = msvcrt.get_osfhandle(istream.fileno())
 
         mode = ctypes.wintypes.DWORD()
-        success = _GetConsoleMode(_ISTREAM_HANDLE, ctypes.byref(mode))
+        success = _GetConsoleMode(handle, ctypes.byref(mode))
         if not success:
             raise ctypes.WinError()
-        success = _SetConsoleMode(_ISTREAM_HANDLE, _ENABLE_VIRTUAL_TERMINAL_INPUT)
+        success = _SetConsoleMode(handle, _ENABLE_VIRTUAL_TERMINAL_INPUT)
         if not success:
             raise ctypes.WinError()
 
@@ -1192,14 +1179,14 @@ elif os.name == "nt":
             with _with_input_modes(ostream, bracketed_paste, modify_keyboard):
                 yield
         finally:
-            success = _SetConsoleMode(_ISTREAM_HANDLE, mode)
+            success = _SetConsoleMode(handle, mode)
             if not success:
                 raise ctypes.WinError()
 
     def _read_keycode(
         ostream: _t.TextIO, istream: _t.TextIO, timeout: float = 0
     ) -> str:
-        assert _ISTREAM_HANDLE is not None
+        handle = msvcrt.get_osfhandle(istream.fileno())
 
         CHAR16 = ctypes.wintypes.WCHAR * 16
 
@@ -1207,7 +1194,7 @@ elif os.name == "nt":
         buffer = CHAR16()
 
         success = _ReadConsoleW(
-            _ISTREAM_HANDLE,
+            handle,
             ctypes.byref(buffer),
             16,
             ctypes.byref(n_read),
@@ -1227,25 +1214,8 @@ elif os.name == "nt":
         except (OSError, ValueError):
             pass
 
-    def _enable_vt_processing() -> bool:
-        global _VT_PROCESSING_PERFORMED, _VT_PROCESSING
-
-        if _VT_PROCESSING_PERFORMED:
-            return _VT_PROCESSING
-
-        _prepare_tty()
-
-        with _LOCK:
-            if _VT_PROCESSING_PERFORMED:
-                return _VT_PROCESSING
-
-            _VT_PROCESSING = _TTY_OSTREAM is not None and _set_console_vt_mode(
-                _TTY_OSTREAM
-            )
-            _VT_PROCESSING_PERFORMED = True
-            return _VT_PROCESSING
-
-    def _set_console_vt_mode(ostream: _t.TextIO) -> bool:
+    def _enable_vt_processing(ostream: _t.TextIO) -> bool:
+        # The mode belongs to the screen buffer behind this handle.
         try:
             version = sys.getwindowsversion()
             if version.major < 10 or version.build < 14931:
@@ -1295,7 +1265,7 @@ else:  # pragma: no cover
     def _flush_input_buffer(istream: _t.TextIO):
         raise OSError("not supported")
 
-    def _enable_vt_processing() -> bool:
+    def _enable_vt_processing(ostream: _t.TextIO) -> bool:
         raise OSError("not supported")
 
     def _pause():

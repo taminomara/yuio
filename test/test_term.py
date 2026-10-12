@@ -807,6 +807,23 @@ class TestIsCtty:
             assert yuio.term._is_ctty(null) is False
 
 
+class TestVtProcessing:
+    def test_the_stream_given_is_the_one_switched(self, monkeypatch):
+        switched = []
+        monkeypatch.setattr("os.name", "nt")
+        monkeypatch.setattr(yuio.term, "_is_ctty", lambda stream: True)
+        monkeypatch.setattr(
+            yuio.term,
+            "_enable_vt_processing",
+            lambda stream: switched.append(stream) or True,
+        )
+        stream = io.StringIO()
+
+        yuio.term.get_term_from_stream(stream)
+
+        assert switched == [stream]
+
+
 class TestCiDetectionReadsValues:
     @pytest.fixture(autouse=True)
     def reset_cache(self, monkeypatch: pytest.MonkeyPatch):
@@ -1060,7 +1077,4 @@ class TestPublicationOrder:
             )
 
         # Guards against the search silently finding nothing.
-        assert checked == {
-            "_prepare_tty",
-            "_enable_vt_processing",
-        }
+        assert checked == {"_prepare_tty"}
