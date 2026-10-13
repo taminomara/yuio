@@ -231,6 +231,10 @@ palette_for_tests = yuio.term.TerminalPalette(
     lightness=yuio.term.Lightness.DARK,
 )
 
+# What `_query_term` hands back for the canned reply: everything before the
+# device-attributes answer.
+_OSC_REPLY = MockOStream._OSC_R.removesuffix("\x1b[?c")
+
 
 @pytest.mark.parametrize(
     ("level", "ansi", "ansi_256", "ansi_true"),
@@ -1021,9 +1025,7 @@ class TestQueryTerminalPalette:
         self, change, answering_terminal, monkeypatch
     ):
         called = []
-        monkeypatch.setattr(
-            yuio.term, "_query_standard_colors", lambda *a: called.append(a)
-        )
+        monkeypatch.setattr(yuio.term, "_query_term", lambda *a: called.append(a))
         term = dataclasses.replace(answering_terminal, **change)
         assert yuio.term.query_terminal_palette(term) is None
         assert called == []
@@ -1032,10 +1034,15 @@ class TestQueryTerminalPalette:
         self, answering_terminal, monkeypatch
     ):
         called = []
-        monkeypatch.setattr(
-            yuio.term, "_query_standard_colors", lambda *a: called.append(a)
-        )
+        monkeypatch.setattr(yuio.term, "_query_term", lambda *a: called.append(a))
         monkeypatch.setattr(yuio.term, "is_foreground", lambda *_, **__: False)
+        assert yuio.term.query_terminal_palette(answering_terminal) is None
+        assert called == []
+
+    def test_disabled_queries_are_not_sent(self, answering_terminal, monkeypatch):
+        called = []
+        monkeypatch.setattr(yuio.term, "_query_term", lambda *a: called.append(a))
+        monkeypatch.setenv("YUIO_DISABLE_OSC_QUERIES", "1")
         assert yuio.term.query_terminal_palette(answering_terminal) is None
         assert called == []
 
@@ -1066,12 +1073,10 @@ class TestQueryTerminalPalette:
             yuio.term.query_terminal_palette(answering_terminal)
 
     def test_nothing_is_cached(self, answering_terminal, monkeypatch):
-        answers = iter([None, palette_for_tests])
-        monkeypatch.setattr(
-            yuio.term, "_query_standard_colors", lambda *_: next(answers)
-        )
+        answers = iter([None, _OSC_REPLY])
+        monkeypatch.setattr(yuio.term, "_query_term", lambda *_: next(answers))
         assert yuio.term.query_terminal_palette(answering_terminal) is None
-        assert yuio.term.query_terminal_palette(answering_terminal) is palette_for_tests
+        assert yuio.term.query_terminal_palette(answering_terminal) == palette_for_tests
 
     def test_the_old_name_is_gone(self):
         assert not hasattr(yuio.term, "TerminalTheme")

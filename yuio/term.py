@@ -684,34 +684,6 @@ def _prepare_tty() -> None:
                 _TTY_SETUP_PERFORMED = True
 
 
-def query_terminal_palette(term: InteractiveTerm, /) -> TerminalPalette | None:
-    """
-    Ask a terminal for its colors.
-
-    Returns :data:`None` when the terminal cannot answer: it can't run
-    widgets (see :attr:`InteractiveTerm.can_run_widgets`), either end is not
-    in the foreground, or OSC queries are disabled with
-    ``YUIO_DISABLE_OSC_QUERIES``.
-
-    This writes escape sequences to the terminal and waits for the reply, so
-    ask once and keep the answer; :mod:`yuio.io` does this for the terminal
-    it prints to. Nothing is cached here, and errors propagate.
-
-    Only the terminal is checked, not the process around it. Don't ask where
-    nobody may be there to answer, or where the reply can land in another
-    program's input: in a continuous integration run, or in a pipeline whose
-    programs share the terminal. :mod:`yuio.io` asks only when the run
-    is :func:`interactive <yuio.io.interactive>`.
-
-    """
-
-    if not term.can_run_widgets:
-        return None
-    if not is_foreground(term.ostream) or not is_foreground(term.istream):
-        return None
-    return _query_standard_colors(term.ostream, term.istream)
-
-
 def _find_tty():
     global _TTY_OSTREAM, _TTY_ISTREAM
 
@@ -744,16 +716,38 @@ def _find_tty():
         _TTY_OSTREAM = tty_out
 
 
-def _query_standard_colors(
-    ostream: _t.TextIO, istream: _t.TextIO
-) -> TerminalPalette | None:
+def query_terminal_palette(term: InteractiveTerm, /) -> TerminalPalette | None:
+    """
+    Ask a terminal for its colors.
+
+    Returns :data:`None` when the terminal cannot answer: it can't run
+    widgets (see :attr:`InteractiveTerm.can_run_widgets`), either end is not
+    in the foreground, or OSC queries are disabled with
+    ``YUIO_DISABLE_OSC_QUERIES``.
+
+    This writes escape sequences to the terminal and waits for the reply, so
+    ask once and keep the answer; :mod:`yuio.io` does this for the terminal
+    it prints to. Nothing is cached here, and errors propagate.
+
+    Only the terminal is checked, not the process around it. Don't ask where
+    nobody may be there to answer, or where the reply can land in another
+    program's input: in a continuous integration run, or in a pipeline whose
+    programs share the terminal. :mod:`yuio.io` asks only when the run
+    is :func:`interactive <yuio.io.interactive>`.
+
+    """
+
+    if not term.can_run_widgets:
+        return None
+    if not is_foreground(term.ostream) or not is_foreground(term.istream):
+        return None
     if "YUIO_DISABLE_OSC_QUERIES" in os.environ:
         return None
 
     query = "\x1b]10;?\x1b\\\x1b]11;?\x1b\\" + "".join(
         [f"\x1b]4;{i};?\x1b\\" for i in range(16)]
     )
-    response = _query_term(ostream, istream, query)
+    response = _query_term(term.ostream, term.istream, query)
     if not response:
         return None
 
