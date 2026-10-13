@@ -443,9 +443,10 @@ def get_tty_size(
 
 def same_device(a: _t.TextIO, b: _t.TextIO, /) -> bool:
     """
-    Check whether two streams are one open file: the terminal that shows
-    a prompt is the one that reads the answer, or a stream reaches the
-    terminal tasks are drawn on.
+    Check whether two streams are the same open file.
+
+    On Windows, handles that report no identity (consoles, pipes) are compared
+    by kind: two console streams are one device, two pipes are not.
 
     """
 
@@ -510,7 +511,7 @@ def detect_ci() -> bool:
 def detect_ci_color_support() -> ColorSupport:
     """
     Scan environment variables to detect an appropriate level of color support
-    of a CI environment. This is the level forced color gets in a CI run,
+    of a CI environment. Forced color is raised to this level in a CI run,
     where the standard streams are pipes and nothing else describes them.
 
     Only vendor-specific variables are checked. A bare ``CI`` returns
@@ -952,19 +953,16 @@ if os.name == "posix":
     import termios
     import tty
 
-    def is_foreground(stream: _t.TextIO | None) -> bool:
+    def is_foreground(stream: _t.TextIO) -> bool:
         """
         Check whether this process is in the foreground on the terminal
         behind `stream`: it can draw there and read keys. A stopped or
         backgrounded process is not.
 
-        On Windows, where there is one console, this checks that its window
-        is visible, and `stream` is ignored.
-
         """
 
         try:
-            return stream is not None and os.getpgrp() == os.tcgetpgrp(stream.fileno())
+            return os.getpgrp() == os.tcgetpgrp(stream.fileno())
         except Exception:  # pragma: no cover
             return False
 
@@ -1097,14 +1095,14 @@ elif os.name == "nt":
     _ENABLE_VIRTUAL_TERMINAL_PROCESSING = 0x0004
     _ENABLE_VIRTUAL_TERMINAL_INPUT = 0x0200
 
-    def is_foreground(stream: _t.TextIO | None) -> bool:
+    def is_foreground(stream: _t.TextIO) -> bool:
         """
         Check whether this process is in the foreground on the terminal
         behind `stream`: it can draw there and read keys. A stopped or
         backgrounded process is not.
 
-        On Windows, where there is one console, this checks that its window
-        is visible, and `stream` is ignored.
+        Windows has one console, so this checks that its window is visible
+        and ignores `stream`.
 
         """
 
@@ -1194,14 +1192,18 @@ elif os.name == "nt":
                 return False
 
             handle = msvcrt.get_osfhandle(ostream.fileno())
-            return bool(
-                _SetConsoleMode(
-                    handle,
-                    _ENABLE_PROCESSED_OUTPUT
-                    | _ENABLE_WRAP_AT_EOL_OUTPUT
-                    | _ENABLE_VIRTUAL_TERMINAL_PROCESSING,
-                )
+            mode = ctypes.wintypes.DWORD()
+            if not _GetConsoleMode(handle, ctypes.byref(mode)):
+                return False
+            wanted = (
+                mode.value
+                | _ENABLE_PROCESSED_OUTPUT
+                | _ENABLE_WRAP_AT_EOL_OUTPUT
+                | _ENABLE_VIRTUAL_TERMINAL_PROCESSING
             )
+            if wanted == mode.value:
+                return True
+            return bool(_SetConsoleMode(handle, wanted))
         except Exception:  # pragma: no cover
             return False
 
@@ -1210,14 +1212,11 @@ elif os.name == "nt":
 
 else:  # pragma: no cover
 
-    def is_foreground(stream: _t.TextIO | None) -> bool:
+    def is_foreground(stream: _t.TextIO) -> bool:
         """
         Check whether this process is in the foreground on the terminal
         behind `stream`: it can draw there and read keys. A stopped or
         backgrounded process is not.
-
-        On Windows, where there is one console, this checks that its window
-        is visible, and `stream` is ignored.
 
         """
 
