@@ -716,6 +716,10 @@ class TestColorDetection:
         with pytest.raises(ValueError):
             yuio.term.get_term_from_stream(io.StringIO(), color_support="ansi")  # type: ignore
 
+    def test_the_encoding_check_is_not_public(self):
+        assert not hasattr(yuio.term, "stream_is_unicode")
+        assert "stream_is_unicode" not in yuio.term.__all__
+
 
 _COLOR_PROBE = """
     import os

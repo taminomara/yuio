@@ -47,8 +47,6 @@ However, you can get a :class:`Term` object by using :func:`get_term_from_stream
 Utilities
 ---------
 
-.. autofunction:: stream_is_unicode
-
 .. autofunction:: get_tty_size
 
 .. autofunction:: same_device
@@ -111,7 +109,6 @@ __all__ = [
     "is_foreground",
     "query_terminal_palette",
     "same_device",
-    "stream_is_unicode",
 ]
 
 T = _t.TypeVar("T")
@@ -393,12 +390,7 @@ class InteractiveTerm(Term):
         return self.color_support >= ColorSupport.ANSI and self.is_tty
 
 
-def stream_is_unicode(stream: _t.TextIO, /) -> bool:
-    """
-    Determine if stream's encoding is some version of unicode.
-
-    """
-
+def _stream_is_unicode(stream: _t.TextIO, /) -> bool:
     encoding = getattr(stream, "encoding", None) or locale.getpreferredencoding() or ""
     encoding = encoding.casefold()
     return "utf" in encoding or "unicode" in encoding
@@ -614,7 +606,7 @@ def get_term_from_stream(
     """
 
     ostream_is_tty = _ostream_is_tty(ostream)
-    is_unicode = stream_is_unicode(ostream)
+    is_unicode = _stream_is_unicode(ostream)
     is_ctty = _is_ctty(ostream)
     # A console takes escape sequences only once this is on, whatever level
     # the caller asks for.
