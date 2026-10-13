@@ -1111,7 +1111,7 @@ elif os.name == "nt":
         window = _GetConsoleWindow()
         if not window:
             return False
-        return _IsWindowVisible(window)
+        return bool(_IsWindowVisible(window))
 
     def _has_console_window() -> bool:
         window = _GetConsoleWindow()
