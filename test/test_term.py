@@ -477,7 +477,7 @@ class TestPublicDeviceFacts:
     def test_io_reads_no_private_device_fact(self):
         source = pathlib.Path(yuio.io.__file__).read_text(encoding="utf-8")
         private = set(re.findall(r"yuio\.term\._(\w+)", source))
-        assert private <= {"IN_CI", "may_stop_on", "pause", "has_console_window"}
+        assert private == {"may_stop_on", "pause", "has_console_window"}
 
 
 _COLOR_ENV = (
@@ -757,13 +757,14 @@ _COLOR_PROBE = """
             "-c",
             "import sys, yuio.term;"
             "print(yuio.term.get_term_from_stream("
-            "sys.stderr, color_support=None).color_support.name)",
+            "sys.stderr, color_support=None).color_support.name,"
+            " yuio.term.get_tty())",
         ],
         start_new_session=True,
         stdout=subprocess.PIPE,
         text=True,
     )
-    facts["new session"] = detached.stdout.strip()
+    facts["new session"] = detached.stdout.split()
     tty = yuio.term.get_tty()
     facts["get_tty"] = tty.color_support.name
     with open("result", "w") as result:
@@ -781,7 +782,7 @@ def test_term_detects_only_on_the_controlling_terminal(tmp_path):
         "stderr": ["NONE", "ANSI_256", "ANSI_256"],
         "other terminal": ["NONE", "NONE", "ANSI_256"],
         "pipe": ["NONE", "NONE", "ANSI_256"],
-        "new session": "NONE",
+        "new session": ["NONE", "None"],
         "get_tty": "ANSI_256",
     }
 
@@ -936,7 +937,6 @@ class TestIsCtty:
 class TestVtProcessing:
     def test_the_stream_given_is_the_one_switched(self, monkeypatch):
         switched = []
-        monkeypatch.setattr("os.name", "nt")
         monkeypatch.setattr(yuio.term, "_is_ctty", lambda stream: True)
         monkeypatch.setattr(
             yuio.term,
@@ -1106,8 +1106,9 @@ class TestTtySize:
             )
             return closer.enter_context(io.TextIOWrapper(io.FileIO(secondary, "w+")))
 
-        monkeypatch.delenv("COLUMNS", raising=False)
-        monkeypatch.delenv("LINES", raising=False)
+        # Neither pseudo-terminal is the controlling one, so these stay out.
+        monkeypatch.setenv("COLUMNS", "50")
+        monkeypatch.setenv("LINES", "10")
         monkeypatch.setattr(yuio.term, "_TTY_SETUP_PERFORMED", True)
 
         with closer:
