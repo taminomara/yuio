@@ -69,8 +69,7 @@ of installed application and its dependencies, and so on:
 
                           TTY
 
-              tty output: <_io.TextIOWrapper name='/dev/tty' mode='w'>
-               tty input: <_io.TextIOWrapper name='/dev/tty' mode='r'>
+    controlling terminal: InteractiveTerm(ostream=<_io.TextIOWrapper name='/dev/tty' encoding='UTF-8'>, color_support=ANSI_TRUE, ostream_is_tty=True, is_unicode=True, istream=<_io.TextIOWrapper name='/dev/tty' encoding='UTF-8'>, istream_is_tty=True, is_same_device=True)
     ```
 
 

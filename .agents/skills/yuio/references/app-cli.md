@@ -559,9 +559,10 @@ Four sentinels live at the `yuio` package root (not `yuio.app`, not `yuio.cli`):
 `yuio/__init__.py`) and is **not** in `__all__` — use `COLLAPSE` in new code.
 
 Terminal-color environment overrides (`FORCE_COLOR`, `NO_COLOR`, `FORCE_NO_COLOR`) are
-read by `yuio.term.get_term_from_stream` under `color_support=None`, which is how the program's own standard streams are resolved. Pass
-`--color`/`--no-color` (always present on root apps) to force color support detection
-one way or the other.
+read by `yuio.term.get_term_from_stream` under `color_support=None`, which is how
+the program's own standard streams are resolved. Pass `--color`/`--no-color`
+(always present on root apps) to force color support detection one way or the
+other.
 
 `--interactive`/`--no-interactive` are also always present on root apps and work the
 same way. `App.run` pre-scans `args` for both pairs before parsing and hands them to
