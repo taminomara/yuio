@@ -385,17 +385,9 @@ def _install_io_state(
     # `color` resolves the fixture's two default streams. `tty_color` overrides
     # what the state records, which is what a forced prompt resolves the mocked
     # controlling terminal with.
-    def build(ostream: _t.TextIO) -> yuio.term.InteractiveTerm:
-        caps = yuio.term._resolve_term_capabilities(color, ostream)
-        return yuio.term.get_interactive_term_from_streams(
-            ostream,
-            sys.stdin,
-            color_support=caps.color_support,
-            is_unicode=caps.is_unicode,
-        )
-
-    err_term = term or build(stderr)
-    out_term = build(stdout)
+    err_term, out_term = yuio.io._make_terms(color, stderr, stdout)
+    if term is not None:
+        err_term = term
     state = yuio.io._IoState(
         err_term,
         out_term,

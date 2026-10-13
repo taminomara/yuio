@@ -31,6 +31,8 @@ To introspect the current state of Yuio's initialization, use the following func
 
 .. autofunction:: get_term
 
+.. autofunction:: get_color_setting
+
 .. autofunction:: wrap_streams
 
 .. autofunction:: restore_streams
@@ -541,6 +543,7 @@ __all__ = [
     "error_with_tb",
     "failure",
     "failure_with_tb",
+    "get_color_setting",
     "get_term",
     "get_theme",
     "heading",
@@ -790,18 +793,13 @@ def _make_terms(
 ) -> tuple[yuio.term.InteractiveTerm, yuio.term.InteractiveTerm]:
     # A windowed program has no standard input.
     istream = sys.stdin if sys.stdin is not None else yuio.util.ClosedIO()
-    terms: list[yuio.term.InteractiveTerm] = []
-    for ostream in (stderr_stream, stdout_stream):
-        caps = yuio.term._resolve_term_capabilities(color, ostream)
-        terms.append(
-            yuio.term.get_interactive_term_from_streams(
-                ostream,
-                istream,
-                color_support=caps.color_support,
-                is_unicode=caps.is_unicode,
-            )
-        )
-    return terms[0], terms[1]
+    stderr_term = yuio.term.get_interactive_term_from_streams(
+        stderr_stream, istream, color_support=color
+    )
+    stdout_term = yuio.term.get_interactive_term_from_streams(
+        stdout_stream, istream, color_support=color
+    )
+    return stderr_term, stdout_term
 
 
 def _same_setting(a: object, b: object) -> bool:
@@ -883,10 +881,15 @@ def setup(
         theme is not re-configured; the default is
         :class:`yuio.theme.DefaultTheme`.
     :param color:
-        color setting: :data:`None` reads ``NO_COLOR``, ``FORCE_COLOR``,
-        ``TERM`` and ``COLORTERM``; :data:`True` is at least ANSI, :data:`False`
-        is no color, a :obj:`~yuio.color.ColorSupport` pins a level.
-        :class:`yuio.app.App` passes the :flag:`--color` flag here.
+        the program's color setting, passed to
+        :func:`yuio.term.get_term_from_stream` for both standard streams.
+        :data:`None` detects: ``NO_COLOR`` or ``FORCE_NO_COLOR`` turn color
+        off, ``FORCE_COLOR`` forces it on, and otherwise ``TERM`` and
+        ``COLORTERM`` are read for a standard stream that is the controlling
+        terminal. :data:`True` forces color, :data:`False` turns it off,
+        a :obj:`~yuio.color.ColorSupport` pins a level. :class:`yuio.app.App`
+        passes the :flag:`--color` flag here, and :func:`get_color_setting`
+        returns the result.
     :param interactive:
         whether questions are asked: :data:`None` detects it from the streams,
         see :func:`interactive`. :class:`yuio.app.App` passes
@@ -978,6 +981,23 @@ def get_term() -> yuio.term.InteractiveTerm:
     """
 
     return _state().stderr_term
+
+
+def get_color_setting() -> yuio.term.ColorSupport | bool | None:
+    """
+    Get the program's color setting: the `color` given to :func:`setup`,
+    or :data:`None`, which means detection.
+
+    Pass it on to color a terminal of your own the way the standard streams
+    are colored, as in
+    ``MessageChannel.from_stream(stream, color_support=yuio.io.get_color_setting())``
+    or ``yuio.term.get_tty(color_support=yuio.io.get_color_setting())``.
+    See :func:`yuio.term.get_term_from_stream` for what each value does;
+    note that :data:`True` colors any stream, a file included.
+
+    """
+
+    return _state().color
 
 
 def wrap_streams():
@@ -3171,14 +3191,17 @@ class MessageChannel(MessageChannelBase):
         ostream: _t.TextIO,
         /,
         *,
-        color_support: yuio.term.ColorSupport | bool = yuio.term.ColorSupport.NONE,
+        color_support: (
+            yuio.term.ColorSupport | bool | None
+        ) = yuio.term.ColorSupport.NONE,
         **kwargs: _t.Any,
     ) -> _t.Self:
         """
         Make a channel over an output stream. The stream is plain unless
-        `color_support` says otherwise; see
-        :func:`yuio.term.get_term_from_stream`. Keyword arguments are those of
-        the constructor.
+        `color_support` says otherwise: pass a level, :data:`True`,
+        :data:`None` to detect, or :func:`get_color_setting` to follow the
+        program's setting; see :func:`yuio.term.get_term_from_stream`.
+        Keyword arguments are those of the constructor.
 
         """
 

@@ -497,7 +497,7 @@ class TestSetupKnobs(_RedirectedStandardStreams):
         self._redirect()
 
         monkeypatch.setenv("YUIO_FORCE_FULL_TERM_SUPPORT", "1")
-        yuio.io.setup(color=False, wrap_stdio=False)
+        yuio.io.setup(wrap_stdio=False)
 
         term = yuio.io.get_term()
         assert term.color_support is yuio.term.ColorSupport.ANSI_TRUE
@@ -506,6 +506,9 @@ class TestSetupKnobs(_RedirectedStandardStreams):
             yuio.term.get_term_from_stream(io.StringIO()).color_support
             is yuio.term.ColorSupport.NONE
         )
+
+        yuio.io.setup(color=False, wrap_stdio=False)
+        assert yuio.io.get_term().color_support is yuio.term.ColorSupport.NONE
 
     def test_a_later_setup_changes_the_answer(self):
         self._redirect()
@@ -530,6 +533,109 @@ class TestSetupKnobs(_RedirectedStandardStreams):
         yuio.io.setup(color=True, wrap_stdio=False)
 
         assert calls == []
+
+
+class TestColorSetting(_RedirectedStandardStreams):
+    @pytest.mark.parametrize(
+        "color", [None, True, False, yuio.term.ColorSupport.ANSI_256]
+    )
+    def test_the_setting_is_what_setup_was_given(
+        self, color, monkeypatch: pytest.MonkeyPatch
+    ):
+        self._redirect()
+        monkeypatch.setenv("NO_COLOR", "1")
+
+        yuio.io.setup(color=color, wrap_stdio=False)
+
+        assert yuio.io.get_color_setting() is color
+
+    def test_without_setup_the_setting_is_none(self):
+        self._redirect()
+
+        assert yuio.io.get_color_setting() is None
+        assert yuio.io._state().display is None
+
+    @pytest.mark.linux
+    @pytest.mark.darwin
+    def test_only_a_standard_stream_on_the_controlling_terminal_reads_term(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        self._redirect()
+        monkeypatch.setattr("yuio.term._is_ctty", lambda stream: stream is self.stderr)
+        monkeypatch.setenv("COLORTERM", "truecolor")
+
+        yuio.io.setup(wrap_stdio=False)
+
+        assert yuio.io.get_term().color_support is yuio.term.ColorSupport.ANSI_TRUE
+        assert yuio.io._state().stdout_term.color_support is (
+            yuio.term.ColorSupport.NONE
+        )
+
+    @pytest.mark.linux
+    @pytest.mark.darwin
+    def test_forced_color_on_a_redirected_stream_takes_the_environments_level(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        self._redirect()
+        monkeypatch.setenv("COLORTERM", "truecolor")
+        monkeypatch.setenv("FORCE_COLOR", "1")
+
+        yuio.io.setup(wrap_stdio=False)
+
+        assert yuio.io.get_term().color_support is yuio.term.ColorSupport.ANSI_TRUE
+
+    def test_forced_color_in_ci_takes_the_vendors_level(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        self._redirect()
+        monkeypatch.setattr("yuio.term._IN_CI", None)
+        monkeypatch.setenv("GITHUB_ACTIONS", "true")
+
+        yuio.io.setup(color=True, wrap_stdio=False)
+        assert yuio.io.get_term().color_support is yuio.term.ColorSupport.ANSI_TRUE
+
+        yuio.io.setup(color=None, wrap_stdio=False)
+        assert yuio.io.get_term().color_support is yuio.term.ColorSupport.NONE
+
+    def test_a_forced_prompt_resolves_the_tty_with_the_setting(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        self._redirect()
+        seen: list[object] = []
+        monkeypatch.setattr(
+            yuio.term, "get_tty", lambda *, color_support: seen.append(color_support)
+        )
+
+        yuio.io.setup(color=False, interactive=True, wrap_stdio=False)
+        with pytest.raises(yuio.io.UserIoError):
+            yuio.io.ask("Region?")
+
+        assert seen == [False]
+
+    def test_a_channel_given_the_programs_setting_follows_it(self):
+        self._redirect()
+
+        yuio.io.setup(color=True, wrap_stdio=False)
+        channel = yuio.io.MessageChannel.from_stream(
+            io.StringIO(), color_support=yuio.io.get_color_setting()
+        )
+
+        assert channel.term.color_support is yuio.term.ColorSupport.ANSI
+
+    @pytest.mark.linux
+    @pytest.mark.darwin
+    def test_a_channel_asked_to_detect_reads_term_on_the_controlling_terminal(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        monkeypatch.setenv("COLORTERM", "truecolor")
+        ours, theirs = io.StringIO(), io.StringIO()
+        monkeypatch.setattr("yuio.term._is_ctty", lambda stream: stream is ours)
+
+        detected = yuio.io.MessageChannel.from_stream(ours, color_support=None)
+        elsewhere = yuio.io.MessageChannel.from_stream(theirs, color_support=None)
+
+        assert detected.term.color_support is yuio.term.ColorSupport.ANSI_TRUE
+        assert elsewhere.term.color_support is yuio.term.ColorSupport.NONE
 
 
 class TestNoStandardInput(_RedirectedStandardStreams):
@@ -8598,12 +8704,16 @@ class TestMessageChannel:
         assert channel.term.ostream is stream
         assert channel.term.color_support is yuio.term.ColorSupport.NONE
 
-    def test_true_on_from_stream_is_plain_ansi(self, monkeypatch: pytest.MonkeyPatch):
+    @pytest.mark.linux
+    @pytest.mark.darwin
+    def test_true_on_from_stream_takes_the_environments_level(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
         monkeypatch.setenv("COLORTERM", "truecolor")
 
         channel = yuio.io.MessageChannel.from_stream(io.StringIO(), color_support=True)
 
-        assert channel.term.color_support is yuio.term.ColorSupport.ANSI
+        assert channel.term.color_support is yuio.term.ColorSupport.ANSI_TRUE
 
     def test_from_stream_forwards_the_constructor_settings(self):
         stream = io.StringIO()

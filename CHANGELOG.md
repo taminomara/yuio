@@ -31,11 +31,20 @@ and run `poe lint` to replace:
   channel over any other stream gets no palette, and under `prog 2>log` or
   `prog <file` nothing is queried. `get_theme()` returns the theme adapted for
   stderr.
-- 💥 `NO_COLOR`, `FORCE_NO_COLOR`, `FORCE_COLOR`, `YUIO_FORCE_FULL_TERM_SUPPORT`
-  and `--color` now apply only to the program's own standard streams and to
-  `yuio.term.get_tty()`. A terminal you build with
-  `yuio.term.get_term_from_stream` or `yuio.io.MessageChannel.from_stream` is
-  plain, even over a terminal, unless you pass `color_support=`;
+- 💥 Color detection follows the controlling terminal. `TERM` and `COLORTERM`
+  describe the terminal the program was started from, so detection applies them
+  only to a stream that is that terminal: a standard stream on another terminal,
+  or in a program with no controlling terminal (one started through `setsid`),
+  prints plain until you pass `--color`. Forced color (`--color`, `FORCE_COLOR`)
+  keeps the level `TERM` describes on any stream, as before, so
+  `prog --color | less -R` still shows every color. `NO_COLOR`,
+  `FORCE_NO_COLOR`, `FORCE_COLOR` and `YUIO_FORCE_FULL_TERM_SUPPORT` now apply
+  to a terminal resolved with `color_support=None`: the program's own standard
+  streams, `yuio.term.get_tty()`, and a stream you pass `None` for. A terminal
+  you build with `yuio.term.get_term_from_stream` or
+  `yuio.io.MessageChannel.from_stream` is plain, even over a terminal, unless
+  you pass `color_support=`: a level, `True`, `None` to detect, or
+  `yuio.io.get_color_setting()`, the program's `--color` setting, to follow it.
   `allow_env_overrides` is gone. Only `yuio.app` reads the command line: a
   script that uses `yuio.io` without `yuio.app` no longer picks up `--color`,
   and `App.run(args=[...])` honours the flags in `args`. `yuio.io.setup` gained
@@ -481,8 +490,10 @@ the changes that need more than a substitution.
 | removed | `yuio.io.setup(term=t)`                                                      | `yuio.io.MessageChannel(term=t)`                                                                                                  |
 | removed | `yuio.term.get_term_from_stream(ostream, istream, allow_env_overrides=True)` | `yuio.term.get_interactive_term_from_streams(ostream, istream, color_support=...)`; one stream keeps `get_term_from_stream`       |
 | added   | —                                                                            | `yuio.io.setup(color=..., interactive=...)`, re-applied on every call                                                             |
+| added   | —                                                                            | `yuio.io.get_color_setting()`, the `--color` setting, to pass as `color_support=` to a terminal of your own                       |
 | changed | `yuio.io` scanning `sys.argv` for `--color` / `--interactive`                | `yuio.app.App.run` pre-scans `args` and passes both to `yuio.io.setup`; call `setup` yourself without `yuio.app`                  |
-| changed | the color environment variables reaching every terminal you build            | they reach the program's own standard streams and `yuio.term.get_tty()` only; pass `color_support=` for anything else             |
+| changed | the color environment variables reaching every terminal you build            | they reach a terminal resolved with `color_support=None`: the standard streams, `get_tty()`, and what you pass `None` for         |
+| changed | `TERM`/`COLORTERM` coloring any standard stream that is a terminal           | detection colors only the controlling terminal; pass `--color` elsewhere                                                          |
 | removed | `yuio.io.SuspendOutput(channel)`                                             | `yuio.io.SuspendOutput()`                                                                                                         |
 | removed | `SuspendOutput().info(...)`, and every other message method on a suspender   | `SuspendOutput().stderr.info(...)`, or `.stdout` for the other stream                                                             |
 | removed | `yuio.io.MessageChannel()` with no destination                               | name the channel you meant, or pass `yuio.io.stderr.term`; the argument is required                                               |

@@ -290,8 +290,8 @@ and holds the write during a pause.
 `get_term_from_stream` lives in **`yuio.term`**, not `yuio.io`:
 
 ```python
-yuio.term.get_term_from_stream(ostream, /, *, color_support=ColorSupport.NONE, is_unicode=None) -> Term
-yuio.term.get_interactive_term_from_streams(ostream, istream, /, *, color_support=ColorSupport.NONE, is_unicode=None) -> InteractiveTerm
+yuio.term.get_term_from_stream(ostream, /, *, color_support=ColorSupport.NONE) -> Term
+yuio.term.get_interactive_term_from_streams(ostream, istream, /, *, color_support=ColorSupport.NONE) -> InteractiveTerm
 ```
 
 `yuio.io.get_term() -> InteractiveTerm` is the terminal Yuio prints to, for
@@ -352,13 +352,18 @@ a stream with `yuio.io.orig_stdout()`/`orig_stderr()` to check that.
 ### Forcing color support
 
 Env vars: `FORCE_COLOR` (force on), `NO_COLOR` / `FORCE_NO_COLOR` (force off) —
-checked in `yuio.term`. CLI: apps built with `yuio.app` get `--color[=VALUE]`/
-`--no-color` automatically (`VALUE` one of `true/false/ansi/ansi-256/
-ansi-true`), taking priority over env vars, which take priority over
-TTY-detected support. Both apply only to the program's own standard streams
-(`yuio.io.get_term()`, `yuio.io.stdout`) and to `yuio.term.get_tty()`; a
-terminal you build with `get_term_from_stream` or `MessageChannel.from_stream`
-is plain unless you pass `color_support=`. Output to a non-terminal is not
+read by `yuio.term.get_term_from_stream` under `color_support=None`, and
+nowhere else. CLI: apps built with `yuio.app` get `--color[=VALUE]`/`--no-color`
+automatically (`VALUE` one of `true/false/ansi/ansi-256/ansi-true`), taking
+priority over the env vars. The flag is passed to `yuio.io.setup(color=)` as
+given and `yuio.io.get_color_setting()` returns it (`ColorSupport | bool |
+None`). `color_support` on `get_term_from_stream` / `MessageChannel.from_stream`
+/ `get_tty` takes a level, `False`, `True` (forced: at least ANSI, raised to
+what `TERM` describes, on any stream) or `None` (detect: the env vars above,
+then `TERM`/`COLORTERM` **only on the controlling terminal**; another tty, a
+pipe or a file gets no color). A terminal you build yourself is plain by
+default; pass `color_support=yuio.io.get_color_setting()` to follow the
+program. Output to a non-terminal is not
 wrapped; a terminal is
 measured (80 if it cannot be); pass `width=` on the channel to pin one,
 `width=None` to disable wrapping.
