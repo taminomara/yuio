@@ -552,7 +552,6 @@ class TestColorDetection:
         assert forced.color_support is yuio.color.ColorSupport.ANSI
         assert forced_pipe.color_support is yuio.color.ColorSupport.ANSI
 
-    # The program's colour variables apply under `None` only.
     @pytest.mark.linux
     @pytest.mark.darwin
     @pytest.mark.parametrize(
