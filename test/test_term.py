@@ -11,6 +11,7 @@ import pytest
 
 import yuio
 import yuio.color
+import yuio.io
 import yuio.term
 
 from .conftest import _TtyStream, run_on_a_terminal
@@ -160,8 +161,8 @@ def mock_term_io(
         yuio.term._read_keycode,
         istream.read_keycode,
     )
-    old_is_foreground, yuio.term._is_foreground = (
-        yuio.term._is_foreground,
+    old_is_foreground, yuio.term.is_foreground = (
+        yuio.term.is_foreground,
         lambda *_, **__: is_foreground,
     )
     old_istream_is_tty, yuio.term._istream_is_tty = (
@@ -199,7 +200,7 @@ def mock_term_io(
         sys.argv[1:] = old_args
 
         yuio.term._read_keycode = old_read_keycode
-        yuio.term._is_foreground = old_is_foreground
+        yuio.term.is_foreground = old_is_foreground
         yuio.term._istream_is_tty = old_istream_is_tty
         yuio.term._ostream_is_tty = old_ostream_is_tty
         yuio.term._enter_raw_mode = old_enter_raw_mode
@@ -422,14 +423,14 @@ class TestSameDevice:
     def test_two_handles_on_one_file_are_one_device(self, tmp_path):
         path = tmp_path / "out.log"
         with open(path, "w") as a, open(path, "w") as b:
-            assert yuio.term._same_device(a, b) is True
+            assert yuio.term.same_device(a, b) is True
 
     def test_two_different_files_are_two_devices(self, tmp_path):
         with open(tmp_path / "a", "w") as a, open(tmp_path / "b", "w") as b:
-            assert yuio.term._same_device(a, b) is False
+            assert yuio.term.same_device(a, b) is False
 
     def test_a_stream_with_no_descriptor_is_not_the_same_device(self):
-        assert yuio.term._same_device(io.StringIO(), io.StringIO()) is False
+        assert yuio.term.same_device(io.StringIO(), io.StringIO()) is False
 
     def test_indistinguishable_non_terminals_are_two_devices(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path
@@ -437,7 +438,7 @@ class TestSameDevice:
         _fake_indistinguishable_non_disk_handles(monkeypatch)
 
         with open(tmp_path / "a", "w") as a, open(tmp_path / "b", "w") as b:
-            assert yuio.term._same_device(a, b) is False
+            assert yuio.term.same_device(a, b) is False
 
     def test_indistinguishable_terminals_are_one_device(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path
@@ -448,7 +449,7 @@ class TestSameDevice:
             _TtyStream(open(tmp_path / "a", "wb"), encoding="utf-8") as a,
             _TtyStream(open(tmp_path / "b", "wb"), encoding="utf-8") as b,
         ):
-            assert yuio.term._same_device(a, b) is True
+            assert yuio.term.same_device(a, b) is True
 
     def test_an_indistinguishable_terminal_and_non_terminal_are_two_devices(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path
@@ -459,7 +460,20 @@ class TestSameDevice:
             open(tmp_path / "a", "w") as a,
             _TtyStream(open(tmp_path / "b", "wb"), encoding="utf-8") as b,
         ):
-            assert yuio.term._same_device(a, b) is False
+            assert yuio.term.same_device(a, b) is False
+
+
+class TestPublicDeviceFacts:
+    def test_same_device_and_is_foreground_are_public(self):
+        assert "same_device" in yuio.term.__all__
+        assert "is_foreground" in yuio.term.__all__
+        assert not hasattr(yuio.term, "_same_device")
+        assert not hasattr(yuio.term, "_is_foreground")
+
+    def test_io_reads_no_private_device_fact(self):
+        source = pathlib.Path(yuio.io.__file__).read_text(encoding="utf-8")
+        private = set(re.findall(r"yuio\.term\._(\w+)", source))
+        assert private <= {"IN_CI", "may_stop_on", "pause", "has_console_window"}
 
 
 _COLOR_ENV = (
@@ -976,7 +990,7 @@ class TestCiDetectionReadsValues:
 class TestQueryTerminalPalette:
     @pytest.fixture
     def answering_terminal(self, monkeypatch):
-        monkeypatch.setattr(yuio.term, "_is_foreground", lambda *_, **__: True)
+        monkeypatch.setattr(yuio.term, "is_foreground", lambda *_, **__: True)
         monkeypatch.setattr(
             yuio.term, "_enter_raw_mode", lambda *_, **__: contextlib.nullcontext()
         )
@@ -1017,7 +1031,7 @@ class TestQueryTerminalPalette:
         monkeypatch.setattr(
             yuio.term, "_query_standard_colors", lambda *a: called.append(a)
         )
-        monkeypatch.setattr(yuio.term, "_is_foreground", lambda *_, **__: False)
+        monkeypatch.setattr(yuio.term, "is_foreground", lambda *_, **__: False)
         assert yuio.term.query_terminal_palette(answering_terminal) is None
         assert called == []
 

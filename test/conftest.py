@@ -100,7 +100,7 @@ def height() -> int:
 
 @pytest.fixture
 def term_device() -> _t.Iterator[int]:
-    # One descriptor for both sides of the mocked terminal, so `_same_device` can
+    # One descriptor for both sides of the mocked terminal, so `same_device` can
     # stat them. A file, not a pipe: Windows zeroes a pipe's device and inode.
     with tempfile.TemporaryFile() as file:
         yield file.fileno()
@@ -435,7 +435,7 @@ def setup_io(
             "yuio.term.get_tty_size",
             lambda *_, **__: os.terminal_size((width, height)),
         )
-        mp.setattr("yuio.term._is_foreground", lambda *_, **__: True)
+        mp.setattr("yuio.term.is_foreground", lambda *_, **__: True)
         # The developer's shell must not colour the redirected standard streams.
         for name in (
             "NO_COLOR",

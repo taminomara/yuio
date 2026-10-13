@@ -764,7 +764,7 @@ class _IoState:
                         stderr_theme = self.theme.for_term(
                             self.stderr_term, self.palette()
                         )
-                        if yuio.term._same_device(
+                        if yuio.term.same_device(
                             self.stdout_term.ostream, self.stderr_term.ostream
                         ):
                             stdout_theme = stderr_theme
@@ -2109,7 +2109,7 @@ def interactive() -> bool:
 def _console_is_attached():
     # On Windows, there is no way to bring a process to foreground (AFAIK?).
     # Thus, we need to check if there's a console window.
-    return os.name != "nt" or yuio.term._is_foreground(None)
+    return yuio.term._has_console_window()
 
 
 class _WaitForUserWidget(yuio.widget.Widget[None]):
@@ -3286,7 +3286,7 @@ def _make_std_channels(
 ) -> tuple[_StdChannel, _StdChannel]:
     # A channel and the one that prints past a pause. Only writes to the task
     # terminal go through the display; the rest are never paused.
-    if _is_task_terminal(term) and yuio.term._same_device(term.ostream, task_ostream):
+    if _is_task_terminal(term) and yuio.term.same_device(term.ostream, task_ostream):
         return (
             _StdChannel(term, for_stdout=for_stdout, on_display=True),
             _StdChannel(
@@ -5091,9 +5091,9 @@ class _Display:
             tasks = self._term.ostream
 
             def reaches_the_tasks(stream: _t.TextIO) -> bool:
-                # `_same_device` compares descriptors, so a wrapped stream answers
+                # `same_device` compares descriptors, so a wrapped stream answers
                 # for the stream underneath it.
-                return yuio.term._ostream_is_tty(stream) and yuio.term._same_device(
+                return self._term.ostream_is_tty and yuio.term.same_device(
                     stream, tasks
                 )
 
@@ -5288,7 +5288,7 @@ class _Display:
         self._ensure_bg_updates()
         stream = _unwrapped(self._term.ostream if stream is None else stream)
         # Only writes to the task terminal have to step around the task display.
-        on_tasks = yuio.term._same_device(stream, _unwrapped(self._term.ostream))
+        on_tasks = yuio.term.same_device(stream, _unwrapped(self._term.ostream))
         if self._suspended and not bypass_suspension and on_tasks:
             self._suspended_lines.append((list(lines), stream))
         else:
@@ -5330,7 +5330,7 @@ class _Display:
         should_draw_interactive_tasks = (
             self._term.supports_colors
             and _is_task_terminal(self._term)
-            and yuio.term._is_foreground(self._term.ostream)
+            and yuio.term.is_foreground(self._term.ostream)
         )
 
         if (

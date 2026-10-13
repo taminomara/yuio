@@ -2344,7 +2344,7 @@ class _SeparateDestinations:
 
     @pytest.fixture
     def default_device(self) -> _t.Iterator[int]:
-        # `_same_device` compares OS devices, so each leg needs its own.
+        # `same_device` compares OS devices, so each leg needs its own.
         with tempfile.TemporaryFile() as file:
             yield file.fileno()
 
@@ -8479,7 +8479,7 @@ class TestTaskBackground:
         def is_foreground(*_, **__):
             return self.is_foreground
 
-        monkeypatch.setattr("yuio.term._is_foreground", is_foreground)
+        monkeypatch.setattr("yuio.term.is_foreground", is_foreground)
 
     def test_background(self, io_mocker):
         io_mocker.expect_screen(

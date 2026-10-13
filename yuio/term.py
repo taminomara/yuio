@@ -51,6 +51,10 @@ Utilities
 
 .. autofunction:: get_tty_size
 
+.. autofunction:: same_device
+
+.. autofunction:: is_foreground
+
 .. autofunction:: detect_ci
 
 .. autofunction:: detect_ci_color_support
@@ -104,7 +108,9 @@ __all__ = [
     "get_term_from_stream",
     "get_tty",
     "get_tty_size",
+    "is_foreground",
     "query_terminal_palette",
+    "same_device",
     "stream_is_unicode",
 ]
 
@@ -443,6 +449,34 @@ def get_tty_size(
     return os.terminal_size((columns, lines))
 
 
+def same_device(a: _t.TextIO, b: _t.TextIO, /) -> bool:
+    """
+    Check whether two streams are one open file: the terminal that shows
+    a prompt is the one that reads the answer, or a stream reaches the
+    terminal tasks are drawn on.
+
+    """
+
+    if a is b:
+        return True
+    try:
+        a_fd, b_fd = a.fileno(), b.fileno()
+        if not isinstance(a_fd, int) or not isinstance(b_fd, int):
+            # `TextIO.fileno` subclasses can return `None`.
+            return False
+        if not os.path.sameopenfile(a_fd, b_fd):
+            return False
+        a_stat = os.fstat(a_fd)
+        if not (a_stat.st_dev or a_stat.st_ino):
+            # Windows reports zero dev/ino for non-file handles, so `sameopenfile`
+            # matches any two of them. Two consoles are the same device; two pipes
+            # are not.
+            return a.isatty() and b.isatty()
+        return True
+    except Exception:
+        return False
+
+
 _IN_CI = None
 _CI_ENV_VARS = [
     "TRAVIS",
@@ -533,7 +567,7 @@ def get_tty(
     _prepare_tty()
     if _TTY_OSTREAM is None or _TTY_ISTREAM is None:
         return None
-    if not _same_device(_TTY_OSTREAM, _TTY_ISTREAM):
+    if not same_device(_TTY_OSTREAM, _TTY_ISTREAM):
         return None
     return get_interactive_term_from_streams(
         _TTY_OSTREAM, _TTY_ISTREAM, color_support=color_support
@@ -644,7 +678,7 @@ def get_interactive_term_from_streams(
         ostream_is_tty=term.ostream_is_tty,
         is_unicode=term.is_unicode,
         istream_is_tty=_istream_is_tty(istream),
-        is_same_device=_same_device(ostream, istream),
+        is_same_device=same_device(ostream, istream),
     )
 
 
@@ -681,7 +715,7 @@ def query_terminal_palette(term: InteractiveTerm, /) -> TerminalPalette | None:
 
     if not term.can_run_widgets:
         return None
-    if not _is_foreground(term.ostream) or not _is_foreground(term.istream):
+    if not is_foreground(term.ostream) or not is_foreground(term.istream):
         return None
     return _query_standard_colors(term.ostream, term.istream)
 
@@ -899,27 +933,6 @@ def _ostream_is_tty(stream: _t.TextIO | None) -> bool:
         return False
 
 
-def _same_device(a: _t.TextIO, b: _t.TextIO) -> bool:
-    if a is b:
-        return True
-    try:
-        a_fd, b_fd = a.fileno(), b.fileno()
-        if not isinstance(a_fd, int) or not isinstance(b_fd, int):
-            # `TextIO.fileno` subclasses can return `None`.
-            return False
-        if not os.path.sameopenfile(a_fd, b_fd):
-            return False
-        a_stat = os.fstat(a_fd)
-        if not (a_stat.st_dev or a_stat.st_ino):
-            # Windows reports zero dev/ino for non-file handles, so `sameopenfile`
-            # matches any two of them. Two consoles are the same device; two pipes
-            # are not.
-            return a.isatty() and b.isatty()
-        return True
-    except Exception:
-        return False
-
-
 @contextlib.contextmanager
 def _with_input_modes(
     ostream: _t.TextIO,
@@ -953,11 +966,24 @@ if os.name == "posix":
     import termios
     import tty
 
-    def _is_foreground(stream: _t.TextIO | None) -> bool:
+    def is_foreground(stream: _t.TextIO | None) -> bool:
+        """
+        Check whether this process is in the foreground on the terminal
+        behind `stream`: it can draw there and read keys. A stopped or
+        backgrounded process is not.
+
+        On Windows, where there is one console, this checks that its window
+        is visible, and `stream` is ignored.
+
+        """
+
         try:
             return stream is not None and os.getpgrp() == os.tcgetpgrp(stream.fileno())
         except Exception:  # pragma: no cover
             return False
+
+    def _has_console_window() -> bool:
+        return True
 
     def _is_ctty(stream: _t.TextIO) -> bool:
         # `tcgetpgrp` answers only for our controlling terminal.
@@ -1068,7 +1094,7 @@ elif os.name == "nt":
 
     _IsWindowVisible = ctypes.windll.user32.IsWindowVisible
     _IsWindowVisible.argtypes = [ctypes.wintypes.HWND]
-    _SetConsoleMode.restype = ctypes.wintypes.BOOL
+    _IsWindowVisible.restype = ctypes.wintypes.BOOL
 
     _ReadConsoleW = ctypes.windll.kernel32.ReadConsoleW
     _ReadConsoleW.argtypes = [
@@ -1085,11 +1111,25 @@ elif os.name == "nt":
     _ENABLE_VIRTUAL_TERMINAL_PROCESSING = 0x0004
     _ENABLE_VIRTUAL_TERMINAL_INPUT = 0x0200
 
-    def _is_foreground(stream: _t.TextIO | None) -> bool:
+    def is_foreground(stream: _t.TextIO | None) -> bool:
+        """
+        Check whether this process is in the foreground on the terminal
+        behind `stream`: it can draw there and read keys. A stopped or
+        backgrounded process is not.
+
+        On Windows, where there is one console, this checks that its window
+        is visible, and `stream` is ignored.
+
+        """
+
         window = _GetConsoleWindow()
         if not window:
             return False
         return _IsWindowVisible(window)
+
+    def _has_console_window() -> bool:
+        window = _GetConsoleWindow()
+        return bool(window) and bool(_IsWindowVisible(window))
 
     def _is_ctty(stream: _t.TextIO) -> bool:
         # A process has at most one console, and only a console handle has a
@@ -1184,8 +1224,21 @@ elif os.name == "nt":
 
 else:  # pragma: no cover
 
-    def _is_foreground(stream: _t.TextIO | None) -> bool:
+    def is_foreground(stream: _t.TextIO | None) -> bool:
+        """
+        Check whether this process is in the foreground on the terminal
+        behind `stream`: it can draw there and read keys. A stopped or
+        backgrounded process is not.
+
+        On Windows, where there is one console, this checks that its window
+        is visible, and `stream` is ignored.
+
+        """
+
         return False
+
+    def _has_console_window() -> bool:
+        return True
 
     def _is_ctty(stream: _t.TextIO) -> bool:
         return False

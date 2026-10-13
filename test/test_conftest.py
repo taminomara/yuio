@@ -11,14 +11,14 @@ class TestMockedTerminal:
     def test_the_two_sides_are_one_device(
         self, ostream: io.StringIO, istream: _t.TextIO
     ):
-        assert yuio.term._same_device(ostream, istream) is True
+        assert yuio.term.same_device(ostream, istream) is True
 
     def test_the_standard_streams_are_places_of_their_own(
         self, ostream: io.StringIO, stdout: io.StringIO, stderr: io.StringIO
     ):
-        assert yuio.term._same_device(ostream, stdout) is False
-        assert yuio.term._same_device(ostream, stderr) is False
-        assert yuio.term._same_device(stdout, stderr) is False
+        assert yuio.term.same_device(ostream, stdout) is False
+        assert yuio.term.same_device(ostream, stderr) is False
+        assert yuio.term.same_device(stdout, stderr) is False
 
 
 class TestMergedOStreams:
