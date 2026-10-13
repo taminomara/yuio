@@ -206,12 +206,13 @@ and run `poe lint` to replace:
   fall back to a terminal built over `stdin`/`stdout` when `/dev/tty` (or the
   Windows console) could not be opened; it now returns `None` when either side
   is unavailable or the two sides are different devices. Check the result before
-  using it. The new `yuio.term.get_tty_ostream()` and
-  `yuio.term.get_tty_istream()` return the two sides on their own, or `None`.
+  using it.
 - 💥 `yuio.term.get_tty_size` takes the stream to measure as a new leading
   positional argument, defaulting to the controlling terminal. A fallback passed
   positionally, as `get_tty_size((100, 40))`, is now taken as the stream;
-  rewrite it as `get_tty_size(fallback=(100, 40))`.
+  rewrite it as `get_tty_size(fallback=(100, 40))`. `COLUMNS` and `LINES`
+  describe the controlling terminal, so they override the measured size only
+  when the measured stream is it.
 - 💥 Output redirected to a file or pipe is no longer wrapped, and a terminal
   whose size cannot be measured wraps at 80 columns.
   `yuio.theme.Theme.fallback_width` and the `fallback_width` theme-file key are
@@ -517,7 +518,6 @@ the changes that need more than a substitution.
 | added   | —                                                                            | `yuio.io.MessageChannelBase`, the type to annotate with to accept any channel                                                     |
 | added   | —                                                                            | `yuio.io.interactive()`, the one answer every question consults                                                                   |
 | added   | —                                                                            | `--interactive` / `--no-interactive`, overriding that answer; see below                                                           |
-| added   | —                                                                            | `yuio.term.get_tty_ostream()` and `yuio.term.get_tty_istream()`, the two sides on their own                                       |
 | changed | a channel's destination given as one of several mutually exclusive arguments | one required `yuio.term.Term`; a raw stream raises `TypeError`, use `yuio.io.MessageChannel.from_stream(stream)`                  |
 | changed | a question always reaching the terminal                                      | asked only where `yuio.io.interactive()` holds, on the default channel's destination unless `--interactive` moves it; see below   |
 | changed | `prog < answers.txt` still prompting on `/dev/tty`                           | the question is skipped, `default` applies, and a line says so                                                                    |
@@ -536,6 +536,7 @@ the changes that need more than a substitution.
 | changed | `yuio.io.stderr.term` driving a widget                                       | `yuio.io.get_term()`, the terminal Yuio prints to                                                                                 |
 | changed | `yuio.term.get_tty()` falling back to `stdin`/`stdout`                       | it returns `None` where either side is missing, with nothing behind it                                                            |
 | changed | `yuio.term.get_tty_size(fallback)` measuring the controlling terminal        | it takes the stream to measure first; pass the fallback by keyword                                                                |
+| changed | `COLUMNS`/`LINES` overriding the size of any stream `get_tty_size` measures  | they override the controlling terminal's size only                                                                                |
 | changed | a message taking its width from the process's terminal                       | it measures the destination it is going to, and leaves a file or pipe unwrapped                                                   |
 | changed | `yuio.io.SuspendOutput` deriving from `yuio.io.MessageChannel`               | it is not a channel at all; print past a pause through `SuspendOutput().stderr` / `.stdout`                                       |
 | changed | `yuio.exec.exec` returning the subprocess's stdout                           | it returns a `yuio.exec.ExecResult`; read `result.stdout`; see below                                                              |

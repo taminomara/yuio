@@ -29,10 +29,6 @@ However, you can get a :class:`Term` object by using :func:`get_term_from_stream
 
 .. autofunction:: get_tty
 
-.. autofunction:: get_tty_ostream
-
-.. autofunction:: get_tty_istream
-
 .. autoclass:: Term
    :members:
 
@@ -107,8 +103,6 @@ __all__ = [
     "get_interactive_term_from_streams",
     "get_term_from_stream",
     "get_tty",
-    "get_tty_istream",
-    "get_tty_ostream",
     "get_tty_size",
     "query_terminal_palette",
     "stream_is_unicode",
@@ -122,12 +116,6 @@ _LOCK = threading.RLock()
 _TTY_SETUP_PERFORMED: bool = False
 _TTY_OSTREAM: _t.TextIO | None = None
 _TTY_ISTREAM: _t.TextIO | None = None
-
-
-# Redefine canonical streams so that we don't monkeypatch `sys.__std*__` in tests.
-__stdin = sys.__stdin__
-__stdout = sys.__stdout__
-__stderr = sys.__stderr__
 
 
 class Lightness(enum.Enum):
@@ -418,29 +406,31 @@ def get_tty_size(
 
     :param stream:
         stream to measure. If not given, the controlling terminal is measured.
-        ``COLUMNS`` and ``LINES`` override the measured width and height when set.
+        ``COLUMNS`` and ``LINES`` describe the controlling terminal, so they
+        override the measured width and height only for it.
     :param fallback:
         tuple with width and height that will be used if query fails.
 
     """
 
-    _prepare_tty()
+    if stream is None:
+        _prepare_tty()
+        stream = _TTY_OSTREAM
 
-    measured = stream if stream is not None else _TTY_OSTREAM
-
-    try:
-        columns = int(os.environ["COLUMNS"])
-    except (KeyError, ValueError):
-        columns = 0
-
-    try:
-        lines = int(os.environ["LINES"])
-    except (KeyError, ValueError):
-        lines = 0
+    columns = lines = 0
+    if stream is not None and _is_ctty(stream):
+        try:
+            columns = int(os.environ["COLUMNS"])
+        except (KeyError, ValueError):
+            pass
+        try:
+            lines = int(os.environ["LINES"])
+        except (KeyError, ValueError):
+            pass
 
     if columns <= 0 or lines <= 0:
         try:
-            size = os.get_terminal_size(measured.fileno())  # type: ignore
+            size = os.get_terminal_size(stream.fileno())  # type: ignore
         except (AttributeError, ValueError, OSError):
             # stream is closed, detached, or not a terminal, or
             # os.get_tty_size() is unsupported
@@ -548,32 +538,6 @@ def get_tty(
     return get_interactive_term_from_streams(
         _TTY_OSTREAM, _TTY_ISTREAM, color_support=color_support
     )
-
-
-def get_tty_ostream() -> _t.TextIO | None:
-    """
-    Return the output stream of the TTY.
-
-    On Unix, this is a stream connected to ``/dev/tty``. On Windows, it is a stream
-    connected to ``CONOUT$``. Returns :data:`None` if there is no such stream.
-
-    """
-
-    _prepare_tty()
-    return _TTY_OSTREAM
-
-
-def get_tty_istream() -> _t.TextIO | None:
-    """
-    Return the input stream of the TTY.
-
-    On Unix, this is a stream connected to ``/dev/tty``. On Windows, it is a stream
-    connected to ``CONIN$``. Returns :data:`None` if there is no such stream.
-
-    """
-
-    _prepare_tty()
-    return _TTY_ISTREAM
 
 
 def get_term_from_stream(
@@ -752,14 +716,6 @@ def _find_tty():
         atexit.register(closer.close)
         _TTY_ISTREAM = tty_in
         _TTY_OSTREAM = tty_out
-        return
-
-    for stream in (__stderr, __stdout):
-        if stream is not None and _ostream_is_tty(stream):
-            _TTY_OSTREAM = stream
-            break
-    if __stdin is not None and _istream_is_tty(__stdin):
-        _TTY_ISTREAM = __stdin
 
 
 def _query_standard_colors(

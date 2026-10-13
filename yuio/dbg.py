@@ -335,8 +335,7 @@ def _terminal() -> Report:
     report.items.append("TTY")
 
     with report_exc(report, "tty"):
-        report.items.append(("tty output", repr(yuio.term.get_tty_ostream())))
-        report.items.append(("tty input", repr(yuio.term.get_tty_istream())))
+        report.items.append(("controlling terminal", repr(yuio.term.get_tty())))
 
     return report
 

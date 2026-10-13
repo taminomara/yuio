@@ -32,7 +32,7 @@ def test_terminal_section_lists_per_destination_colors_and_settings():
     assert "stdout colors" in res
     assert "interactive" in res
     assert "has terminal palette" in res
-    assert "tty output" in res
+    assert "controlling terminal" in res
 
 
 def test_terminal_section_survives_a_broken_io_state(monkeypatch):
@@ -45,8 +45,7 @@ def test_terminal_section_survives_a_broken_io_state(monkeypatch):
     res = sio.getvalue()
 
     assert res.count("io is broken") == 1
-    assert "tty output" in res
-    assert "tty input" in res
+    assert "controlling terminal" in res
 
 
 @pytest.mark.usefixtures("fresh_output_layer")

@@ -29,21 +29,6 @@ class WindowsConsoleIO(io.BytesIO):
         return self.__device
 
 
-class MockTTYStream(io.StringIO):
-    def __init__(self, tty: bool, device: int | None = None):
-        super().__init__()
-        self.__tty = tty
-        self.__device = device
-
-    def isatty(self) -> bool:
-        return self.__tty
-
-    def fileno(self) -> int:
-        if self.__device is None:
-            return super().fileno()
-        return self.__device
-
-
 class MockOStream(io.StringIO):
     def __init__(
         self,
@@ -358,24 +343,9 @@ def test_detect_color_support_from_env(monkeypatch, env, os_name, has_wsl, expec
 
 @pytest.mark.no_io_setup
 class TestFindTty:
-    @pytest.mark.parametrize(
-        ("can_open_tty", "o_tty", "e_tty", "i_tty", "expected"),
-        [
-            (True, True, True, True, ("tty", "tty")),
-            (False, True, True, True, ("stderr", "stdin")),
-            (False, True, False, True, ("stdout", "stdin")),
-            (False, False, False, True, None),
-        ],
-    )
-    def test_find_tty(
-        self,
-        can_open_tty,
-        o_tty,
-        e_tty,
-        i_tty,
-        expected,
-        term_device: int,
-        monkeypatch: pytest.MonkeyPatch,
+    @pytest.mark.parametrize("can_open_tty", [True, False])
+    def test_the_controlling_terminal_or_nothing(
+        self, can_open_tty, term_device: int, monkeypatch: pytest.MonkeyPatch
     ):
         tty_fd = None
 
@@ -410,63 +380,31 @@ class TestFindTty:
 
             monkeypatch.setattr("io._WindowsConsoleIO", windows_console_io)
 
-        # All three share the terminal's device, as when run from a terminal.
-        stdin = MockTTYStream(i_tty, term_device)
-        stdout = MockTTYStream(o_tty, term_device)
-        stderr = MockTTYStream(e_tty, term_device)
-        monkeypatch.setattr("yuio.term.__stdin", stdin)
-        monkeypatch.setattr("yuio.term.__stdout", stdout)
-        monkeypatch.setattr("yuio.term.__stderr", stderr)
-
-        streams = {
-            "stdin": stdin,
-            "stdout": stdout,
-            "stderr": stderr,
-        }
-
         term = yuio.term.get_tty()
 
-        if expected is None:
+        if not can_open_tty:
             assert term is None
-            assert yuio.term.get_tty_istream() is stdin
             return
         assert term is not None
+        assert term.ostream.name == ("/dev/tty" if os.name != "nt" else "CONOUT$")
+        assert term.ostream.fileno() == tty_fd
+        assert term.istream.name == ("/dev/tty" if os.name != "nt" else "CONIN$")
+        assert term.istream.fileno() == tty_fd
 
-        expected_out = streams.get(expected[0])
-        expected_in = streams.get(expected[1])
-
-        if expected_out:
-            assert term.ostream is expected_out
-        else:
-            assert term.ostream.name == ("/dev/tty" if os.name != "nt" else "CONOUT$")
-            assert term.ostream.fileno() == tty_fd
-        if expected_in:
-            assert term.istream is expected_in
-        else:
-            assert term.istream.name == ("/dev/tty" if os.name != "nt" else "CONIN$")
-            assert term.istream.fileno() == tty_fd
-
-    def test_the_whole_request_answers_with_nothing_when_no_side_verifies(
-        self, monkeypatch: pytest.MonkeyPatch
-    ):
-        monkeypatch.setattr(yuio.term, "_TTY_SETUP_PERFORMED", True)
-        monkeypatch.setattr(yuio.term, "_TTY_OSTREAM", None)
-        monkeypatch.setattr(yuio.term, "_TTY_ISTREAM", None)
-
-        assert yuio.term.get_tty() is None
-        assert yuio.term.get_tty_ostream() is None
-        assert yuio.term.get_tty_istream() is None
-
-    def test_each_side_answers_with_itself(
+    def test_a_missing_side_answers_with_nothing(
         self, monkeypatch: pytest.MonkeyPatch, ostream
     ):
         monkeypatch.setattr(yuio.term, "_TTY_SETUP_PERFORMED", True)
         monkeypatch.setattr(yuio.term, "_TTY_OSTREAM", ostream)
         monkeypatch.setattr(yuio.term, "_TTY_ISTREAM", None)
 
-        assert yuio.term.get_tty_ostream() is ostream
-        assert yuio.term.get_tty_istream() is None
         assert yuio.term.get_tty() is None
+
+    def test_the_sides_are_not_public(self):
+        assert not hasattr(yuio.term, "get_tty_ostream")
+        assert not hasattr(yuio.term, "get_tty_istream")
+        assert "get_tty_ostream" not in yuio.term.__all__
+        assert "get_tty_istream" not in yuio.term.__all__
 
 
 def _fake_indistinguishable_non_disk_handles(monkeypatch: pytest.MonkeyPatch):
@@ -1083,15 +1021,6 @@ class TestQueryTerminalPalette:
         assert yuio.term.query_terminal_palette(answering_terminal) is None
         assert called == []
 
-    def test_the_processes_own_standard_input_is_not_consulted(
-        self, answering_terminal, monkeypatch
-    ):
-        monkeypatch.setattr("yuio.term.__stdin", io.StringIO())
-        monkeypatch.setattr(
-            yuio.term, "_query_standard_colors", lambda *_: palette_for_tests
-        )
-        assert yuio.term.query_terminal_palette(answering_terminal) is palette_for_tests
-
     def test_a_reply_is_parsed_into_a_palette(self):
         with mock_term_io(
             i_tty=True,
@@ -1164,6 +1093,30 @@ class TestTtySize:
 
             assert tuple(yuio.term.get_tty_size(destination)) == (133, 17)
             assert tuple(yuio.term.get_tty_size()) == (100, 40)
+
+    def test_columns_and_lines_apply_only_to_the_controlling_terminal(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        monkeypatch.setenv("COLUMNS", "50")
+        monkeypatch.setenv("LINES", "10")
+        stream = io.StringIO()
+
+        monkeypatch.setattr(yuio.term, "_is_ctty", lambda *_: False)
+        assert tuple(yuio.term.get_tty_size(stream)) == (80, 24)
+
+        monkeypatch.setattr(yuio.term, "_is_ctty", lambda *_: True)
+        assert tuple(yuio.term.get_tty_size(stream)) == (50, 10)
+
+    def test_measuring_a_given_stream_opens_no_terminal(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        def opened():
+            raise AssertionError("the terminal was opened")
+
+        monkeypatch.setattr(yuio.term, "_TTY_SETUP_PERFORMED", False)
+        monkeypatch.setattr(yuio.term, "_find_tty", opened)
+
+        assert tuple(yuio.term.get_tty_size(io.StringIO())) == (80, 24)
 
 
 class TestMayStopOn:
