@@ -1122,7 +1122,6 @@ class ColorizedString:
 
         :param width:
             desired wrapping width, or :data:`None` to only break on newlines.
-            Values below ``1`` aren't clamped, and wrapping still terminates.
         :param preserve_spaces:
             if set to :data:`True`, all spaces are preserved.
             Otherwise, consecutive spaces are collapsed into a single space.
@@ -1170,10 +1169,6 @@ class ColorizedString:
             a list of individual lines without newline characters at the end.
 
         """
-
-        if width is None:
-            # No line is ever too long.
-            width = sys.maxsize
 
         return _TextWrapper(
             width,
@@ -1831,7 +1826,7 @@ _WORDSEP_NL_RE = re.compile(r"(\r\n|\r|\n|\v\r\n|\v\r|\v\n|\v)")
 class _TextWrapper:
     def __init__(
         self,
-        width: int,
+        width: int | None,
         /,
         *,
         preserve_spaces: bool,
@@ -1879,6 +1874,10 @@ class _TextWrapper:
         self.nowrap_start_width = 0
         self.nowrap_start_added_space = False
 
+    def _fits(self, width: int) -> bool:
+        # With no width, only newlines break lines.
+        return self.width is None or width <= self.width
+
     def _flush_line(self, explicit_newline=""):
         self.current_line._explicit_newline = explicit_newline
         self.lines.append(self.current_line)
@@ -1924,9 +1923,8 @@ class _TextWrapper:
         self.at_line_start_or_indent = self.at_line_start_or_indent and s.isspace()
 
     def _append_word(self, word: str, word_width: int):
-        if (
-            self.overflow is not False
-            and self.current_line_width + word_width > self.width
+        if self.overflow is not False and not self._fits(
+            self.current_line_width + word_width
         ):
             if isinstance(word, Esc):
                 if self.overflow:
@@ -1937,7 +1935,7 @@ class _TextWrapper:
 
             for c in word:
                 c_width = line_width(c)
-                if self.current_line_width + word_head_width + c_width > self.width:
+                if not self._fits(self.current_line_width + word_head_width + c_width):
                     break
                 word_head_len += 1
                 word_head_width += c_width
@@ -1965,7 +1963,7 @@ class _TextWrapper:
             # Already has an ellipsis.
             return
 
-        if self.current_line_width + 1 <= self.width:
+        if self._fits(self.current_line_width + 1):
             # There's enough space on this line to add new ellipsis.
             self._append_str(str(self.overflow))
             self.current_line_width += 1
@@ -1982,15 +1980,12 @@ class _TextWrapper:
                     return
 
     def _append_word_with_breaks(self, word: str, word_width: int):
-        # `word` is the only thing this loop consumes; the body never lowers
-        # `current_line_width` past the continuation indent. Guarding on `word`
-        # is what keeps the loop from appending lines until memory runs out.
-        while word and self.current_line_width + word_width > self.width:
+        while word and not self._fits(self.current_line_width + word_width):
             word_head_len = word_head_width = 0
 
             for c in word:
                 c_width = line_width(c)
-                if self.current_line_width + word_head_width + c_width > self.width:
+                if not self._fits(self.current_line_width + word_head_width + c_width):
                     break
                 word_head_len += 1
                 word_head_width += c_width
@@ -2017,10 +2012,8 @@ class _TextWrapper:
 
         for part in text:
             if isinstance(part, _Color):
-                if (
-                    self.add_spaces_before_word
-                    and self.current_line_width + self.add_spaces_before_word
-                    < self.width
+                if self.add_spaces_before_word and self._fits(
+                    self.current_line_width + self.add_spaces_before_word + 1
                 ):
                     # Make sure any whitespace that was added before color
                     # is flushed. If it doesn't fit, we just forget it: the line
@@ -2030,10 +2023,8 @@ class _TextWrapper:
                 self.current_line.append_color(part)
                 continue
             elif isinstance(part, LinkMarker):
-                if (
-                    self.add_spaces_before_word
-                    and self.current_line_width + self.add_spaces_before_word
-                    < self.width
+                if self.add_spaces_before_word and self._fits(
+                    self.current_line_width + self.add_spaces_before_word + 1
                 ):
                     # Make sure any whitespace that was added before color
                     # is flushed. If it doesn't fit, we just forget it: the line
@@ -2045,10 +2036,8 @@ class _TextWrapper:
             elif part is NO_WRAP_START:
                 if nowrap:  # pragma: no cover
                     continue
-                if (
-                    self.add_spaces_before_word
-                    and self.current_line_width + self.add_spaces_before_word
-                    < self.width
+                if self.add_spaces_before_word and self._fits(
+                    self.current_line_width + self.add_spaces_before_word + 1
                 ):
                     # Make sure any whitespace that was added before no-wrap
                     # is flushed. If it doesn't fit, we just forget it: the line
@@ -2155,11 +2144,14 @@ class _TextWrapper:
                         # which will handle ellipsis for us.
                         self.overflow is not False
                         and esc
-                        and self.continuation_indent.width + word_width > self.width
+                        and not self._fits(self.continuation_indent.width + word_width)
                         and (
                             self.has_ellipsis
-                            or self.current_line_width + self.add_spaces_before_word + 1
-                            <= self.width
+                            or self._fits(
+                                self.current_line_width
+                                + self.add_spaces_before_word
+                                + 1
+                            )
                         )
                     )
                 ):
@@ -2186,9 +2178,8 @@ class _TextWrapper:
         return self.lines
 
     def _try_fit_word(self, word: str, word_width: int):
-        if (
+        if self._fits(
             self.current_line_width + word_width + self.add_spaces_before_word
-            <= self.width
         ):
             self._append_space()
             self._append_word(word, word_width)
@@ -2251,8 +2242,7 @@ class ReprContext:
         are not rendered. Default is ``5``.
     :param width:
         maximum width of the content, used when wrapping text, rendering markdown,
-        or rendering horizontal rulers. :data:`None`, the default,
-        disables wrapping.
+        or rendering horizontal rulers. :data:`None` disables wrapping.
 
     .. _rich repr protocol: https://rich.readthedocs.io/en/stable/pretty.html#rich-repr-protocol
 
@@ -2320,14 +2310,13 @@ class ReprContext:
     @staticmethod
     def make_dummy(is_unicode: bool = True) -> ReprContext:
         """
-        Make a dummy repr context with default settings and width 80.
+        Make a dummy repr context with default settings and no width.
 
         """
 
         return ReprContext(
             term=yuio.term.Term(yuio.util.ClosedIO(), is_unicode=is_unicode),
             theme=yuio.theme.Theme(),
-            width=80,
         )
 
     def get_color(self, paths: str, /) -> yuio.color.Color:
@@ -2433,8 +2422,7 @@ class ReprContext:
         :param highlighted:
             if given, overrides settings passed to :class:`ReprContext` for this call.
         :param width:
-            if given, overrides the width for this call;
-            :data:`None` disables wrapping.
+            if given, overrides settings passed to :class:`ReprContext` for this call.
         :param max_depth:
             if given, overrides settings passed to :class:`ReprContext` for this call.
         :returns:
@@ -2475,8 +2463,7 @@ class ReprContext:
         :param highlighted:
             if given, overrides settings passed to :class:`ReprContext` for this call.
         :param width:
-            if given, overrides the width for this call;
-            :data:`None` disables wrapping.
+            if given, overrides settings passed to :class:`ReprContext` for this call.
         :param max_depth:
             if given, overrides settings passed to :class:`ReprContext` for this call.
         :returns:
@@ -2530,7 +2517,7 @@ class ReprContext:
         :param highlighted:
             if given, overrides settings passed to :class:`ReprContext` for this call.
         :param width:
-            if given, overrides the width for this call;
+            if given, overrides the width for this call.
             :data:`None` disables wrapping.
         :param max_depth:
             if given, overrides settings passed to :class:`ReprContext` for this call.
@@ -2728,7 +2715,7 @@ class ReprContext:
         :param highlighted:
             if given, overrides settings passed to :class:`ReprContext` for this call.
         :param width:
-            if given, overrides the width for this call;
+            if given, overrides the width for this call.
             :data:`None` disables wrapping.
         :param max_depth:
             if given, overrides settings passed to :class:`ReprContext` for this call.
@@ -3620,8 +3607,7 @@ class Md(_StrBase):
     :param md:
         text to format.
     :param width:
-        if given, overrides the width from the context; :data:`None` disables
-        wrapping.
+        if given, overrides the width from the context.
     :param dedent:
         whether to remove leading indent from text.
     :param allow_headings:
@@ -3684,8 +3670,7 @@ class Rst(_StrBase):
     :param rst:
         text to format.
     :param width:
-        if given, overrides the width from the context; :data:`None` disables
-        wrapping.
+        if given, overrides the width from the context.
     :param dedent:
         whether to remove leading indent from text.
     :param allow_headings:
@@ -3834,8 +3819,7 @@ class Wrap(_StrBase):
     :param msg:
         message to wrap.
     :param width:
-        if given, overrides the width from the context; :data:`None` disables
-        wrapping.
+        if given, overrides the width from the context.
     :param preserve_spaces:
         if set to :data:`True`, all spaces are preserved.
         Otherwise, consecutive spaces are collapsed when newline break occurs.
@@ -3995,8 +3979,7 @@ class Hr(_StrBase):
         Additional styles can be added through
         :attr:`Theme.msg_decorations <yuio.theme.Theme.msg_decorations_unicode>`.
     :param width:
-        if given, overrides the width from the context; :data:`None` disables
-        wrapping, and the ruler is drawn 80 columns wide.
+        if given, overrides the width from the context.
     :param overflow:
         pass :data:`False` to disable trimming `msg` to terminal width.
     :param kwargs:

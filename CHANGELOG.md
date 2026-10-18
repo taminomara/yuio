@@ -197,8 +197,8 @@ and run `poe lint` to replace:
   (decoration and color).
 - ✨ Added `yuio.string.ColorizedString.splitlines()`.
 - 🔧 `str()` on a `yuio.string.Format`, `Wrap`, `Md`, `Hr`, and the other lazily
-  formatted values no longer touches `yuio.io`. It renders with no colors at
-  width 80, on any thread. To render for a destination, use
+  formatted values no longer touches `yuio.io`. It renders with no colors and no
+  wrapping, on any thread. To render for a destination, use
   `yuio.io.stderr.make_repr_context().str(value)`.
 - 🔧 Refactored message channels to own the message-rendering pipeline, which
   lives on `yuio.io.MessageChannelBase`. Module-level `yuio.io.info` / `warning`
@@ -379,7 +379,7 @@ the changes that need more than a substitution.
 | changed | an app of your own declaring `--interactive` / `--no-interactive`            | `TypeError` at parse time; rename the parameter or give the flags different spellings                                             |
 | changed | animated progress surviving redirection via `setup(term=)`                   | progress follows the default channel, with no opt-out                                                                             |
 | changed | the child of `edit` / `shell` inheriting the parent's error stream           | the child receives the terminal on all three streams                                                                              |
-| changed | `str()` on a lazily formatted value acquiring the output layer               | it always renders with no terminal capabilities at width 80; use `channel.make_repr_context().str(v)` to get a destination's      |
+| changed | `str()` on a lazily formatted value acquiring the output layer               | it renders with no terminal capabilities and no wrapping; use `channel.make_repr_context().str(v)` to get a destination's         |
 | changed | `ask[...]` subscripted with a `Literal`, an `Annotated`, or a union          | pass such a type via `parser=`, or add a `# type: ignore`                                                                         |
 | changed | a channel subclass inheriting its destination                                | a class deriving from `yuio.io.MessageChannelBase` directly passes its terminal to the base's constructor                         |
 | changed | a channel subclass inheriting a `_print` that wrote through the output layer | `yuio.io.MessageChannel` writes to its destination itself; a class deriving from `yuio.io.MessageChannelBase` implements `_print` |

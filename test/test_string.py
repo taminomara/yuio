@@ -435,6 +435,37 @@ def test_splitlines_preserves_colors():
 
 
 @pytest.mark.parametrize(
+    "text",
+    [
+        "",
+        "\n",
+        "a",
+        "a\n",
+        "a\nb",
+        "a\n\nb\n",
+        "  a\n  b",
+        ("word " * 300).strip(),
+        (("word " * 300).strip() + "\n") * 3,
+    ],
+)
+def test_wrap_without_width_breaks_only_where_splitlines_does(text):
+    wrapped = [str(line) for line in _s(text).wrap(None)]
+    split = [str(line) for line in _s(text).splitlines()]
+
+    # `wrap` keeps the empty line a final newline opens; `splitlines` drops it.
+    assert wrapped in (split, split + [""])
+    assert "\n".join(wrapped) == text
+
+
+def test_wrap_without_width_keeps_indent_and_newline_settings():
+    wrapped = _s("a\nb").wrap(None, indent="> ", continuation_indent=". ")
+    assert [str(line) for line in wrapped] == ["> a", ". b"]
+
+    wrapped = _s("a\nb").wrap(None, preserve_newlines=False)
+    assert [str(line) for line in wrapped] == ["a b"]
+
+
+@pytest.mark.parametrize(
     ("text", "kwargs", "expect"),
     [
         pytest.param(
@@ -6400,7 +6431,7 @@ class TestUnlimitedWidth:
         assert [str(line) for line in lines] == ["a b", "c d"]
 
     def test_a_dummy_context_is_eighty_wide(self):
-        assert ReprContext.make_dummy().width == 80
+        assert ReprContext.make_dummy().width is None
 
 
 class TestWithBaseColor:
