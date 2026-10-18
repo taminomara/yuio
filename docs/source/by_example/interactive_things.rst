@@ -290,26 +290,24 @@ of these hold:
 -   :data:`sys.stderr` is a terminal,
 -   and both are the same device.
 
-:data:`sys.stdout` is not checked. Data goes to stdout and messages go to
-stderr, so ``prog > config.yaml`` keeps prompting.
+:data:`sys.stdout` is not checked, so ``prog > config.yaml`` keeps prompting.
 
-``prog 2>log`` is not interactive: questions are not asked,
+``prog 2>log`` is not interactive. Yuio asks no questions,
 :func:`yuio.io.wait_for_user` doesn't wait, and :func:`yuio.io.edit` and
-:func:`yuio.io.shell` raise. This mirrors :flag:`--color`: colors are off under
+:func:`yuio.io.shell` raise. Colors behave the same way: they are off under
 ``prog 2>log``, and :flag:`--color` turns them back on. :flag:`--interactive`
-does the same for questions.
+does that for questions.
 
 In an interactive run, the prompt goes to stderr and the answer is read from
 the same terminal. You can't send a question anywhere else.
 
-In a non-interactive run, the question is not asked and stdin is not read.
-:func:`yuio.io.ask` returns its ``default``, or raises
-:class:`~yuio.io.UserIoError` if there is none. :func:`yuio.io.wait_for_user`
-returns at once.
+In a non-interactive run, :func:`yuio.io.ask` doesn't ask and doesn't read
+stdin. It returns its ``default``, or raises :class:`~yuio.io.UserIoError` if
+there is none. :func:`yuio.io.wait_for_user` returns at once.
 
 The prompt offers ``default`` too. To offer something else, pass
-``default_interactive``: ``ask("Continue?", default_interactive=False,
-default=True)`` lets a user decide, but continues when there is nobody to ask.
+``default_interactive``. This call lets a user decide, but continues when there
+is nobody to ask: ``ask("Continue?", default_interactive=False, default=True)``.
 
 
 Saying why a question wasn't asked
@@ -537,15 +535,17 @@ does just that:
     a :func:`yuio.exec.with_prefix` wrapper.
 
 
-:class:`yuio.io.SuspendOutput` pauses output that goes through Yuio's task
-display: messages sent through :data:`yuio.io.stderr` or :data:`yuio.io.stdout`
-when they go to the terminal that tasks are drawn on, and anything written to
-:data:`sys.stdout` or :data:`sys.stderr` while those streams are wrapped,
-whether by :func:`print` or by a :class:`yuio.io.MessageChannel` over a wrapped
-stream. Records printed by a :class:`yuio.io.Handler` follow
-:data:`yuio.io.stderr`. Everything else keeps flowing, such as messages from
-a :class:`yuio.io.MessageChannel` over a log file. To print past the pause, use
-the :attr:`~yuio.io.SuspendOutput.stderr` and
+:class:`yuio.io.SuspendOutput` pauses output that goes to the terminal where
+tasks are drawn. That covers messages sent through :data:`yuio.io.stderr` or
+:data:`yuio.io.stdout`, and anything written to :data:`sys.stdout` or
+:data:`sys.stderr` while those streams are wrapped, whether by :func:`print` or
+by a :class:`yuio.io.MessageChannel` over a wrapped stream. Records printed by
+a :class:`yuio.io.Handler` follow :data:`yuio.io.stderr`.
+
+Everything else keeps flowing, such as messages from
+a :class:`yuio.io.MessageChannel` over a log file.
+
+To print during the pause, use the :attr:`~yuio.io.SuspendOutput.stderr` and
 :attr:`~yuio.io.SuspendOutput.stdout` attributes of
 the :class:`yuio.io.SuspendOutput` instance.
 

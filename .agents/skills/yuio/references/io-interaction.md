@@ -25,10 +25,9 @@ They all check one process-wide flag, `yuio.io.interactive()`. It is true when
 `prog 2>log` is a non-interactive run: `ask` falls back to `default`, and
 `edit`/`shell` raise.
 
-The answer is computed once per `yuio.io.setup()` and cached on the io state,
-so a program can branch on it at startup; a later `setup(interactive=...)`
-changes it. Calling it does not build the task display and does not wrap any
-stream.
+The answer is computed once per `yuio.io.setup()` and cached; a later
+`setup(interactive=...)` changes it. Calling it does not build the task display
+and does not wrap any stream.
 
 `--interactive` / `--no-interactive` override it. `App.run` pre-scans them out
 of `args` before argument parsing (like `--color`) and hands them to
@@ -42,9 +41,9 @@ Under `--interactive`, the question (prompt, answer record, parse errors) moves
 to `yuio.term.get_tty()`. Ordinary messages stay where they were. `get_tty()`
 returns `None` when there is no controlling terminal or when its input and
 output sides are different devices; it never returns half a pair. The question
-then stays on stderr, **redirect and all**: `prog 2>log --interactive` with no
-tty writes the prompt into `log`. `edit`/`shell` have no such fallback and still
-raise.
+then stays on stderr, **even when stderr is redirected**:
+`prog 2>log --interactive` with no tty writes the prompt into `log`.
+`edit`/`shell` have no such fallback and still raise.
 
 ## What a non-interactive run does
 
@@ -117,7 +116,7 @@ class Level(enum.Enum):
 
 level = yuio.io.ask[Level](
     "Choose a logging level",
-    default=Level.INFO,  # offered at the prompt, applied when nobody is watching
+    default=Level.INFO,  # offered at the prompt; returned in a non-interactive run
 )
 ```
 

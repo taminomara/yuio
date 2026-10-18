@@ -361,7 +361,7 @@ class InteractiveTerm(Term):
     is_same_device: bool = dataclasses.field(default=False, kw_only=True)
     """
     Output and input streams belong to the same terminal. That is,
-    :attr:`~InteractiveTerm.istream` and :attr:`~InteractiveTerm.ostream`
+    :attr:`~InteractiveTerm.istream` and :attr:`~Term.ostream`
     operate on the same file or device, usually ``/dev/pts/*``.
 
     """
@@ -401,8 +401,8 @@ def get_tty_size(
 
     :param stream:
         stream to measure. If not given, the controlling terminal is measured.
-        ``COLUMNS`` and ``LINES`` describe the controlling terminal, so they
-        override the measured width and height only for it.
+        ``COLUMNS`` and ``LINES`` override the measured size of the
+        controlling terminal.
     :param fallback:
         tuple with width and height that will be used if query fails.
 
@@ -569,11 +569,7 @@ def get_term_from_stream(
     """
     Describe the terminal attached to an output stream.
 
-    The stream is plain unless you say otherwise. ``TERM`` and ``COLORTERM``
-    describe the terminal the program was started from, so detection applies
-    them only to a stream that is the process's controlling terminal (on
-    Windows, its console). On Windows, VT processing is enabled for a console
-    stream.
+    Colors are disabled unless `color_support` says otherwise.
 
     :param ostream:
         output stream.
@@ -584,14 +580,16 @@ def get_term_from_stream(
         -   :data:`False` disables colors;
         -   :data:`None` auto-detects. It honors :cli:env:`NO_COLOR`,
             :cli:env:`FORCE_NO_COLOR`, :cli:env:`FORCE_COLOR`,
-            :cli:env:`TERM`, and :cli:env:`COLORTERM` environment variables.
+            ``TERM``, and ``COLORTERM`` environment variables.
+            Unless forced, colors are enabled only for the process's
+            controlling terminal;
         -   :data:`True` auto-detects, but forces color on any stream to be at least
             :attr:`ColorSupport.ANSI <yuio.color.ColorSupport.ANSI>`.
 
         .. note::
 
-            You can get parsed value of :flag:`--color` flag by calling
-            :func:`yuio.io.get_color_setting`.
+            :func:`yuio.io.get_color_setting` returns the program's setting,
+            as given by the :flag:`--color` flag.
 
     """
 
@@ -707,26 +705,26 @@ def query_terminal_palette(term: InteractiveTerm, /) -> TerminalPalette | None:
     """
     Ask a terminal for its colors using an OSC query.
 
-    Return :data:`None` when the terminal cannot be queried or doesn't answer.
-    Specifically, :attr:`InteractiveTerm.can_run_widgets` should be :data:`True`,
-    and :cli:env:`YUIO_DISABLE_OSC_QUERIES` should not be set.
+    Returns :data:`None` if the terminal can't run widgets
+    (see :attr:`InteractiveTerm.can_run_widgets`),
+    if ``YUIO_DISABLE_OSC_QUERIES`` is set, or if the terminal
+    doesn't answer.
 
     .. warning::
 
-        Querying a terminal when current program is in background, or when
-        user disabled interactivity by passing :cli:flag:`--no-interactive`,
-        can lead to printing gibberish. Use :func:`yuio.io.interactive`
-        and :func:`is_foreground` to ensure that the terminal is safe
-        to query.
+        Querying a terminal while the program is in the background, or when
+        the user passed :flag:`--no-interactive`, can print gibberish.
+        Use :func:`yuio.io.interactive` and :func:`is_foreground` to make sure
+        that the terminal is safe to query.
 
     .. note::
 
         This function writes escape sequences to the terminal and waits
         for the reply. This has two consequences:
 
-        -   current terminal buffer is discarded: whatever user has typed
-            that your program didn't yet read will be lost;
-        -   the function will wait for response for up to `250ms`.
+        -   the terminal's input buffer is discarded: whatever the user
+            has typed but your program hasn't read yet is lost;
+        -   the function waits for a response for up to 250ms.
 
     """
 
@@ -1089,8 +1087,8 @@ elif os.name == "nt":
         Check whether this process is in the foreground on the terminal
         behind `stream`: it can draw there and read keys.
 
-        Windows has no console job control, so this check only ensures that
-        console window is visible and ignores `stream`.
+        Windows has no job control, so this only checks that the console
+        window is visible; `stream` is ignored.
 
         """
 

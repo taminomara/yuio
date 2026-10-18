@@ -11,12 +11,11 @@ This module implements user-friendly console input and output.
 Configuration
 -------------
 
-Yuio configures itself automatically. When using :mod:`yuio.app`, configuration
-is performed after initial pre-scan of :data:`sys.argv`; otherwise, configuration
-runs implicitly on first usage.
+Yuio configures itself on first use. :mod:`yuio.app` configures it before
+running the main function, applying :flag:`--color` and :flag:`--interactive`
+from the command line.
 
-If you want to have more control over initialization process, you can call
-:func:`setup` manually:
+To control the process yourself, call :func:`setup`:
 
 .. autofunction:: setup
 
@@ -843,13 +842,11 @@ def setup(
     """
     Configure :mod:`yuio.io`.
 
-    Passing an argument to :func:`setup` overrides previously configured value;
-    not passing one reuses previously configured value, or uses default
-    if there isn't one.
+    Each argument overrides the value configured before it; an argument that
+    is not given keeps that value.
 
     :param theme:
-        theme used for output, adapted per destination. The default is
-        :class:`yuio.theme.DefaultTheme`.
+        theme used for output. The default is :class:`yuio.theme.DefaultTheme`.
     :param color:
         the program's color setting:
 
@@ -857,7 +854,7 @@ def setup(
         -   :data:`False` disables color;
         -   :data:`None` auto-detects. It honors :cli:env:`NO_COLOR`,
             :cli:env:`FORCE_NO_COLOR`, :cli:env:`FORCE_COLOR`,
-            :cli:env:`TERM`, and :cli:env:`COLORTERM` environment variables;
+            ``TERM``, and ``COLORTERM`` environment variables;
         -   :data:`True` auto-detects, but forces color on any stream to be at least
             :attr:`ColorSupport.ANSI <yuio.color.ColorSupport.ANSI>`.
 
@@ -869,13 +866,11 @@ def setup(
     :param interactive:
         whether interactive features, such as :func:`ask`, are enabled:
 
-        -   :data:`False` disables them; useful for flags such as :cli:flag:`--yes`;
-        -   :data:`True` force-enables them; in this case, Yuio will try to reach
-            user on ``/dev/tty`` if :data:`~sys.stdin` or :data:`~sys.stderr` are
-            redirected, falling back to reading from redirected :data:`~sys.stdin`;
-        -   :data:`None` auto-detects using :data:`~sys.stdin`'s
-            and :data:`~sys.stderr`'s flags, as well as the :cli:env:`TERM`
-            environment variable.
+        -   :data:`False` disables them; useful for flags such as ``--yes``;
+        -   :data:`True` force-enables them. If :data:`~sys.stdin`
+            or :data:`~sys.stderr` is redirected, Yuio talks to the user
+            on ``/dev/tty`` instead;
+        -   :data:`None` auto-detects, see :func:`interactive`.
 
         The default is :data:`None`.
     :param wrap_stdio:
@@ -892,11 +887,6 @@ def setup(
            first call into :mod:`yuio.io`.
 
     .. _colorama: https://github.com/tartley/colorama
-
-    .. warning::
-
-        This operation is not atomic: a message formatted on another thread
-        while it runs can pair the new terminal with the previous theme.
 
     """
 
@@ -943,10 +933,10 @@ def get_theme() -> yuio.theme.Theme:
 
 def get_term() -> yuio.term.InteractiveTerm:
     """
-    Get the terminal Yuio prints to: the standard error stream paired with the
-    standard input, with the program's color settings applied.
+    Get the terminal Yuio prints to: :data:`sys.stderr` paired with
+    :data:`sys.stdin`, with the program's color setting applied.
 
-    This never builds the task display and never queries the terminal.
+    Unlike :func:`get_theme`, this doesn't query the terminal.
 
     """
 
@@ -956,14 +946,11 @@ def get_term() -> yuio.term.InteractiveTerm:
 def get_color_setting() -> yuio.term.ColorSupport | bool | None:
     """
     Get the program's color setting: the `color` given to :func:`setup`,
-    or :data:`None`, which means detection.
+    or :data:`None` if colors are auto-detected.
 
-    Pass it on to color a terminal of your own the way the standard streams
-    are colored, as in
-    ``MessageChannel.from_stream(stream, color_support=yuio.io.get_color_setting())``
-    or ``yuio.term.get_tty(color_support=yuio.io.get_color_setting())``.
-    See :func:`yuio.term.get_term_from_stream` for what each value does;
-    note that :data:`True` colors any stream, a file included.
+    Pass it to :meth:`MessageChannel.from_stream` or
+    :func:`yuio.term.get_term_from_stream` to color a stream of your own
+    the same way the standard streams are colored.
 
     """
 
@@ -972,28 +959,18 @@ def get_color_setting() -> yuio.term.ColorSupport | bool | None:
 
 def wrap_streams():
     """
-    Wrap the standard streams that go to the terminal that tasks are drawn on,
-    so that they honor Yuio tasks and widgets. A standard stream that goes
-    elsewhere is left alone. If streams are already wrapped, this function has
-    no effect.
+    Wrap :data:`sys.stdout` and :data:`sys.stderr` so that printing to them
+    doesn't interfere with Yuio's progress bars and widgets. Only streams that
+    go to the terminal that tasks are drawn on are wrapped.
 
-    Yuio does this on its own the first time it needs the task display, see
-    :func:`setup`; call it to wrap the streams again after
-    :func:`restore_streams`.
-
-    A :func:`print` to an unwrapped stream, or a :class:`MessageChannel` built
-    over one, writes straight through: it isn't sequenced against the task
-    display, and :class:`SuspendOutput` doesn't hold it.
+    Yuio does this on its own, see :func:`setup`. Call this function to wrap
+    the streams again after :func:`restore_streams`.
 
     .. note::
 
         If you're working with some other library that wraps :data:`sys.stdout`
         and :data:`sys.stderr`, such as colorama_, initialize it before the first
-        call into :mod:`yuio.io`, which may be earlier than this one.
-
-    .. seealso::
-
-        :func:`setup`.
+        call into :mod:`yuio.io`.
 
     .. _colorama: https://github.com/tartley/colorama
 
@@ -1549,10 +1526,8 @@ def _wait_for_foreground(channel: _StdChannel):
 
 
 def _prompt_channel() -> _StdChannel:
-    # Where a prompt and the notices around it go; the answer is read from
-    # its terminal. Prints past a pause: a queued prompt can't be answered.
-    # `--interactive` moves the question to the tty when there is one;
-    # otherwise it stays on stderr.
+    # A prompt prints past a pause: a queued prompt can't be answered.
+    # `--interactive` moves it to the tty when there is one.
     state = _state()
     if state.interactive:
         tty = yuio.term.get_tty(color_support=state.color)
@@ -1976,21 +1951,12 @@ class _Ask:
 
     Ask user to provide an input, parse it and return a value.
 
-    A question is only asked when the run is interactive (see
-    :func:`interactive`). The prompt goes to :data:`sys.stderr`, which is then
-    a terminal, and the answer is read from :data:`sys.stdin`. When the run
-    is not interactive, :data:`sys.stdin` is left unread: `default` is returned
-    if given, otherwise :class:`UserIoError` is raised.
+    A question is only asked when the run is :func:`interactive`. Otherwise,
+    `default` is returned, or :class:`UserIoError` is raised if there is none.
 
-    :flag:`--interactive` asks anyway. It moves the question, and only the
-    question, to the terminal device from :func:`yuio.term.get_tty`, so a
-    prompt doesn't end up in a file that :data:`sys.stderr` was redirected to.
-    Other messages stay where they were sent. If there is no single terminal
-    to use (no controlling terminal, or its input and output are different
-    devices), the question uses the standard streams as they are: the prompt
-    goes wherever :data:`sys.stderr` points, and the answer comes from
-    :data:`sys.stdin`. On Windows, if that stream isn't a console, the prompt
-    is written to the console directly and the answer is read from it.
+    :flag:`--interactive` forces the question. If :data:`sys.stderr`
+    or :data:`sys.stdin` is redirected, the question goes to the controlling
+    terminal instead.
 
     .. vhs:: /_tapes/questions.tape
         :alt: Demonstration of the `ask` function.
@@ -2005,10 +1971,8 @@ class _Ask:
     which will determine the widget that is displayed to the user,
     the way autocompletion works, etc.
 
-    A widget needs a terminal on both input and output, and color support
-    (the widget draws with control sequences, which are enabled together with
-    colors). Otherwise the question is a plain line prompt. At a plain prompt,
-    a parser with a fixed set of values lists all of them in the prompt text.
+    If the terminal can't run widgets, for example when colors are disabled,
+    the question is a plain line prompt.
 
     .. note::
 
@@ -2148,12 +2112,8 @@ def wait_for_user(
     """
     A simple function to wait for user to press enter.
 
-    If the run is not interactive (see :func:`interactive`), this function has
-    no effect and doesn't read the input stream. See :func:`ask` for where the
-    prompt goes.
-
-    Unlike :func:`ask`, this function doesn't raise: if input runs out, or
-    reading it fails, it returns as if the user pressed :kbd:`enter`.
+    If the run is not :func:`interactive`, this function returns at once.
+    It also returns if the input runs out or can't be read.
 
     :param msg:
         prompt to display to user.
@@ -2192,7 +2152,7 @@ def interactive() -> bool:
     who can answer a question.
 
     A run is interactive when no continuous integration environment is detected,
-    a console is attached, :data:`~sys.stdin` and :data:`~sys.stderr` are
+    a console is attached, and :data:`~sys.stdin` and :data:`~sys.stderr` are
     the same terminal. :data:`sys.stdout` is not checked, so a program that writes
     its result to a pipe or a file can still ask questions.
 
@@ -2218,12 +2178,8 @@ def edit(
     and opens it in an editor. After editing is done, it strips away
     all lines that start with `comment_marker`, if one is given.
 
-    The editor is only launched when the run is interactive (see
-    :func:`interactive`). Its stdin, stdout, and stderr are all connected to
-    the terminal that :func:`ask` would use for a prompt, so a full-screen
-    editor works even when the program writes its own result to a file.
-    Those streams must have real file descriptors for the child process to
-    inherit; in-memory streams don't.
+    The editor is only launched when the run is :func:`interactive`. It runs
+    on the terminal that :func:`ask` uses for questions.
 
     :param text:
         text to edit.
@@ -2246,9 +2202,6 @@ def edit(
     :raises:
         If editor is not available, returns a non-zero exit code, or launched in
         a non-interactive environment, a :class:`UserIoError` is raised.
-
-        Also raises :class:`UserIoError` if the terminal's streams have no file
-        descriptors.
     :example:
         .. skip: next
 
@@ -2408,12 +2361,8 @@ def shell(
     creating a release commit, it might be desired to give user a chance to inspect
     repository status before proceeding.
 
-    The shell is only launched when the run is interactive (see
-    :func:`interactive`). Its stdin, stdout, and stderr are all connected to
-    the terminal that :func:`ask` would use for a prompt, so an interactive
-    shell works even when the program writes its own result to a file.
-    Those streams must have real file descriptors for the child process to
-    inherit; in-memory streams don't.
+    The shell is only launched when the run is :func:`interactive`. It runs
+    on the terminal that :func:`ask` uses for questions.
 
     :param shell:
         overrides shell executable.
@@ -2427,8 +2376,7 @@ def shell(
 
     :raises:
         If a shell is not available, or is launched in a non-interactive
-        environment, or the terminal's streams have no file descriptors,
-        a :class:`UserIoError` is raised.
+        environment, a :class:`UserIoError` is raised.
 
     """
 
@@ -2605,8 +2553,8 @@ class MessageChannelBase:
     :param term:
         terminal that this channel's messages are written through.
     :param theme:
-        theme to format with; if not given, the theme :func:`setup` was
-        configured with, unadapted.
+        theme to format with. The default is the theme configured
+        via :func:`setup`.
 
     .. autoattribute:: term
 
@@ -2634,11 +2582,8 @@ class MessageChannelBase:
     """
     Terminal that this channel's messages are written through.
 
-    Assign to it to re-target a channel that has its own destination, such as
-    a :class:`MessageChannel`; the next message goes to the new terminal.
-    A channel that prints through another one, such as :attr:`LogTask.channel`,
-    formats and prints as that channel does, so assigning to its terminal has
-    no effect.
+    Assign to it to re-target the channel. Channels that print through another
+    channel, such as :attr:`LogTask.channel`, ignore it.
 
     """
 
@@ -2657,10 +2602,9 @@ class MessageChannelBase:
     @property
     def theme(self) -> yuio.theme.Theme:
         """
-        Theme this channel formats with: its own if it was given one,
-        otherwise the theme :func:`setup` was configured with. That theme is
-        not adapted for this channel's destination; :func:`get_theme` returns
-        the one adapted for the standard error stream.
+        Theme this channel formats with. If the channel wasn't given one,
+        this is the theme configured via :func:`setup`, not adapted for
+        the channel's destination.
 
         """
 
@@ -3087,14 +3031,12 @@ class MessageChannelBase:
 
     def make_repr_context(self) -> yuio.string.ReprContext:
         """
-        Make a :class:`~yuio.string.ReprContext` for this channel's destination.
-        Every message method builds its context here; override it to change
-        how this channel formats, for example to narrow the width.
+        Make a :class:`~yuio.string.ReprContext` for formatting messages sent
+        to this channel. Override it to change how the channel formats,
+        for example to narrow the width.
 
-        The context's :attr:`~yuio.string.ReprContext.width` is the measured
-        width of the destination when its output stream is a terminal, ``80``
-        if it cannot be measured, and unlimited otherwise, so a message to
-        a file or pipe is not wrapped.
+        By default, the context's width is the width of the terminal,
+        or unlimited if the destination is not a terminal.
 
         """
 
@@ -3124,20 +3066,17 @@ class MessageChannel(MessageChannelBase):
     has its own lock, so two channels over one file can still interleave with
     each other.
 
-    The write isn't sequenced against Yuio's task display, and
-    :class:`SuspendOutput` doesn't hold it. There are two exceptions, both of
-    which go through the task display, which hides the tasks before writing
-    and holds the write during a pause: the built-in :data:`stderr` and
-    :data:`stdout` when they go to the terminal that tasks are drawn on, and
-    a channel over :data:`sys.stdout` or :data:`sys.stderr` while that stream
-    is wrapped (see :func:`setup`).
+    A channel you make yourself is not paused by :class:`SuspendOutput`
+    and doesn't hide progress bars before writing, unless it writes
+    to :data:`sys.stdout` or :data:`sys.stderr` while they're wrapped
+    (see :func:`wrap_streams`).
 
     :param term:
-        where messages go, a :class:`~yuio.term.Term`. Use :meth:`from_stream`
-        to build one over a raw stream.
+        terminal to write to. Use :meth:`from_stream` to make a channel
+        over a stream.
     :param theme:
-        theme to format with; if not given, the theme :func:`setup` was
-        configured with, unadapted.
+        theme to format with. The default is the theme configured
+        via :func:`setup`.
     :param multiline:
         sets initial value for
         :attr:`ReprContext.multiline <yuio.string.ReprContext.multiline>`.
@@ -3150,8 +3089,8 @@ class MessageChannel(MessageChannelBase):
     :param width:
         sets initial value for
         :attr:`ReprContext.width <yuio.string.ReprContext.width>`.
-        :data:`~yuio.MISSING` measures a terminal and leaves anything else
-        unwrapped; :data:`None` disables wrapping; an integer pins it.
+        If not given, uses the terminal's width, or doesn't wrap if the
+        destination is not a terminal. :data:`None` disables wrapping.
 
     .. dropdown:: Protected members
 
@@ -3208,11 +3147,15 @@ class MessageChannel(MessageChannelBase):
         **kwargs: _t.Any,
     ) -> _t.Self:
         """
-        Make a channel over an output stream. The stream is plain unless
-        `color_support` says otherwise: pass a level, :data:`True`,
-        :data:`None` to detect, or :func:`get_color_setting` to follow the
-        program's setting; see :func:`yuio.term.get_term_from_stream`.
-        Keyword arguments are those of the constructor.
+        Make a channel over an output stream.
+
+        :param ostream:
+            stream to write to.
+        :param color_support:
+            same as in :func:`yuio.term.get_term_from_stream`.
+            Pass :func:`get_color_setting` to use the program's setting.
+        :param kwargs:
+            passed to the constructor.
 
         """
 
@@ -3338,14 +3281,10 @@ class SuspendOutput:
     This is handy for when you need to take control over the output stream.
     For example, the :func:`ask` function uses this class internally.
 
-    Only output that goes through Yuio's task display is paused: messages sent
-    through :data:`stderr` or :data:`stdout` when they go to the terminal that
-    tasks are drawn on, and anything written to :data:`sys.stdout`
-    or :data:`sys.stderr` while those streams are wrapped (see :func:`setup`),
-    whether by :func:`print` or by a :class:`MessageChannel` over a wrapped
-    stream. Records printed by a :class:`Handler` follow :data:`stderr`.
-    Everything else is not paused, for example messages from
-    a :class:`MessageChannel` over a log file.
+    Only output to the terminal is paused: messages sent through
+    :data:`stderr` and :data:`stdout`, and anything printed to
+    :data:`sys.stdout` or :data:`sys.stderr` while they're wrapped
+    (see :func:`wrap_streams`). Output to files and pipes is not paused.
 
     To print past the pause, use :attr:`stderr` and :attr:`stdout`:
 
@@ -3362,9 +3301,7 @@ class SuspendOutput:
            wrapped, it is printed immediately.
         2. This message bypasses suspension; it will be printed immediately.
 
-    Held output is replayed when the pause ends. If a destination has gone away
-    by then, such as a pipe whose reader has exited, its lines are dropped
-    without raising; other destinations still get theirs.
+    Paused output is printed when the pause ends.
 
     """
 
@@ -5018,9 +4955,7 @@ class Handler(logging.Handler):
     """
     A handler that redirects all log messages to Yuio.
 
-    Records go through :data:`stderr`, so they follow its terminal, width,
-    theme and pause rule: when stderr is the terminal that tasks are drawn
-    on, :class:`SuspendOutput` holds them; when it is a file, it doesn't.
+    Records are printed through :data:`stderr`.
 
     """
 

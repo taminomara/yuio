@@ -80,26 +80,26 @@ to terminal's capabilities.
 Cases 2 and 3: output is redirected
 -----------------------------------
 
-When user redirects program's output, Yuio assumes that it goes to a file. Colors are
-disabled and messages are not wrapped. Pass ``width=`` to
+When the user redirects the program's output, Yuio assumes it goes to a file.
+Colors are off and messages are not wrapped. Pass ``width=`` to
 a :class:`~yuio.io.MessageChannel` to wrap them.
 
-If user wants to treat output as a terminal, they can enable colors by setting
-environment variable ``FORCE_COLOR`` or giving flag :flag:`--color`:
+To get colors anyway, the user can set the ``FORCE_COLOR`` environment variable
+or pass :flag:`--color`:
 
 .. code-block:: console
 
     $ app --color | less -R
 
-``FORCE_COLOR`` and :flag:`--color` apply to the program's own standard streams;
-a channel you build over a file is plain unless you pass ``color_support=``.
+These apply to the program's own standard streams. A channel you build over
+a file stays plain unless you pass ``color_support=``.
 
 
 Case 4: dedicated option for output file
 ----------------------------------------
 
-If our program has a distinct option for specifying output, we need to set up
-a :class:`~yuio.io.MessageChannel` over the file in order to format output.
+If your program has its own option for the output file, set up
+a :class:`~yuio.io.MessageChannel` over that file to format the output.
 :meth:`~yuio.io.MessageChannel.from_stream` builds one over any output stream.
 
 Here's how we can do this:
@@ -108,12 +108,11 @@ Here's how we can do this:
     :language: python
 
 The file is plain: neither :flag:`--color` nor the color environment variables
-reach it, because they describe the program's own terminals. Pass
-``color_support=True`` to :meth:`~yuio.io.MessageChannel.from_stream` to color
-it anyway.
+affect it. Pass ``color_support=True`` to
+:meth:`~yuio.io.MessageChannel.from_stream` to color it anyway.
 
-A channel over a file writes only to that file: it renders the message, takes
-its own lock, and writes it out whole. The write is not sequenced against Yuio's
-progress bars, and :class:`yuio.io.SuspendOutput` doesn't hold it, so a question
-on the terminal never stalls the file. Each channel has its own lock, so use one
-channel per file if its messages must not interleave.
+A channel over a file writes only to that file. :class:`yuio.io.SuspendOutput`
+doesn't pause it, so a question on the terminal never stalls the file.
+
+Each channel has its own lock. Use one channel per file if its messages must
+not interleave.

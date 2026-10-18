@@ -4,9 +4,8 @@ Modules: `yuio.theme` (`Theme`/`BaseTheme`/`DefaultTheme`, color-path resolution
 message decorations) + `yuio.color` (`Color`, `ColorValue`, `ColorSupport`) +
 `yuio.term` (`Lightness`, `TerminalPalette`, `query_terminal_palette` —
 adaptive-theme inputs, not in `yuio.theme`/`yuio.color`). Covers customizing
-colors/decorations, adapting to terminal background, and the low-level color
-model consumed via `yuio.io` (`<c ...>` tags — see io-output.md for tag syntax
-itself).
+colors and decorations, adapting to the terminal background, and the low-level
+color model behind `yuio.io`'s `<c ...>` tags (tag syntax is in io-output.md).
 
 ## Theme class hierarchy
 
@@ -120,9 +119,9 @@ Instance-level `Theme.set_color(path: str, color: str | Color, /)` and
 mutate a live theme after construction (both args positional-only, path/name
 first). `_set_color_if_not_overridden(path, color, /)` and its
 `_set_msg_decoration_*_if_not_overridden` siblings are the `__init__`/`for_term`
-variants: they only set the value if no *subclass* already declared that path
-explicitly, so a subclass's own `colors`/`msg_decorations_*` entries always win
-over dynamically-computed defaults. `Theme.check()` (call from unit tests, not
+variants: they set the value only if no *subclass* declared that path
+explicitly, so a subclass's own `colors`/`msg_decorations_*` entries win over
+computed defaults. `Theme.check()` (call from unit tests, not
 at runtime — it's slow) **raises** `RecursiveThemeWarning` on recursive paths
 (so a test calling it surfaces cycles as an exception, not just a warning) and
 `warnings.warn`s (`ThemeWarning`) on empty keys/values.
@@ -140,15 +139,15 @@ yuio.io.setup(theme=Theme())
 ```
 
 `App.theme` / `yuio.io.setup(theme=)` accept `Theme | None` — an instance only;
-a class or a constructor is a type error, and blows up at runtime. The instance
+a class or a constructor is a type error and fails at runtime. The instance
 you pass is the *base* theme: yuio adapts it per destination through
 `Theme.for_term` (see below) and hands the resulting copies to its channels, so
 `yuio.io.get_theme()` returns the copy adapted for stderr, not the instance you
-passed. Low-level entry point:
+passed. The low-level entry point is
 `yuio.theme.load() -> Theme` (no arguments): it builds a `DefaultTheme` and
-overlays a theme from the `YUIO_THEME_PATH` JSON file if that env var is set —
-inline source comments mark this JSON-based loading as beta, so don't build a
-theme-authoring workflow around it yet. **Passing a `Theme` to `setup` skips
+overlays a theme from the `YUIO_THEME_PATH` JSON file if that env var is set.
+Source comments mark this JSON loading as beta; don't build a theme-authoring
+workflow on it. **Passing a `Theme` to `setup` skips
 `load()` entirely**, which also skips any `YUIO_THEME_PATH` overlay.
 
 ## Decorations, spinner, progress bar
@@ -224,13 +223,13 @@ class Theme(yuio.theme.DefaultTheme):
 ```
 
 `yuio.io` runs `for_term` when the theme, the color setting or the interactive
-setting changes — inside `setup()`, or when `yuio.io.stderr`/`yuio.io.stdout`
-first format a message if there was no `setup()` — and only for its own two
-channels; a `MessageChannel` of your own never adapts. Only the terminal behind
-stderr is asked for a palette, and only when the run is interactive
-(`yuio.io.interactive()`: stderr and stdin are one terminal, outside CI, no
-`--no-interactive`), so under `prog 2>log` or `prog <file` nothing is queried
-and every `for_term` gets `None`.
+setting changes. That happens inside `setup()`, or when `yuio.io.stderr`/
+`yuio.io.stdout` first format a message if there was no `setup()`. It runs only
+for those two channels; a `MessageChannel` of your own never adapts. Only the
+terminal behind stderr is asked for a palette, and only when the run is
+interactive (`yuio.io.interactive()`: stderr and stdin are one terminal, outside
+CI, no `--no-interactive`). Under `prog 2>log` or `prog <file` nothing is
+queried and every `for_term` gets `None`.
 
 `term/<name>` color paths (e.g. `term/bright_blue`, used above for progress-bar
 gradients) mirror the same 18 `TerminalPalette` field names and default to

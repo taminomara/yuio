@@ -46,9 +46,8 @@ defaults set); `hr` builds a `yuio.string.Hr(...)` and routes through `info()`
 setting its own.
 
 `yuio.io.stdout` is the built-in channel over the standard output stream. For
-any other routing (a file, a pane, a test buffer) construct your own
-`MessageChannel(term)` or `MessageChannel.from_stream(stream)` — see
-"MessageChannel" below.
+any other destination, construct your own `MessageChannel(term)` or
+`MessageChannel.from_stream(stream)` (see "MessageChannel" below).
 
 ### `raw()` — the primitive every print function delegates to
 
@@ -324,17 +323,16 @@ def _print(self, msg: ColorizedString, ctx: ReprContext) -> None: ...
 def _get_indent(self, tag: str | None, ctx) -> tuple[AnyString, AnyString]: ...
 ```
 
-`make_repr_context` is the override point for how a channel formats (see below).
 `_print` is where a channel writes to its destination.
 `MessageChannelBase._print` raises `NotImplementedError`: derive from
 `MessageChannelBase` and implement it (as `LogTask.channel` does), or derive
 from `MessageChannel` to inherit the direct write to `term.ostream`.
 
-`channel.make_repr_context() -> ReprContext` is public (call it directly, not
-an override hook). It builds a `ReprContext` for the channel's destination with
-its stored formatting settings (`_repr_ctx_kwargs` on a `MessageChannel`), i.e.
-the same term/theme/width `raw()` renders with on that channel. Use it to
-render text yourself (outside `raw()`) matching the channel's defaults.
+`channel.make_repr_context() -> ReprContext` is public: call it directly to
+render text yourself, outside `raw()`, with the same term, theme and width
+`raw()` uses on that channel. A channel overrides it to change how it formats.
+On a `MessageChannel` it builds the context from the stored formatting settings
+(`_repr_ctx_kwargs`).
 
 **Gotcha: stderr is for messages, stdout is for program output.** Default
 `info`/`warning`/etc. go to `stderr`; use `yuio.io.stdout` for anything meant to
@@ -342,9 +340,9 @@ be piped.
 
 **Prefer `yuio.io.stdout` over bare `print()`.** A `print()` gets no rendering:
 no tags, no wrapping, no width from the destination. A `print()` to a wrapped
-stream does cooperate with the task display, since the wrapper routes it
-through the task display. Yuio wraps only the standard streams that reach the
-terminal tasks are drawn on, so a `print()` to a redirected stream, or to a
+stream goes through the task display. Yuio wraps only the standard streams
+that reach the terminal tasks are drawn on, so a `print()` to a redirected
+stream, or to a
 terminal on another device, goes straight out. `yuio.io.streams_wrapped()`
 reports that the wrapping pass ran, not that a given stream is wrapped; compare
 a stream with `yuio.io.orig_stdout()`/`orig_stderr()` to check that.
@@ -363,21 +361,20 @@ what `TERM` describes, on any stream) or `None` (detect: the env vars above,
 then `TERM`/`COLORTERM` **only on the controlling terminal**; another tty, a
 pipe or a file gets no color). A terminal you build yourself is plain by
 default; pass `color_support=yuio.io.get_color_setting()` to follow the
-program. Output to a non-terminal is not
-wrapped; a terminal is
-measured (80 if it cannot be); pass `width=` on the channel to pin one,
-`width=None` to disable wrapping.
-`yuio.term.detect_ci() -> bool` scans known CI env vars. It is not a TTY test;
-the tty flags on a `Term` stay plain device facts under CI, and yuio applies the
-CI rule where behavior is decided instead. Call it yourself as a gate for
-behavior that should differ under CI. yuio itself uses it in five places:
+program. Output to a non-terminal is not wrapped; a terminal is measured (80 if
+it cannot be). Pass `width=` on the channel to pin a width, or `width=None` to
+disable wrapping.
 
-- the default channels and the task display: `yuio.io._make_channel` hands out a
-  plain channel and `_should_draw_interactive_tasks` returns false under CI, so
-  progress doesn't animate;
-- color detection short-circuits to `detect_ci_color_support()`
-  (`term.py:1023`), which reads only the vendor markers: true color for GitHub
-  Actions, 3-bit for the other known vendors, none for a bare `CI`;
+`yuio.term.detect_ci() -> bool` scans known CI env vars. It is not a TTY test:
+the tty flags on a `Term` stay plain device facts under CI, and yuio applies the
+CI rule where it decides behavior. Call it yourself to gate behavior that should
+differ under CI. Yuio uses it in five places:
+
+- the default channels and the task display: `yuio.io._is_task_terminal` is
+  false under CI, so messages bypass the display and progress doesn't animate;
+- color detection short-circuits to `detect_ci_color_support()`, which reads
+  only the vendor markers: true color for GitHub Actions, 3-bit for the other
+  known vendors, none for a bare `CI`;
 - terminal color-querying is suppressed (no OSC queries for the theme's
   standard colors);
 - `Link` falls back to plain-text `msg [url]` even when the stream supports

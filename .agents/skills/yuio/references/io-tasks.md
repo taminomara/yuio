@@ -138,12 +138,11 @@ everything that goes through the output layer: `yuio.io.stderr`/
 anything written to `sys.stdout`/`sys.stderr` while those streams are wrapped
 (a `print()`, or a `MessageChannel` built over a wrapped stream), and records
 printed by a `yuio.io.Handler`, which follow `yuio.io.stderr`. Everything else
-keeps flowing; a
-`MessageChannel` over a log file writes straight through the pause. The pause
-lasts until `resume()` runs (called automatically on `__exit__`, or earlier if
-you call it yourself, e.g. before handing off to an interactive subprocess);
-`resume()` is idempotent. Its `stderr`/`stdout` properties are the default
-channels' twins that print past the pause:
+keeps flowing; a `MessageChannel` over a log file writes straight through the
+pause. The pause lasts until `resume()` runs. `__exit__` calls it, and you can
+call it earlier (e.g. before handing off to an interactive subprocess);
+`resume()` is idempotent. The `stderr`/`stdout` properties are channels that
+print past the pause:
 
 ```python
 with yuio.io.SuspendOutput() as out:
@@ -151,8 +150,8 @@ with yuio.io.SuspendOutput() as out:
     out.stderr.info("printed immediately, bypassing suspension")
 ```
 
-`yuio.io.orig_stdout()`/`yuio.io.orig_stderr()` reach the unwrapped standard
-streams, which a pause also never holds.
+`yuio.io.orig_stdout()`/`yuio.io.orig_stderr()` return the unwrapped standard
+streams, which a pause never holds.
 
 ## Custom task widgets
 

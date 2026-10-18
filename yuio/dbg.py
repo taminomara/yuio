@@ -305,8 +305,6 @@ def _terminal() -> Report:
 
     report.items.append("Term")
 
-    # Nested guards: a group that can't be read costs its own line, not the
-    # groups after it.
     with report_exc(report, "io state"):
         state = yuio.io._state()
 

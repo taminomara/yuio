@@ -932,8 +932,8 @@ class Theme(metaclass=_ThemeMeta):
         """
         Return the theme adjusted for use on a particular terminal.
 
-        This method gives theme a chance to inspect terminal and its palette,
-        and change some of its colors to better fit the destination.
+        This method gives the theme a chance to inspect the terminal and its
+        palette, and adjust its colors to fit the destination.
 
         :param term:
             destination the theme is for.
