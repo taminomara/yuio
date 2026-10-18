@@ -1,3 +1,4 @@
+import copy
 import dataclasses
 import io
 import pathlib
@@ -605,36 +606,36 @@ class TestCopyAndForTerm:
         class MyTheme(yuio.theme.DefaultTheme):
             pass
 
-        assert type(MyTheme().copy()) is MyTheme
+        assert type(copy.copy(MyTheme())) is MyTheme
 
     def test_a_mutation_on_the_copy_is_invisible_on_the_source(self):
         source = yuio.theme.DefaultTheme()
         assert source.get_color("code") != yuio.color.Color.FORE_RED
-        copy = source.copy()
+        clone = copy.copy(source)
 
-        copy.set_color("code", yuio.color.Color.FORE_RED)
+        clone.set_color("code", yuio.color.Color.FORE_RED)
 
-        assert copy.get_color("code") == yuio.color.Color.FORE_RED
+        assert clone.get_color("code") == yuio.color.Color.FORE_RED
         assert source.get_color("code") != yuio.color.Color.FORE_RED
 
     def test_a_mutation_on_the_source_is_invisible_on_the_copy(self):
         source = yuio.theme.DefaultTheme()
-        copy = source.copy()
-        assert copy.get_color("code") != yuio.color.Color.FORE_RED
+        clone = copy.copy(source)
+        assert clone.get_color("code") != yuio.color.Color.FORE_RED
 
         source.set_color("code", yuio.color.Color.FORE_RED)
 
-        assert copy.get_color("code") != yuio.color.Color.FORE_RED
+        assert clone.get_color("code") != yuio.color.Color.FORE_RED
 
     def test_a_copy_shares_its_sources_cache_until_a_mutation(self):
         source = yuio.theme.DefaultTheme()
         source.get_color("code")
-        copy = source.copy()
-        assert copy._Theme__color_cache is source._Theme__color_cache  # type: ignore
+        clone = copy.copy(source)
+        assert clone._Theme__color_cache is source._Theme__color_cache  # type: ignore
 
-        copy.set_color("code", yuio.color.Color.FORE_RED)
+        clone.set_color("code", yuio.color.Color.FORE_RED)
 
-        assert copy._Theme__color_cache is not source._Theme__color_cache  # type: ignore
+        assert clone._Theme__color_cache is not source._Theme__color_cache  # type: ignore
         assert source.get_color("code") != yuio.color.Color.FORE_RED
 
     def test_for_term_in_a_subclass_records_the_subclass(self):

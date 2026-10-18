@@ -196,8 +196,8 @@ it once and keep the answer. A palette is never an attribute of `Term`.
 
 `Theme.for_term(self, term: Term, palette: TerminalPalette | None, /) -> Self`
 is where adaptive colors get computed. It must return a copy, never `self`:
-`super().for_term(term, palette)` gives you one (`Theme.copy()` on its own does
-too). `palette` is `None` whenever the destination didn't report colors, so
+`super().for_term(term, palette)` gives you one (`copy.copy(self)` does too).
+`palette` is `None` whenever the destination didn't report colors, so
 guard before use, then use `_set_color_if_not_overridden` so a subclass can
 still force its own value:
 

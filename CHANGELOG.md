@@ -360,7 +360,7 @@ the changes that need more than a substitution.
 | removed | `yuio.term.stream_is_unicode(stream)`                                        | `yuio.term.get_term_from_stream(stream).is_unicode`                                                                               |
 | removed | `yuio.theme.DefaultTheme(term)`, and every other theme taking a `Term`       | `yuio.theme.DefaultTheme()`; override `for_term(term, palette)` to adapt to a destination; see below                              |
 | renamed | `yuio.term.TerminalTheme`                                                    | `yuio.term.TerminalPalette`                                                                                                       |
-| added   | —                                                                            | `yuio.theme.Theme.copy()`, and `yuio.theme.Theme.for_term(term, palette)`, which must return one                                  |
+| added   | —                                                                            | `yuio.theme.Theme.for_term(term, palette)`, which must return a copy; `copy.copy(theme)` makes one                                |
 | changed | `App.theme = MyTheme` / `yuio.io.setup(theme=MyTheme)` taking a class        | they take an instance: `main.theme = MyTheme()`, `yuio.io.setup(theme=MyTheme())`; see below                                      |
 | changed | `yuio.theme.load(term, theme_ctor)`                                          | `yuio.theme.load()`, with no arguments                                                                                            |
 | changed | `yuio.io.get_theme()` returning the instance `setup` was given               | the copy `for_term` made for stderr; keep your own reference if you need the base                                                 |
@@ -477,9 +477,9 @@ main.theme = MyTheme()
 ```
 
 `for_term` must return a copy. `super().for_term(...)` gives you one, and
-`Theme.copy()` makes one on its own. `palette` is a `yuio.term.TerminalPalette`
-(the old `yuio.term.TerminalTheme`, no longer an attribute of `Term`), or `None`
-when the destination reported no colors.
+`copy.copy(self)` makes one on its own. `palette` is a
+`yuio.term.TerminalPalette` (the old `yuio.term.TerminalTheme`, no longer an
+attribute of `Term`), or `None` when the destination reported no colors.
 
 Yuio asks the terminal behind the error stream for its palette only when the run
 is interactive (see the redirect block below). Under `prog 2>log` or

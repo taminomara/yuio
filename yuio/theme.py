@@ -16,9 +16,9 @@ in a :class:`Theme` object:
 
 .. autoclass:: Theme
 
-    .. automethod:: copy
-
     .. automethod:: for_term
+
+    .. automethod:: __copy__
 
     .. autoattribute:: progress_bar_width
 
@@ -900,19 +900,16 @@ class Theme(metaclass=_ThemeMeta):
     def __init__(self):
         self.__color_cache: dict[str, yuio.color.Color | None] = {}
 
-    def copy(self) -> _t.Self:
+    def __copy__(self) -> _t.Self:
         """
-        Return a copy of this theme.
+        Copy this theme, as :func:`copy.copy` does.
 
         Color and decoration tables are copied, so changing them on the copy
         leaves the original intact. Any other attribute is shared between
-        the two. Override ``__copy__`` to copy your own state.
+        the two. Override this method to copy your own state.
 
         """
 
-        return copy.copy(self)
-
-    def __copy__(self) -> _t.Self:
         # The color cache and the color tree are shared: the tables are equal
         # at this point, and every mutator replaces the cache instead of
         # clearing it, so a mutation on either side leaves the other intact.
@@ -959,7 +956,7 @@ class Theme(metaclass=_ThemeMeta):
 
         """
 
-        return self.copy()
+        return copy.copy(self)
 
     def _set_msg_decoration_unicode_if_not_overridden(
         self,
