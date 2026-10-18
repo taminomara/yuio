@@ -1038,11 +1038,9 @@ class ColorizedString:
         Split this string on newlines, preserving colors, no-wrap regions,
         and link markers.
 
-        Lines break at ``\\n``, ``\\r\\n``, ``\\r``, ``\\v`` and their
-        combinations, the same way :meth:`wrap` breaks them. The newline that
-        ended a line is kept in its :attr:`explicit_newline`, so a string that
-        ends with a newline yields a final empty line. :meth:`wrap` with no
-        width returns these lines.
+        Lines break on the same sequences :meth:`wrap` breaks on, and each line
+        keeps its newline in :attr:`explicit_newline`. A string that ends with
+        a newline yields a final empty line.
 
         :returns:
             list of :class:`ColorizedString` objects, one per line.
@@ -1055,7 +1053,7 @@ class ColorizedString:
             if isinstance(part, Esc):
                 current.append_str(part)
             elif isinstance(part, str):
-                # The separator group makes every odd piece a newline sequence.
+                # Odd pieces are the newline sequences.
                 for i, piece in enumerate(_WORDSEP_NL_RE.split(part)):
                     if i % 2:
                         current._explicit_newline = piece
@@ -1125,10 +1123,9 @@ class ColorizedString:
         Wrap a long line of text into multiple lines.
 
         :param width:
-            desired wrapping width, or :data:`None` to split on newlines only,
-            as :meth:`splitlines` does. With :data:`None`, only `indent`,
-            `continuation_indent` and `preserve_newlines` apply, and
-            ``preserve_newlines=False`` joins the lines with a space.
+            desired wrapping width, or :data:`None` to only split on newlines,
+            see :meth:`splitlines`. Without a width, `indent`,
+            `continuation_indent` and `preserve_newlines` still apply.
         :param preserve_spaces:
             if set to :data:`True`, all spaces are preserved.
             Otherwise, consecutive spaces are collapsed into a single space.
@@ -1844,7 +1841,6 @@ _WORDSEP_NL_RE = re.compile(r"(\r\n|\r|\n|\v\r\n|\v\r|\v\n|\v)")
 def _make_indents(
     indent: AnyString | int, continuation_indent: AnyString | int | None
 ) -> tuple[ColorizedString, ColorizedString]:
-    # Indents are no-wrap, so they're never broken or collapsed.
     first = ColorizedString()
     first.start_no_wrap()
     if isinstance(indent, int):
@@ -1902,9 +1898,6 @@ class _TextWrapper:
         self.nowrap_start_width = 0
         self.nowrap_start_added_space = False
 
-    def _fits(self, width: int) -> bool:
-        return width <= self.width
-
     def _flush_line(self, explicit_newline=""):
         self.current_line._explicit_newline = explicit_newline
         self.lines.append(self.current_line)
@@ -1950,8 +1943,9 @@ class _TextWrapper:
         self.at_line_start_or_indent = self.at_line_start_or_indent and s.isspace()
 
     def _append_word(self, word: str, word_width: int):
-        if self.overflow is not False and not self._fits(
-            self.current_line_width + word_width
+        if (
+            self.overflow is not False
+            and self.current_line_width + word_width > self.width
         ):
             if isinstance(word, Esc):
                 if self.overflow:
@@ -1962,7 +1956,7 @@ class _TextWrapper:
 
             for c in word:
                 c_width = line_width(c)
-                if not self._fits(self.current_line_width + word_head_width + c_width):
+                if self.current_line_width + word_head_width + c_width > self.width:
                     break
                 word_head_len += 1
                 word_head_width += c_width
@@ -1990,7 +1984,7 @@ class _TextWrapper:
             # Already has an ellipsis.
             return
 
-        if self._fits(self.current_line_width + 1):
+        if self.current_line_width + 1 <= self.width:
             # There's enough space on this line to add new ellipsis.
             self._append_str(str(self.overflow))
             self.current_line_width += 1
@@ -2007,12 +2001,12 @@ class _TextWrapper:
                     return
 
     def _append_word_with_breaks(self, word: str, word_width: int):
-        while word and not self._fits(self.current_line_width + word_width):
+        while word and self.current_line_width + word_width > self.width:
             word_head_len = word_head_width = 0
 
             for c in word:
                 c_width = line_width(c)
-                if not self._fits(self.current_line_width + word_head_width + c_width):
+                if self.current_line_width + word_head_width + c_width > self.width:
                     break
                 word_head_len += 1
                 word_head_width += c_width
@@ -2039,8 +2033,10 @@ class _TextWrapper:
 
         for part in text:
             if isinstance(part, _Color):
-                if self.add_spaces_before_word and self._fits(
-                    self.current_line_width + self.add_spaces_before_word + 1
+                if (
+                    self.add_spaces_before_word
+                    and self.current_line_width + self.add_spaces_before_word
+                    < self.width
                 ):
                     # Make sure any whitespace that was added before color
                     # is flushed. If it doesn't fit, we just forget it: the line
@@ -2050,8 +2046,10 @@ class _TextWrapper:
                 self.current_line.append_color(part)
                 continue
             elif isinstance(part, LinkMarker):
-                if self.add_spaces_before_word and self._fits(
-                    self.current_line_width + self.add_spaces_before_word + 1
+                if (
+                    self.add_spaces_before_word
+                    and self.current_line_width + self.add_spaces_before_word
+                    < self.width
                 ):
                     # Make sure any whitespace that was added before color
                     # is flushed. If it doesn't fit, we just forget it: the line
@@ -2063,8 +2061,10 @@ class _TextWrapper:
             elif part is NO_WRAP_START:
                 if nowrap:  # pragma: no cover
                     continue
-                if self.add_spaces_before_word and self._fits(
-                    self.current_line_width + self.add_spaces_before_word + 1
+                if (
+                    self.add_spaces_before_word
+                    and self.current_line_width + self.add_spaces_before_word
+                    < self.width
                 ):
                     # Make sure any whitespace that was added before no-wrap
                     # is flushed. If it doesn't fit, we just forget it: the line
@@ -2171,14 +2171,11 @@ class _TextWrapper:
                         # which will handle ellipsis for us.
                         self.overflow is not False
                         and esc
-                        and not self._fits(self.continuation_indent.width + word_width)
+                        and self.continuation_indent.width + word_width > self.width
                         and (
                             self.has_ellipsis
-                            or self._fits(
-                                self.current_line_width
-                                + self.add_spaces_before_word
-                                + 1
-                            )
+                            or self.current_line_width + self.add_spaces_before_word + 1
+                            <= self.width
                         )
                     )
                 ):
@@ -2205,8 +2202,9 @@ class _TextWrapper:
         return self.lines
 
     def _try_fit_word(self, word: str, word_width: int):
-        if self._fits(
+        if (
             self.current_line_width + word_width + self.add_spaces_before_word
+            <= self.width
         ):
             self._append_space()
             self._append_word(word, word_width)

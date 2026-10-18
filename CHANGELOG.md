@@ -195,8 +195,7 @@ and run `poe lint` to replace:
   via an attached `MessageChannelBase` (`task.channel.info(...)`,
   `task.channel.warning(...)`, etc.). Comes with new `task/log` theme entries
   (decoration and color).
-- ✨ Added `yuio.string.ColorizedString.splitlines()`, which splits a string the
-  way `wrap` does with `width=None`.
+- ✨ Added `yuio.string.ColorizedString.splitlines()`.
 - 🔧 `str()` on a `yuio.string.Format`, `Wrap`, `Md`, `Hr`, and the other lazily
   formatted values no longer touches `yuio.io`. It renders with no colors and no
   wrapping, on any thread. To render for a destination, use
