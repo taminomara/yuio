@@ -412,26 +412,35 @@ def test_extend(text, expected):
 @pytest.mark.parametrize(
     ("text", "expected"),
     [
-        ("", []),
+        ("", [""]),
         ("a", ["a"]),
-        ("a\n", ["a"]),
+        ("a\n", ["a", ""]),
         ("a\nb", ["a", "b"]),
-        ("a\nb\n", ["a", "b"]),
-        ("a\n\n", ["a", ""]),
-        ("\n", [""]),
-        ("\n\n", ["", ""]),
+        ("a\nb\n", ["a", "b", ""]),
+        ("a\n\n", ["a", "", ""]),
+        ("\n", ["", ""]),
+        ("\n\n", ["", "", ""]),
+        ("a\r\nb\rc\vd\v\r\ne", ["a", "b", "c", "d", "e"]),
+        ("a\tb  \nc", ["a\tb  ", "c"]),
     ],
 )
-def test_splitlines_matches_str(text, expected):
+def test_splitlines(text, expected):
     lines = _s(text).splitlines()
     assert [str(line) for line in lines] == expected
-    assert [str(line) for line in lines] == text.splitlines()
+
+
+def test_splitlines_keeps_the_newline_that_ended_a_line():
+    lines = _s("a\r\nb\vc").splitlines()
+    assert [line.explicit_newline for line in lines] == ["\r\n", "\v", ""]
 
 
 def test_splitlines_preserves_colors():
     lines = _s(Color.FORE_RED, "a\nb").splitlines()
     assert [str(line) for line in lines] == ["a", "b"]
     assert Color.FORE_RED in lines[0]._parts
+    # The color carries over to the next line, as it does for a wrapped line.
+    assert lines[1].active_color == Color.FORE_RED
+    assert lines[1]._parts[0] == Color.FORE_RED
 
 
 @pytest.mark.parametrize(
@@ -444,17 +453,20 @@ def test_splitlines_preserves_colors():
         "a\nb",
         "a\n\nb\n",
         "  a\n  b",
-        ("word " * 300).strip(),
-        (("word " * 300).strip() + "\n") * 3,
+        "a\tb  \nc",
+        "a\r\nb\rc\vd",
+        "word " * 300,
+        ("word " * 300 + "\n") * 3,
     ],
 )
-def test_wrap_without_width_breaks_only_where_splitlines_does(text):
-    wrapped = [str(line) for line in _s(text).wrap(None)]
-    split = [str(line) for line in _s(text).splitlines()]
+def test_wrap_without_width_is_splitlines(text):
+    wrapped = _s(Color.FORE_RED, text).wrap(None)
+    split = _s(Color.FORE_RED, text).splitlines()
 
-    # `wrap` keeps the empty line a final newline opens; `splitlines` drops it.
-    assert wrapped in (split, split + [""])
-    assert "\n".join(wrapped) == text
+    assert [line._parts for line in wrapped] == [line._parts for line in split]
+    assert [line.explicit_newline for line in wrapped] == [
+        line.explicit_newline for line in split
+    ]
 
 
 def test_wrap_without_width_keeps_indent_and_newline_settings():

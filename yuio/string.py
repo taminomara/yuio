@@ -1035,11 +1035,14 @@ class ColorizedString:
 
     def splitlines(self) -> list[ColorizedString]:
         """
-        Split this string on ``\\n`` boundaries, preserving colors, no-wrap
-        regions, and link markers.
+        Split this string on newlines, preserving colors, no-wrap regions,
+        and link markers.
 
-        Line boundaries follow :meth:`str.splitlines`: a single trailing empty
-        line produced by a final newline is dropped.
+        Lines break at ``\\n``, ``\\r\\n``, ``\\r``, ``\\v`` and their
+        combinations, the same way :meth:`wrap` breaks them. The newline that
+        ended a line is kept in its :attr:`explicit_newline`, so a string that
+        ends with a newline yields a final empty line. :meth:`wrap` with no
+        width returns these lines.
 
         :returns:
             list of :class:`ColorizedString` objects, one per line.
@@ -1049,16 +1052,19 @@ class ColorizedString:
         lines: list[ColorizedString] = []
         current = ColorizedString()
         for part in self._parts:
-            if isinstance(part, str):
-                if "\n" not in part:
-                    current.append_str(part)
-                    continue
-                pieces = part.split("\n")
-                for i, piece in enumerate(pieces):
-                    if i > 0:
+            if isinstance(part, Esc):
+                current.append_str(part)
+            elif isinstance(part, str):
+                # The separator group makes every odd piece a newline sequence.
+                for i, piece in enumerate(_WORDSEP_NL_RE.split(part)):
+                    if i % 2:
+                        current._explicit_newline = piece
                         lines.append(current)
-                        current = ColorizedString()
-                    if piece:
+                        next_line = ColorizedString()
+                        next_line.append_color(current.active_color)
+                        next_line.append_link(current.active_url)
+                        current = next_line
+                    elif piece:
                         current.append_str(piece)
             elif isinstance(part, _Color):
                 current.append_color(part)
@@ -1069,8 +1075,6 @@ class ColorizedString:
             elif isinstance(part, LinkMarker):
                 current.append_link(part.url)
         lines.append(current)
-        if lines and not lines[-1]:
-            lines.pop()
         return lines
 
     def as_code(self, color_support: yuio.color.ColorSupport, /) -> list[str]:
@@ -1121,7 +1125,10 @@ class ColorizedString:
         Wrap a long line of text into multiple lines.
 
         :param width:
-            desired wrapping width, or :data:`None` to only break on newlines.
+            desired wrapping width, or :data:`None` to split on newlines only,
+            as :meth:`splitlines` does. With :data:`None`, only `indent`,
+            `continuation_indent` and `preserve_newlines` apply, and
+            ``preserve_newlines=False`` joins the lines with a space.
         :param preserve_spaces:
             if set to :data:`True`, all spaces are preserved.
             Otherwise, consecutive spaces are collapsed into a single space.
@@ -1170,6 +1177,28 @@ class ColorizedString:
 
         """
 
+        if width is None:
+            lines = self.splitlines()
+            if not preserve_newlines:
+                joined = ColorizedString()
+                for i, line in enumerate(lines):
+                    if i:
+                        joined.append_str(" ")
+                    joined.append_colorized_str(line)
+                lines = [joined]
+            first_indent, next_indent = _make_indents(indent, continuation_indent)
+            if first_indent or next_indent:
+                indented: list[ColorizedString] = []
+                for i, line in enumerate(lines):
+                    indented_line = ColorizedString(
+                        first_indent if i == 0 else next_indent
+                    )
+                    indented_line.append_colorized_str(line)
+                    indented_line._explicit_newline = line._explicit_newline
+                    indented.append(indented_line)
+                lines = indented
+            return lines
+
         return _TextWrapper(
             width,
             preserve_spaces=preserve_spaces,
@@ -1200,20 +1229,9 @@ class ColorizedString:
 
         """
 
-        nowrap_indent = ColorizedString()
-        nowrap_indent.start_no_wrap()
-        nowrap_continuation_indent = ColorizedString()
-        nowrap_continuation_indent.start_no_wrap()
-        if isinstance(indent, int):
-            nowrap_indent.append_str(" " * indent)
-        else:
-            nowrap_indent += indent
-        if continuation_indent is None:
-            nowrap_continuation_indent.append_colorized_str(nowrap_indent)
-        elif isinstance(continuation_indent, int):
-            nowrap_continuation_indent.append_str(" " * continuation_indent)
-        else:
-            nowrap_continuation_indent += continuation_indent
+        nowrap_indent, nowrap_continuation_indent = _make_indents(
+            indent, continuation_indent
+        )
 
         if not nowrap_indent and not nowrap_continuation_indent:
             return self
@@ -1823,10 +1841,31 @@ _WORDSEP_RE = re.compile(
 _WORDSEP_NL_RE = re.compile(r"(\r\n|\r|\n|\v\r\n|\v\r|\v\n|\v)")
 
 
+def _make_indents(
+    indent: AnyString | int, continuation_indent: AnyString | int | None
+) -> tuple[ColorizedString, ColorizedString]:
+    # Indents are no-wrap, so they're never broken or collapsed.
+    first = ColorizedString()
+    first.start_no_wrap()
+    if isinstance(indent, int):
+        first.append_str(" " * indent)
+    else:
+        first += indent
+    rest = ColorizedString()
+    rest.start_no_wrap()
+    if continuation_indent is None:
+        rest.append_colorized_str(first)
+    elif isinstance(continuation_indent, int):
+        rest.append_str(" " * continuation_indent)
+    else:
+        rest += continuation_indent
+    return first, rest
+
+
 class _TextWrapper:
     def __init__(
         self,
-        width: int | None,
+        width: int,
         /,
         *,
         preserve_spaces: bool,
@@ -1844,20 +1883,9 @@ class _TextWrapper:
         self.break_long_nowrap_words: bool = break_long_nowrap_words
         self.overflow: _t.Literal[False] | str = overflow
 
-        self.indent = ColorizedString()
-        self.indent.start_no_wrap()
-        self.continuation_indent = ColorizedString()
-        self.continuation_indent.start_no_wrap()
-        if isinstance(indent, int):
-            self.indent.append_str(" " * indent)
-        else:
-            self.indent += indent
-        if continuation_indent is None:
-            self.continuation_indent.append_colorized_str(self.indent)
-        elif isinstance(continuation_indent, int):
-            self.continuation_indent.append_str(" " * continuation_indent)
-        else:
-            self.continuation_indent += continuation_indent
+        self.indent, self.continuation_indent = _make_indents(
+            indent, continuation_indent
+        )
 
         self.lines: list[ColorizedString] = []
 
@@ -1875,8 +1903,7 @@ class _TextWrapper:
         self.nowrap_start_added_space = False
 
     def _fits(self, width: int) -> bool:
-        # With no width, only newlines break lines.
-        return self.width is None or width <= self.width
+        return width <= self.width
 
     def _flush_line(self, explicit_newline=""):
         self.current_line._explicit_newline = explicit_newline
