@@ -2114,8 +2114,6 @@ class IncludableConfig(Config):
                 yuio.string.Indent(e),
             ) from None
 
-        # Includes form the base, in list order; the including file goes last
-        # so its own values win.
         child_chain = chain + [resolved]
         result = cls()
         for next_path in cfg._include_paths(resolved):

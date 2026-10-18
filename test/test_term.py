@@ -997,7 +997,6 @@ class TestCiDetectionReadsValues:
 class TestQueryTerminalPalette:
     @pytest.fixture
     def answering_terminal(self, monkeypatch):
-        monkeypatch.setattr(yuio.term, "is_foreground", lambda *_, **__: True)
         monkeypatch.setattr(
             yuio.term, "_enter_raw_mode", lambda *_, **__: contextlib.nullcontext()
         )
@@ -1027,15 +1026,6 @@ class TestQueryTerminalPalette:
         monkeypatch.setattr(yuio.term, "_query_term", lambda *a: called.append(a))
         term = dataclasses.replace(answering_terminal, **change)
         assert yuio.term.query_terminal_palette(term) is None
-        assert called == []
-
-    def test_a_terminal_in_the_background_is_not_asked(
-        self, answering_terminal, monkeypatch
-    ):
-        called = []
-        monkeypatch.setattr(yuio.term, "_query_term", lambda *a: called.append(a))
-        monkeypatch.setattr(yuio.term, "is_foreground", lambda *_, **__: False)
-        assert yuio.term.query_terminal_palette(answering_terminal) is None
         assert called == []
 
     def test_disabled_queries_are_not_sent(self, answering_terminal, monkeypatch):

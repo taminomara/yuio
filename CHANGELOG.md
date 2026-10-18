@@ -166,14 +166,10 @@ and run `poe lint` to replace:
   use, so a program talking on a second terminal hands the child that one rather
   than the controlling terminal. Streams with no file descriptor for a child to
   inherit still raise.
-- 💥 `yuio.io.ask`'s defaults are renamed: `default` is now the value applied
-  when the question can't be asked (formerly `default_non_interactive`), and
-  `default_interactive` is the value the prompt offers and `enter` accepts
-  (formerly `default`). Passing only `default_interactive` means the question
-  has no non-interactive answer. **A call left as `default=X` keeps working but
-  changes meaning: it now applies `X` when the run is not interactive and offers
-  nothing at the prompt.** Rename it to `default_interactive=X` to keep the
-  prompt behavior, or pass both. `yuio.io.wait_for_user` is unaffected.
+- 💥 `yuio.io.ask`'s `default_non_interactive` is renamed to `default`, and the
+  value the prompt offers is now `default_interactive`. `default` alone still
+  does both jobs: the prompt offers it, and a non-interactive run applies it.
+  Pass both when they should differ. `yuio.io.wait_for_user` is unaffected.
 - 💥 The standard streams are wrapped the first time Yuio needs its task display,
   not on the first touch of `yuio.io`: at `yuio.io.setup()` or
   `yuio.io.wrap_streams()`, or at the first task, question,
@@ -513,8 +509,7 @@ the changes that need more than a substitution.
 | changed | `yuio.theme.load(term, theme_ctor)`                                          | `yuio.theme.load()`, with no arguments                                                                                            |
 | changed | `yuio.io.get_theme()` returning the instance `setup` was given               | the copy `for_term` made for stderr; keep your own reference if you need the base                                                 |
 | removed | `yuio.exec.exec(..., logger=..., level=...)`                                 | `yuio.exec.exec(..., stdout=..., stderr=...)`, taking per-stream handlers; see below                                              |
-| renamed | `ask(..., default=X)`, the value `enter` accepts                             | `ask(..., default_interactive=X)`; leaving it spelled `default=` silently changes what it does; see below                         |
-| renamed | `ask(..., default_non_interactive=X)`, the unattended value                  | `ask(..., default=X)`                                                                                                             |
+| renamed | `ask(..., default_non_interactive=X)`                                        | `ask(..., default=X)`; `default_interactive=X` is what the prompt offers, `default` alone still does both                         |
 | added   | —                                                                            | `yuio.io.stdout` and `yuio.io.stderr`, built on first access                                                                      |
 | added   | —                                                                            | `channel.term`, replacing `channel.make_repr_context().term`                                                                      |
 | added   | —                                                                            | `yuio.io.MessageChannelBase`, the type to annotate with to accept any channel                                                     |
@@ -682,36 +677,22 @@ if isinstance(ch, yuio.io.MessageChannelBase):
 Annotate with `yuio.io.MessageChannelBase` wherever you accept a channel. Use
 `yuio.io.MessageChannel` only for the concrete class you construct.
 
-**`ask`'s two defaults have swapped names.** A call that still type-checks and
-still runs has changed meaning.
-
-In 2.x `default` was the value the prompt offered and, absent a
-`default_non_interactive`, the value a non-interactive run applied. In 3.0
-`default_interactive` is the prompt's value and `default` is the non-interactive
-one.
+**`ask`'s unattended default is renamed.** `default_non_interactive` is now
+`default`, and the value the prompt offers is `default_interactive`. A call with
+only `default=X` behaves as before: the prompt offers `X`, and a non-interactive
+run applies it.
 
 Before:
 
 ```python
-# Offered at the prompt, and applied unattended.
-yuio.io.ask("Region?", default="us-east")
-# Offered at the prompt; something else applied unattended.
 yuio.io.ask("Continue?", default=False, default_non_interactive=True)
 ```
 
 After:
 
 ```python
-# Offered at the prompt, and applied unattended: name both.
-yuio.io.ask("Region?", default_interactive="us-east", default="us-east")
-# Offered at the prompt; something else applied unattended.
 yuio.io.ask("Continue?", default_interactive=False, default=True)
 ```
-
-A call left as `default=X` still applies `X` when the run is not interactive,
-but the prompt no longer offers it. Grep your calls for `default=` and decide
-which each one meant. A question given only `default_interactive` raises
-`UserIoError` when it can't be asked.
 
 **A redirect stops questions, in either direction.** This is the change most
 likely to alter a working program without an error.

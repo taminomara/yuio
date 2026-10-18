@@ -821,6 +821,15 @@ class TestThemeAdaptation:
         yuio.io.info("x")
         assert len(self.queries) == 1
 
+    def test_in_the_background_the_palette_is_not_queried(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        self._redirect()
+
+        monkeypatch.setattr(yuio.term, "is_foreground", lambda *_, **__: False)
+        yuio.io.setup(color=True, wrap_stdio=False)
+        assert self.queries == []
+
     def test_without_setup_the_palette_is_queried_when_a_theme_is_first_read(self):
         self._redirect()
 
@@ -998,7 +1007,7 @@ class TestThemeAdaptation:
         state = yuio.io._state()
         assert yuio.io.get_term().color_support is yuio.term.ColorSupport.ANSI_256
         assert yuio.io.stderr.term is yuio.io.get_term()
-        assert state.bypass_stderr.term is yuio.io.get_term()
+        assert state.stderr_bypass_channel.term is yuio.io.get_term()
         assert yuio.io.stdout.term is state.stdout_term
 
     def test_a_for_term_that_asks_for_the_theme_gets_the_base(self):
@@ -2959,7 +2968,7 @@ class TestSkippedQuestionReport(_SeparateDestinations):
 
         report = " ".join(default_ostream.getvalue().split())
         assert "Not asking Token?" in report
-        assert "applying the default" in report
+        assert "using the default" in report
         assert "s3cret" not in report
 
     def test_a_question_whose_input_ran_out_reports_the_skip(
@@ -3694,7 +3703,7 @@ def _process_facts(
     monkeypatch: pytest.MonkeyPatch, *, in_ci: bool = False, console: bool = True
 ):
     monkeypatch.setattr("yuio.term._IN_CI", in_ci)
-    monkeypatch.setattr("yuio.io._console_is_attached", lambda: console)
+    monkeypatch.setattr("yuio.term._has_console_window", lambda: console)
 
 
 def _install_run(
@@ -4809,7 +4818,7 @@ class TestAskNoColor:
         report = " ".join(ostream.getvalue().split())
         assert (
             "Not asking Enter password because the input stream ran out, "
-            "applying the default" in report
+            "using the default" in report
         )
         assert "s3cret" not in report
 

@@ -342,11 +342,7 @@ class Term:
 @dataclass(frozen=True, slots=True)
 class InteractiveTerm(Term):
     """
-    A terminal with both an output and an input side. Widgets, prompts,
-    editors and child processes take one.
-
-    :attr:`~Term.color_support` and :attr:`~Term.is_unicode` describe the
-    output stream.
+    A terminal with both an output and an input side.
 
     """
 
@@ -364,8 +360,9 @@ class InteractiveTerm(Term):
 
     is_same_device: bool = dataclasses.field(default=False, kw_only=True)
     """
-    Output and input streams are one file: the terminal that shows a prompt
-    is the one that reads the answer.
+    Output and input streams belong to the same terminal. That is,
+    :attr:`~InteractiveTerm.istream` and :attr:`~InteractiveTerm.ostream`
+    operate on the same file or device, usually ``/dev/pts/*``.
 
     """
 
@@ -511,8 +508,7 @@ def detect_ci() -> bool:
 def detect_ci_color_support() -> ColorSupport:
     """
     Scan environment variables to detect an appropriate level of color support
-    of a CI environment. Forced color is raised to this level in a CI run,
-    where the standard streams are pipes and nothing else describes them.
+    of a CI environment.
 
     Only vendor-specific variables are checked. A bare ``CI`` returns
     :attr:`ColorSupport.NONE <yuio.color.ColorSupport.NONE>`, same as no CI at all.
@@ -542,10 +538,7 @@ def get_tty(
     are different devices.
 
     :param color_support:
-        as in :func:`get_term_from_stream`. The default detects: ``/dev/tty``
-        is the controlling terminal, so ``TERM`` applies. Pass
-        :func:`yuio.io.get_color_setting` to follow the program's
-        :flag:`--color` flag.
+        same as in :func:`get_term_from_stream`.
 
     .. note::
 
@@ -587,30 +580,24 @@ def get_term_from_stream(
     :param color_support:
         how to color the stream:
 
-        - a :class:`~yuio.color.ColorSupport` level is used as given;
-        - :data:`False` is no color;
-        - :data:`True` forces color on any stream: at least
-          :attr:`ColorSupport.ANSI <yuio.color.ColorSupport.ANSI>`, raised to
-          the level ``TERM`` and ``COLORTERM`` describe, or, in a continuous
-          integration run, to the level the vendor supports. Output forced
-          through a pager or into a file usually ends up on the controlling
-          terminal anyway;
-        - :data:`None` detects, the way a well-behaved program does:
-          ``NO_COLOR`` and ``FORCE_NO_COLOR`` turn color off, ``FORCE_COLOR``
-          forces it on as :data:`True` does, and otherwise the level ``TERM``
-          and ``COLORTERM`` describe is applied if the stream is the
-          controlling terminal; another terminal, a pipe or a file is plain.
+        -   a :class:`~yuio.color.ColorSupport` level is used as given;
+        -   :data:`False` disables colors;
+        -   :data:`None` auto-detects. It honors :cli:env:`NO_COLOR`,
+            :cli:env:`FORCE_NO_COLOR`, :cli:env:`FORCE_COLOR`,
+            :cli:env:`TERM`, and :cli:env:`COLORTERM` environment variables.
+        -   :data:`True` auto-detects, but forces color on any stream to be at least
+            :attr:`ColorSupport.ANSI <yuio.color.ColorSupport.ANSI>`.
 
-        :mod:`yuio.io` resolves its standard streams with the program's
-        setting, see :func:`yuio.io.get_color_setting`.
+        .. note::
+
+            You can get parsed value of :flag:`--color` flag by calling
+            :func:`yuio.io.get_color_setting`.
 
     """
 
     ostream_is_tty = _ostream_is_tty(ostream)
     is_unicode = _stream_is_unicode(ostream)
     is_ctty = _is_ctty(ostream)
-    # A console takes escape sequences only once this is on, whatever level
-    # the caller asks for.
     vt_processing = is_ctty and _enable_vt_processing(ostream)
 
     if color_support is None:
@@ -658,8 +645,7 @@ def get_interactive_term_from_streams(
 ) -> InteractiveTerm:
     """
     Describe the terminal attached to a pair of streams. See
-    :func:`get_term_from_stream` for the arguments; this function also records
-    whether the two streams are one device.
+    :func:`get_term_from_stream` for the arguments.
 
     """
 
@@ -719,30 +705,34 @@ def _find_tty():
 
 def query_terminal_palette(term: InteractiveTerm, /) -> TerminalPalette | None:
     """
-    Ask a terminal for its colors.
+    Ask a terminal for its colors using an OSC query.
 
-    Returns :data:`None` when the terminal cannot answer: it can't run
-    widgets (see :attr:`InteractiveTerm.can_run_widgets`), either end is not
-    in the foreground, or OSC queries are disabled with
-    ``YUIO_DISABLE_OSC_QUERIES``.
+    Return :data:`None` when the terminal cannot be queried or doesn't answer.
+    Specifically, :attr:`InteractiveTerm.can_run_widgets` should be :data:`True`,
+    and :cli:env:`YUIO_DISABLE_OSC_QUERIES` should not be set.
 
-    This writes escape sequences to the terminal and waits for the reply, so
-    ask once and keep the answer; :mod:`yuio.io` does this for the terminal
-    it prints to. Nothing is cached here, and errors propagate.
+    .. warning::
 
-    Only the terminal is checked, not the process around it. Don't ask where
-    nobody may be there to answer, or where the reply can land in another
-    program's input: in a continuous integration run, or in a pipeline whose
-    programs share the terminal. :mod:`yuio.io` asks only when the run
-    is :func:`interactive <yuio.io.interactive>`.
+        Querying a terminal when current program is in background, or when
+        user disabled interactivity by passing :cli:flag:`--no-interactive`,
+        can lead to printing gibberish. Use :func:`yuio.io.interactive`
+        and :func:`is_foreground` to ensure that the terminal is safe
+        to query.
+
+    .. note::
+
+        This function writes escape sequences to the terminal and waits
+        for the reply. This has two consequences:
+
+        -   current terminal buffer is discarded: whatever user has typed
+            that your program didn't yet read will be lost;
+        -   the function will wait for response for up to `250ms`.
 
     """
 
     if not term.can_run_widgets:
         return None
-    if not is_foreground(term.ostream) or not is_foreground(term.istream):
-        return None
-    if "YUIO_DISABLE_OSC_QUERIES" in os.environ:
+    if _env_flag_is_set("YUIO_DISABLE_OSC_QUERIES"):
         return None
 
     query = "\x1b]10;?\x1b\\\x1b]11;?\x1b\\" + "".join(
@@ -956,8 +946,7 @@ if os.name == "posix":
     def is_foreground(stream: _t.TextIO) -> bool:
         """
         Check whether this process is in the foreground on the terminal
-        behind `stream`: it can draw there and read keys. A stopped or
-        backgrounded process is not.
+        behind `stream`: it can draw there and read keys.
 
         """
 
@@ -1098,11 +1087,10 @@ elif os.name == "nt":
     def is_foreground(stream: _t.TextIO) -> bool:
         """
         Check whether this process is in the foreground on the terminal
-        behind `stream`: it can draw there and read keys. A stopped or
-        backgrounded process is not.
+        behind `stream`: it can draw there and read keys.
 
-        Windows has one console, so this checks that its window is visible
-        and ignores `stream`.
+        Windows has no console job control, so this check only ensures that
+        console window is visible and ignores `stream`.
 
         """
 
@@ -1215,8 +1203,7 @@ else:  # pragma: no cover
     def is_foreground(stream: _t.TextIO) -> bool:
         """
         Check whether this process is in the foreground on the terminal
-        behind `stream`: it can draw there and read keys. A stopped or
-        backgrounded process is not.
+        behind `stream`: it can draw there and read keys.
 
         """
 

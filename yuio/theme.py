@@ -514,6 +514,7 @@ Decorations
 
 from __future__ import annotations
 
+import copy
 import dataclasses
 import functools
 import os
@@ -901,10 +902,17 @@ class Theme(metaclass=_ThemeMeta):
 
     def copy(self) -> _t.Self:
         """
-        Return a theme with its own copies of the color and decoration tables.
+        Return a copy of this theme.
+
+        Color and decoration tables are copied, so changing them on the copy
+        leaves the original intact. Any other attribute is shared between
+        the two. Override ``__copy__`` to copy your own state.
 
         """
 
+        return copy.copy(self)
+
+    def __copy__(self) -> _t.Self:
         # The color cache and the color tree are shared: the tables are equal
         # at this point, and every mutator replaces the cache instead of
         # clearing it, so a mutation on either side leaves the other intact.
@@ -922,23 +930,10 @@ class Theme(metaclass=_ThemeMeta):
         /,
     ) -> _t.Self:
         """
-        Return the theme to use for one destination.
+        Return the theme adjusted for use on a particular terminal.
 
-        Always returns a copy, never the theme it was called on, so an override
-        can mutate the result freely. The base implementation returns
-        :meth:`copy`; :class:`DefaultTheme` derives colors from the terminal's
-        palette here. Override it to adapt your own colors:
-
-        .. code-block:: python
-
-            class MyTheme(yuio.theme.DefaultTheme):
-                def for_term(self, term, palette, /):
-                    theme = super().for_term(term, palette)
-                    if palette is not None:
-                        theme._set_color_if_not_overridden(
-                            "accent", yuio.color.Color(fore=palette.magenta)
-                        )
-                    return theme
+        This method gives theme a chance to inspect terminal and its palette,
+        and change some of its colors to better fit the destination.
 
         :param term:
             destination the theme is for.
@@ -946,6 +941,21 @@ class Theme(metaclass=_ThemeMeta):
             colors the terminal reported, if it was asked and it answered;
             see :func:`yuio.io.setup` and
             :func:`yuio.term.query_terminal_palette`.
+        :returns:
+            a copy of this theme, optionally with adjusted values.
+
+        :example:
+
+            .. code-block:: python
+
+                class MyTheme(yuio.theme.DefaultTheme):
+                    def for_term(self, term, palette, /):
+                        theme = super().for_term(term, palette)
+                        if palette is not None:
+                            theme._set_color_if_not_overridden(
+                                "accent", yuio.color.Color(fore=palette.magenta)
+                            )
+                        return theme
 
         """
 
@@ -1829,8 +1839,7 @@ class DefaultTheme(BaseTheme):
 def load() -> Theme:
     """
     Load the base theme: a :class:`DefaultTheme`, or the theme described by
-    the file at ``YUIO_THEME_PATH``. Adapt it to a destination with
-    :meth:`Theme.for_term`.
+    the file at ``YUIO_THEME_PATH``.
 
     """
 

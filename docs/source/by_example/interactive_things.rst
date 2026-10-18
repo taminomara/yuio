@@ -305,10 +305,11 @@ the same terminal. You can't send a question anywhere else.
 In a non-interactive run, the question is not asked and stdin is not read.
 :func:`yuio.io.ask` returns its ``default``, or raises
 :class:`~yuio.io.UserIoError` if there is none. :func:`yuio.io.wait_for_user`
-returns at once. ``default_interactive`` is not used here: it is the value the
-prompt offers and :kbd:`enter` accepts. A question with only
-``default_interactive`` is still asked in an interactive run, and still raises
-in a non-interactive one.
+returns at once.
+
+The prompt offers ``default`` too. To offer something else, pass
+``default_interactive``: ``ask("Continue?", default_interactive=False,
+default=True)`` lets a user decide, but continues when there is nobody to ask.
 
 
 Saying why a question wasn't asked

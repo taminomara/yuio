@@ -11,17 +11,12 @@ This module implements user-friendly console input and output.
 Configuration
 -------------
 
-Yuio resolves colors for the program's own standard streams from environment
-variables:
+Yuio configures itself automatically. When using :mod:`yuio.app`, configuration
+is performed after initial pre-scan of :data:`sys.argv`; otherwise, configuration
+runs implicitly on first usage.
 
-- :cli:env:`FORCE_NO_COLOR`: disable colored output,
-- :cli:env:`FORCE_COLOR`: enable colored output.
-
-:data:`sys.stdout` and :data:`sys.stderr` are captured on the first use of
-:mod:`yuio.io`: a message, a task, a question, or a :func:`setup` call. They are
-wrapped into safe proxies by :func:`setup`, or by :func:`wrap_streams`; calling
-:func:`setup` with ``wrap_stdio=False`` leaves them alone. If you wrap those
-streams yourself, do it before the first use.
+If you want to have more control over initialization process, you can call
+:func:`setup` manually:
 
 .. autofunction:: setup
 
@@ -585,13 +580,13 @@ Exception information as returned by :func:`sys.exc_info`.
 
 
 _IO_LOCK = threading.RLock()
+
+
 _STATE: _IoState | None = None
 
 
 @dataclass(frozen=True, slots=True)
 class _TerminalPolicy:
-    # Whether Yuio may treat the terminal behind stderr and stdin as its own.
-
     interactive: bool
     skip_reason: str | None
     may_query_palette: bool
@@ -601,7 +596,7 @@ class _TerminalPolicy:
         cls, term: yuio.term.InteractiveTerm, interactive: bool | None
     ) -> _TerminalPolicy:
         # A skipped question names the first check that fails.
-        if not _console_is_attached():
+        if not yuio.term._has_console_window():
             problem = "no console is attached"
         elif yuio.term.detect_ci():
             problem = "a continuous integration environment was detected"
@@ -643,10 +638,10 @@ class _IoState:
         self.interactive = interactive
 
         task_ostream = stderr_term.ostream
-        self.stderr_channel, self.bypass_stderr = _make_std_channels(
+        self.stderr_channel, self.stderr_bypass_channel = _make_std_channels(
             stderr_term, task_ostream, for_stdout=False
         )
-        self.stdout_channel, self.bypass_stdout = _make_std_channels(
+        self.stdout_channel, self.stdout_bypass_channel = _make_std_channels(
             stdout_term, task_ostream, for_stdout=True
         )
         self.display: _Display | None = None
@@ -691,9 +686,9 @@ class _IoState:
                 self.stderr_term, self.stdout_term = _make_terms(
                     color, self.stderr_term.ostream, self.stdout_term.ostream
                 )
-                for channel in (self.stderr_channel, self.bypass_stderr):
+                for channel in (self.stderr_channel, self.stderr_bypass_channel):
                     channel.term = self.stderr_term
-                for channel in (self.stdout_channel, self.bypass_stdout):
+                for channel in (self.stdout_channel, self.stdout_bypass_channel):
                     channel.term = self.stdout_term
                 policy_changed = True
             if interactive is not yuio.MISSING and not _same_setting(
@@ -728,9 +723,14 @@ class _IoState:
                 # Stored before the query: a failure is logged, and a `Handler`
                 # that prints the record reads the palette again.
                 palette = self._palette = None
-                if self.policy.may_query_palette:
+                term = self.stderr_term
+                if (
+                    self.policy.may_query_palette
+                    and yuio.term.is_foreground(term.ostream)
+                    and yuio.term.is_foreground(term.istream)
+                ):
                     try:
-                        palette = yuio.term.query_terminal_palette(self.stderr_term)
+                        palette = yuio.term.query_terminal_palette(term)
                         self._palette = palette
                     except Exception:
                         try:
@@ -778,14 +778,6 @@ class _IoState:
         return themes
 
 
-def _place_notice(channel: MessageChannelBase, msg: _t.LiteralString, *args) -> None:
-    try:
-        channel.warning(msg, *args)
-    except Exception:
-        # A failed notice must not raise.
-        pass
-
-
 def _make_terms(
     color: yuio.term.ColorSupport | bool | None,
     stderr_stream: _t.TextIO,
@@ -825,28 +817,20 @@ def _state() -> _IoState:
 
 
 def _display(*, wrap_stdio: bool = True) -> _Display:
-    with _IO_LOCK:
-        state = _state()
-        # Reading the theme adapts it. That can log, and a record printed
-        # through a `Handler` builds the display first.
-        theme = state.stderr_theme
-        if state.display is None:
-            state.display = _Display(state.stderr_term, theme)
-            if wrap_stdio:
-                state.display.wrap_streams()
-        return state.display
-
-
-def _is_task_terminal(term: yuio.term.Term) -> bool:
-    # Tasks are never drawn in CI.
-    return term.ostream_is_tty and not yuio.term.detect_ci()
-
-
-class UserIoError(yuio.PrettyException, IOError):
-    """
-    Raised when interaction with user fails.
-
-    """
+    state = _state()
+    # Adapting the theme runs user code in `Theme.for_term`. If that code logs,
+    # it re-enters this function and builds the display with the base theme;
+    # `adapted_themes` then reconfigures the display with the adapted one.
+    theme = state.stderr_theme
+    display = state.display
+    if display is None:
+        with _IO_LOCK:
+            display = state.display
+            if display is None:
+                display = state.display = _Display(state.stderr_term, theme)
+                if wrap_stdio:
+                    display.wrap_streams()
+    return display
 
 
 def setup(
@@ -857,64 +841,55 @@ def setup(
     wrap_stdio: bool | yuio.Missing = yuio.MISSING,
 ):
     """
-    Configure :mod:`yuio.io`: the theme, the color and interactivity settings,
-    and whether the standard streams are wrapped.
+    Configure :mod:`yuio.io`.
 
-    Every call re-applies the settings it is given. A setting that is not
-    given keeps its previous value; :data:`None` returns it to autodetection.
-    :data:`sys.stdout` and :data:`sys.stderr` are captured when the state is
-    first built, which is this call unless something used :mod:`yuio.io`
-    earlier; a later call re-resolves colors over those same streams.
-
-    Setup doesn't decide where messages go; to send messages somewhere else,
-    make a :class:`MessageChannel` over that stream.
-
-    When the theme or a setting changes, the theme is adapted for the two
-    standard streams through :meth:`yuio.theme.Theme.for_term`. The terminal
-    behind the error stream is asked for its colors if the run
-    is :func:`interactive` and the terminal supports colors. Without a call,
-    the same happens when :data:`stderr` or :data:`stdout` first formats
-    a message, or on the first :func:`get_theme`.
+    Passing an argument to :func:`setup` overrides previously configured value;
+    not passing one reuses previously configured value, or uses default
+    if there isn't one.
 
     :param theme:
-        theme used for output, adapted per destination. If not passed, the
-        theme is not re-configured; the default is
+        theme used for output, adapted per destination. The default is
         :class:`yuio.theme.DefaultTheme`.
     :param color:
-        the program's color setting, passed to
-        :func:`yuio.term.get_term_from_stream` for both standard streams.
-        :data:`None` detects: ``NO_COLOR`` or ``FORCE_NO_COLOR`` turn color
-        off, ``FORCE_COLOR`` forces it on, and otherwise ``TERM`` and
-        ``COLORTERM`` are read for a standard stream that is the controlling
-        terminal. :data:`True` forces color, :data:`False` turns it off,
-        a :obj:`~yuio.color.ColorSupport` pins a level. :class:`yuio.app.App`
-        passes the :flag:`--color` flag here, and :func:`get_color_setting`
-        returns the result.
+        the program's color setting:
+
+        -   a :class:`~yuio.color.ColorSupport` level is used as given;
+        -   :data:`False` disables color;
+        -   :data:`None` auto-detects. It honors :cli:env:`NO_COLOR`,
+            :cli:env:`FORCE_NO_COLOR`, :cli:env:`FORCE_COLOR`,
+            :cli:env:`TERM`, and :cli:env:`COLORTERM` environment variables;
+        -   :data:`True` auto-detects, but forces color on any stream to be at least
+            :attr:`ColorSupport.ANSI <yuio.color.ColorSupport.ANSI>`.
+
+        The default is :data:`None`.
+
+        .. seealso::
+
+            :func:`yuio.term.get_term_from_stream`
     :param interactive:
-        whether questions are asked: :data:`None` detects it from the streams,
-        see :func:`interactive`. :class:`yuio.app.App` passes
-        :flag:`--interactive`.
+        whether interactive features, such as :func:`ask`, are enabled:
+
+        -   :data:`False` disables them; useful for flags such as :cli:flag:`--yes`;
+        -   :data:`True` force-enables them; in this case, Yuio will try to reach
+            user on ``/dev/tty`` if :data:`~sys.stdin` or :data:`~sys.stderr` are
+            redirected, falling back to reading from redirected :data:`~sys.stdin`;
+        -   :data:`None` auto-detects using :data:`~sys.stdin`'s
+            and :data:`~sys.stderr`'s flags, as well as the :cli:env:`TERM`
+            environment variable.
+
+        The default is :data:`None`.
     :param wrap_stdio:
-        :data:`True` wraps the standard streams that go to the terminal that
-        tasks are drawn on, so that they don't interfere with Yuio's progress
-        bars and widgets; see :func:`wrap_streams`. :data:`False` puts the
-        originals back, as :func:`restore_streams` does.
+        if set to :data:`True`, wraps the standard streams that go to the
+        terminal that tasks are drawn on, so that they don't interfere with
+        Yuio's progress bars and widgets.
 
-        If not given, the streams are left as they are. Yuio wraps them on its
-        own the first time it needs the task display: for a task, a question,
-        or a message that goes to the terminal. This call needs it too, so
-        the first use of :mod:`yuio.io` wraps the streams unless it is
-        a ``setup(wrap_stdio=False)``.
-
-        A :func:`print` to an unwrapped stream, or a :class:`MessageChannel`
-        built over one, writes straight through: it isn't sequenced against
-        the task display, and :class:`SuspendOutput` doesn't hold it.
+        The default is :data:`True`.
 
         .. note::
 
            If you're working with some other library that wraps :data:`sys.stdout`
            and :data:`sys.stderr`, such as colorama_, initialize it before the
-           first call into :mod:`yuio.io`, which may be earlier than this one.
+           first call into :mod:`yuio.io`.
 
     .. _colorama: https://github.com/tartley/colorama
 
@@ -938,11 +913,10 @@ def setup(
         else:
             state.configure(theme=theme, color=color, interactive=interactive)
 
-    # Anything else adapts the theme and builds the display when it first
-    # needs them; `setup` does both now. The display installs no `SIGCONT`
-    # handler and starts no refresh thread on its own either, and `setup`
-    # usually runs on the main thread, the only one `signal.signal` accepts.
     display = _display(wrap_stdio=wrap_stdio is not False)
+
+    # Setup usually runs in the main thread, so it's a perfect opportunity
+    # to start background thread and register signal handlers.
     display.ensure_bg_updates()
 
     if wrap_stdio is True:
@@ -957,9 +931,7 @@ def get_theme() -> yuio.theme.Theme:
     adapted for the standard error stream by
     :meth:`yuio.theme.Theme.for_term`.
 
-    Widget drivers take it: ``widget.run(yuio.io.get_term(), yuio.io.get_theme())``.
-
-    The first call adapts the theme, which may ask the terminal for its colors.
+    If global setup wasn't performed, this function implicitly performs it.
 
     :returns:
         Instance of :class:`~yuio.theme.Theme` that's used to format messages and tasks.
@@ -973,8 +945,6 @@ def get_term() -> yuio.term.InteractiveTerm:
     """
     Get the terminal Yuio prints to: the standard error stream paired with the
     standard input, with the program's color settings applied.
-
-    Widget drivers take it: ``widget.run(yuio.io.get_term(), yuio.io.get_theme())``.
 
     This never builds the task display and never queries the terminal.
 
@@ -1094,8 +1064,12 @@ def orig_stdout() -> _t.TextIO:
 
 @_t.overload
 def info(msg: _t.LiteralString, /, *args, **kwargs): ...
+
+
 @_t.overload
 def info(msg: yuio.string.ToColorable, /, **kwargs): ...
+
+
 def info(msg: yuio.string.ToColorable, /, *args, **kwargs):
     """info(msg: typing.LiteralString, /, *args, **kwargs)
     info(msg: ~string.templatelib.Template, /, **kwargs) ->
@@ -1117,8 +1091,12 @@ def info(msg: yuio.string.ToColorable, /, *args, **kwargs):
 
 @_t.overload
 def warning(msg: _t.LiteralString, /, *args, **kwargs): ...
+
+
 @_t.overload
 def warning(msg: yuio.string.ToColorable, /, **kwargs): ...
+
+
 def warning(msg: yuio.string.ToColorable, /, *args, **kwargs):
     """warning(msg: typing.LiteralString, /, *args, **kwargs)
     warning(msg: ~string.templatelib.Template, /, **kwargs) ->
@@ -1140,8 +1118,12 @@ def warning(msg: yuio.string.ToColorable, /, *args, **kwargs):
 
 @_t.overload
 def success(msg: _t.LiteralString, /, *args, **kwargs): ...
+
+
 @_t.overload
 def success(msg: yuio.string.ToColorable, /, **kwargs): ...
+
+
 def success(msg: yuio.string.ToColorable, /, *args, **kwargs):
     """success(msg: typing.LiteralString, /, *args, **kwargs)
     success(msg: ~string.templatelib.Template, /, **kwargs) ->
@@ -1163,8 +1145,12 @@ def success(msg: yuio.string.ToColorable, /, *args, **kwargs):
 
 @_t.overload
 def error(msg: _t.LiteralString, /, *args, **kwargs): ...
+
+
 @_t.overload
 def error(msg: yuio.string.ToColorable, /, **kwargs): ...
+
+
 def error(msg: yuio.string.ToColorable, /, *args, **kwargs):
     """error(msg: typing.LiteralString, /, *args, **kwargs)
     error(msg: ~string.templatelib.Template, /, **kwargs) ->
@@ -1192,6 +1178,8 @@ def error_with_tb(
     exc_info: ExcInfo | bool | None = True,
     **kwargs,
 ): ...
+
+
 @_t.overload
 def error_with_tb(
     msg: yuio.string.ToColorable,
@@ -1200,6 +1188,8 @@ def error_with_tb(
     exc_info: ExcInfo | bool | None = True,
     **kwargs,
 ): ...
+
+
 def error_with_tb(
     msg: yuio.string.ToColorable,
     /,
@@ -1231,8 +1221,12 @@ def error_with_tb(
 
 @_t.overload
 def failure(msg: _t.LiteralString, /, *args, **kwargs): ...
+
+
 @_t.overload
 def failure(msg: yuio.string.ToColorable, /, **kwargs): ...
+
+
 def failure(msg: yuio.string.ToColorable, /, *args, **kwargs):
     """failure(msg: typing.LiteralString, /, *args, **kwargs)
     failure(msg: ~string.templatelib.Template, /, **kwargs) ->
@@ -1260,6 +1254,8 @@ def failure_with_tb(
     exc_info: ExcInfo | bool | None = True,
     **kwargs,
 ): ...
+
+
 @_t.overload
 def failure_with_tb(
     msg: yuio.string.ToColorable,
@@ -1268,6 +1264,8 @@ def failure_with_tb(
     exc_info: ExcInfo | bool | None = True,
     **kwargs,
 ): ...
+
+
 def failure_with_tb(
     msg: yuio.string.ToColorable,
     /,
@@ -1299,8 +1297,12 @@ def failure_with_tb(
 
 @_t.overload
 def heading(msg: _t.LiteralString, /, *args, level: int = 1, **kwargs): ...
+
+
 @_t.overload
 def heading(msg: yuio.string.ToColorable, /, *, level: int = 1, **kwargs): ...
+
+
 def heading(msg: yuio.string.ToColorable, /, *args, level: int = 1, **kwargs):
     """heading(msg: typing.LiteralString, /, *args, level: int = 1, **kwargs)
     heading(msg: ~string.templatelib.Template, /, *, level: int = 1, **kwargs) ->
@@ -1382,8 +1384,12 @@ def br(**kwargs):
 
 @_t.overload
 def hr(msg: _t.LiteralString = "", /, *args, weight: int | str = 1, **kwargs): ...
+
+
 @_t.overload
 def hr(msg: yuio.string.ToColorable, /, *, weight: int | str = 1, **kwargs): ...
+
+
 def hr(msg: yuio.string.ToColorable = "", /, *args, weight: int | str = 1, **kwargs):
     """hr(msg: typing.LiteralString = "", /, *args, weight: int | str = 1, **kwargs)
     hr(msg: ~string.templatelib.Template, /, *, weight: int | str = 1, **kwargs) ->
@@ -1421,6 +1427,8 @@ def hl(
     dedent: bool = True,
     **kwargs,
 ): ...
+
+
 @_t.overload
 def hl(
     msg: str,
@@ -1430,6 +1438,8 @@ def hl(
     dedent: bool = True,
     **kwargs,
 ): ...
+
+
 def hl(
     msg: str,
     /,
@@ -1504,241 +1514,19 @@ def raw(
     )
 
 
-class _AskWidget(yuio.widget.Widget[T], _t.Generic[T]):
-    _layout: yuio.widget.VerticalLayout[T]
-
-    def __init__(self, prompt: yuio.string.Colorable, widget: yuio.widget.Widget[T]):
-        self._prompt = yuio.widget.Text(prompt)
-        self._error: Exception | None = None
-        self._inner = widget
-
-    def event(self, e: yuio.widget.KeyboardEvent, /) -> yuio.widget.Result[T] | None:
-        try:
-            result = self._inner.event(e)
-        except yuio.parse.ParsingError as err:
-            self._error = err
-        else:
-            self._error = None
-            return result
-
-    def layout(self, rc: yuio.widget.RenderContext, /) -> tuple[int, int]:
-        builder = (
-            yuio.widget.VerticalLayoutBuilder()
-            .add(self._prompt)
-            .add(self._inner, receive_events=True)
-        )
-        if self._error is not None:
-            rc.bell()
-            error_msg = yuio.string.colorize(
-                "<c msg/decoration:error>▲</c> %s",
-                yuio.string.Indent(self._error, indent=0, continuation_indent=2),
-                default_color="msg/text:error",
-                ctx=rc.make_repr_context(),
-            )
-            builder = builder.add(yuio.widget.Text(error_msg))
-
-        self._layout = builder.build()
-        return self._layout.layout(rc)
-
-    def draw(self, rc: yuio.widget.RenderContext, /):
-        self._layout.draw(rc)
-
-    @property
-    def help_data(self) -> yuio.widget.WidgetHelp:
-        return self._inner.help_data
-
-
-class _Asker(_t.Generic[S]):
-    # Result of subscripting `ask`; holds the type hint from the subscript and
-    # builds the parser from it on call.
-    def __init__(self, hint: _t.Any, /):
-        self._hint = hint
-
-    @_t.overload
-    def __call__(
-        self,
-        msg: _t.LiteralString,
-        /,
-        *args,
-        default: M | yuio.Missing = yuio.MISSING,
-        default_interactive: _t.Any = yuio.MISSING,
-        parser: yuio.parse.Parser[S] | None = None,
-        input_description: str | None = None,
-        default_description: str | None = None,
-    ) -> S | M: ...
-    @_t.overload
-    def __call__(
-        self,
-        msg: str,
-        /,
-        *,
-        default: M | yuio.Missing = yuio.MISSING,
-        default_interactive: _t.Any = yuio.MISSING,
-        parser: yuio.parse.Parser[S] | None = None,
-        input_description: str | None = None,
-        default_description: str | None = None,
-    ) -> S | M: ...
-    def __call__(self, *args, **kwargs):
-        if "parser" not in kwargs:
-            hint = self._hint if self._hint is not None else str
-            kwargs["parser"] = yuio.parse.from_type_hint(hint)
-        return _ask(*args, **kwargs)
-
-    def __repr__(self) -> str:
-        return f"ask[{_tx.type_repr(self._hint)}]"
-
-
-@_t.final
-class _Ask:
-    """ask[T](msg: typing.LiteralString, /, *args, parser: ~yuio.parse.Parser[T] | None = None, default: U, default_interactive: typing.Any, input_description: str | None = None, default_description: str | None = None) -> T | U
-    ask[T](msg: str, /, *, parser: ~yuio.parse.Parser[T] | None = None, default: U, default_interactive: typing.Any, input_description: str | None = None, default_description: str | None = None) -> T | U
-
-    Ask user to provide an input, parse it and return a value.
-
-    A question is only asked when the run is interactive (see
-    :func:`interactive`). The prompt goes to :data:`sys.stderr`, which is then
-    a terminal, and the answer is read from :data:`sys.stdin`. When the run
-    is not interactive, :data:`sys.stdin` is left unread: `default` is returned
-    if given, otherwise :class:`UserIoError` is raised.
-
-    :flag:`--interactive` asks anyway. It moves the question, and only the
-    question, to the terminal device from :func:`yuio.term.get_tty`, so a
-    prompt doesn't end up in a file that :data:`sys.stderr` was redirected to.
-    Other messages stay where they were sent. If there is no single terminal
-    to use (no controlling terminal, or its input and output are different
-    devices), the question uses the standard streams as they are: the prompt
-    goes wherever :data:`sys.stderr` points, and the answer comes from
-    :data:`sys.stdin`. On Windows, if that stream isn't a console, the prompt
-    is written to the console directly and the answer is read from it.
-
-    .. vhs:: /_tapes/questions.tape
-        :alt: Demonstration of the `ask` function.
-        :width: 480
-        :height: 240
-
-    :func:`ask` accepts generic parameters, which determine how input is parsed.
-    For example, if you're asking for an enum element,
-    Yuio will show user a choice widget.
-
-    You can also supply a custom :class:`~yuio.parse.Parser`,
-    which will determine the widget that is displayed to the user,
-    the way autocompletion works, etc.
-
-    A widget needs a terminal on both input and output, and color support
-    (the widget draws with control sequences, which are enabled together with
-    colors). Otherwise the question is a plain line prompt. At a plain prompt,
-    a parser with a fixed set of values lists all of them in the prompt text.
-
-    .. note::
-
-        Type checkers infer ``ask[T]``'s result for plain types, enums, and
-        generic collections, but not for :obj:`~typing.Literal`,
-        :obj:`~typing.Annotated`, or unions. Those still work at runtime; pass
-        `parser` or add a ``# type: ignore`` when you type-check such calls.
-
-    .. note::
-
-        :func:`ask` is designed to interact with users, not to read data. If
-        :data:`sys.stdin` is a file or a pipe, the run is not interactive, so
-        the question isn't asked and the stream is never read. There is no way
-        to feed answers in.
-
-        When designing your program, make sure that users have alternative means
-        to provide values: use configs or CLI arguments, allow passing passwords
-        via environment variables, etc.
-
-    :param msg:
-        prompt to display to user.
-    :param args:
-        arguments for ``%``\\ - formatting the prompt.
-    :param parser:
-        parser to use to parse user input. See :mod:`yuio.parse` for more info.
-    :param default:
-        default value returned when the run is not interactive, so the question
-        can't be asked. It is also returned when input runs out, for example
-        when the user presses :kbd:`Ctrl+D` at a plain line prompt (a widget
-        binds :kbd:`Ctrl+D` to accepting the answer, so it never gets there).
-
-        When this default is used, a line with the question, the value, and
-        the reason the question wasn't asked is printed where the prompt would
-        have gone. For a secret answer, the line says a default was applied
-        without naming it.
-    :param default_interactive:
-        default value to return if user input is empty. The prompt shows it,
-        and :kbd:`enter` accepts it. It is never used when the run is not
-        interactive. This is handy when you want to ask user if they want to
-        continue with `default_interactive` set to :data:`False`, but `default`
-        set to :data:`True`.
-    :param input_description:
-        description of the expected input, like ``"yes/no"`` for boolean
-        inputs. If not given, the parser describes itself. At a plain line
-        prompt, a parser with a fixed set of values lists all of them instead.
-    :param default_description:
-        description of the `default_interactive` value.
-    :returns:
-        parsed user input.
-    :raises:
-        raises :class:`UserIoError` if the question can't be asked, or input
-        runs out, and there is no `default`. Also raises it if reading the
-        answer fails, with or without a `default`.
-    :example:
-        .. invisible-code-block: python
-
-            import enum
-
-        .. code-block:: python
-
-            class Level(enum.Enum):
-                WARNING = "Warning"
-                INFO = "Info"
-                DEBUG = "Debug"
-
-
-            answer = yuio.io.ask[Level](
-                "Choose a logging level",
-                default_interactive=Level.INFO,
-                default=Level.INFO,
-            )
+class UserIoError(yuio.PrettyException, IOError):
+    """
+    Raised when interaction with user fails.
 
     """
 
-    def __getitem__(self, ty: type[S], /) -> _Asker[S]:
-        return _Asker(ty)
 
-    @_t.overload
-    def __call__(
-        self,
-        msg: _t.LiteralString,
-        /,
-        *args,
-        default: M | yuio.Missing = yuio.MISSING,
-        default_interactive: _t.Any = yuio.MISSING,
-        parser: yuio.parse.Parser[S] | None = None,
-        input_description: str | None = None,
-        default_description: str | None = None,
-    ) -> S | M: ...
-    @_t.overload
-    def __call__(
-        self,
-        msg: str,
-        /,
-        *,
-        default: M | yuio.Missing = yuio.MISSING,
-        default_interactive: _t.Any = yuio.MISSING,
-        parser: yuio.parse.Parser[S] | None = None,
-        input_description: str | None = None,
-        default_description: str | None = None,
-    ) -> S | M: ...
-    def __call__(self, *args, **kwargs):
-        if "parser" not in kwargs:
-            kwargs["parser"] = yuio.parse.from_type_hint(str)
-        return _ask(*args, **kwargs)
-
-    def __repr__(self) -> str:
-        return "ask"
-
-
-ask = _Ask()
+def _place_notice(channel: MessageChannelBase, msg: _t.LiteralString, *args) -> None:
+    try:
+        channel.warning(msg, *args)
+    except Exception:
+        # A failed notice must not raise.
+        pass
 
 
 def _wait_for_foreground(channel: _StdChannel):
@@ -1770,7 +1558,19 @@ def _prompt_channel() -> _StdChannel:
         tty = yuio.term.get_tty(color_support=state.color)
         if tty is not None:
             return _StdChannel(tty, on_display=True, bypass_suspension=True)
-    return state.bypass_stderr
+    return state.stderr_bypass_channel
+
+
+def _child_descriptors(term: yuio.term.InteractiveTerm, what: str) -> tuple[int, int]:
+    # Descriptors a child process inherits. An unoverridden `TextIO.fileno`
+    # returns `None` instead of raising.
+    try:
+        tty_in, tty_out = term.istream.fileno(), term.ostream.fileno()
+    except (AttributeError, OSError, ValueError):
+        tty_in = tty_out = None
+    if isinstance(tty_in, int) and isinstance(tty_out, int):
+        return tty_in, tty_out
+    raise UserIoError("%s: terminal streams don't have file descriptors", what)
 
 
 def _describe_value(parser: yuio.parse.Parser[_t.Any], value: _t.Any) -> str:
@@ -1801,13 +1601,11 @@ def _report_skipped_question(
     reason: str,
 ):
     # A secret value never goes into the output.
-    question = yuio.string.colorize(
-        msg, *args, default_color="msg/text:question", ctx=channel.make_repr_context()
-    )
+    question = yuio.string.colorize(msg, *args, ctx=channel.make_repr_context())
     if parser.is_secret():
         _place_notice(
             channel,
-            "Not asking `%s` because %s, applying the default",
+            "Not asking `%s` because %s, using the default",
             question,
             reason,
         )
@@ -1819,147 +1617,6 @@ def _report_skipped_question(
             reason,
             _describe_value(parser, value),
         )
-
-
-def _ask(
-    msg: _t.LiteralString,
-    /,
-    *args,
-    parser: yuio.parse.Parser[_t.Any],
-    default: _t.Any = yuio.MISSING,
-    default_interactive: _t.Any = yuio.MISSING,
-    input_description: str | None = None,
-    default_description: str | None = None,
-) -> _t.Any:
-    # Normalized before the skip report, which names the question too.
-    msg = msg.rstrip()
-    if msg.endswith(":"):
-        needs_colon = True
-        msg = msg[:-1]  # pyrefly: ignore[bad-assignment]
-    else:
-        needs_colon = msg and msg[-1] not in string.punctuation
-
-    if reason := _state().policy.skip_reason:
-        if default is yuio.MISSING:
-            raise UserIoError(f"Can't ask a question because {reason}")
-        _report_skipped_question(
-            _state().stderr_channel,
-            msg,
-            args,
-            parser=parser,
-            value=default,
-            reason=reason,
-        )
-        return default
-
-    channel = _prompt_channel()
-    term = channel.interactive_term
-    ctx = channel.make_repr_context()
-
-    if default_interactive is None and not yuio.parse._is_optional_parser(parser):
-        parser = yuio.parse.Optional(parser)
-
-    base_color = ctx.get_color("msg/text:question")
-    prompt = yuio.string.colorize(msg, *args, default_color=base_color, ctx=ctx)
-
-    use_widget = term.can_run_widgets
-
-    if not input_description:
-        if use_widget:
-            input_description = parser.describe()
-        else:
-            # A plain prompt has no widget to show the choices in.
-            input_description = _try_describe_choices(parser) or parser.describe()
-
-    if default_interactive is not yuio.MISSING and default_description is None:
-        default_description = _describe_value(parser, default_interactive)
-
-    _wait_for_foreground(channel)
-
-    if use_widget:
-        # Use widget.
-
-        if needs_colon:
-            prompt.append_color(base_color)
-            prompt.append_str(":")
-
-        if parser.is_secret():
-            inner_widget = yuio.parse._secret_widget(
-                parser, default_interactive, input_description, default_description
-            )
-        else:
-            inner_widget = parser.widget(
-                default_interactive, input_description, default_description
-            )
-
-        widget = _AskWidget(prompt, inner_widget)
-        with SuspendOutput():
-            try:
-                result = widget.run(term, ctx.theme)
-            except EOFError as e:  # pragma: no cover
-                raise UserIoError("Unexpected end of input") from e
-            except OSError as e:  # pragma: no cover
-                raise UserIoError("Can't read user input") from e
-
-            if result is yuio.MISSING:
-                result = default_interactive
-
-            result_desc = _describe_value(parser, result)
-
-            prompt.append_color(base_color)
-            prompt.append_str(" ")
-            prompt.append_color(base_color | ctx.get_color("code"))
-            prompt.append_str(result_desc)
-
-            channel.info(prompt, tag="question")
-
-            return result
-    else:
-        # Use raw input.
-
-        prompt += base_color
-        if input_description:
-            prompt += " ("
-            prompt += input_description
-            prompt += ")"
-        if default_description:
-            prompt += " ["
-            prompt += base_color | ctx.get_color("code")
-            prompt += default_description
-            prompt += base_color
-            prompt += "]"
-        prompt += yuio.string.Esc(": " if needs_colon else " ")
-        if parser.is_secret():
-            do_input = _getpass
-        else:
-            do_input = _read
-        with SuspendOutput():
-            while True:
-                try:
-                    answer = do_input(channel, prompt)
-                except EOFError as e:
-                    if default is yuio.MISSING:
-                        raise UserIoError("Unexpected end of input") from e
-                    _report_skipped_question(
-                        channel,
-                        msg,
-                        args,
-                        parser=parser,
-                        value=default,
-                        reason="the input stream ran out",
-                    )
-                    return default
-                except OSError as e:
-                    raise UserIoError("Can't read user input") from e
-                if not answer and default_interactive is not yuio.MISSING:
-                    return default_interactive
-                elif not answer:
-                    channel.error("Input is required.")
-                else:
-                    try:
-                        return parser.parse(answer)
-                    except yuio.parse.ParsingError as e:
-                        channel.error(e)
 
 
 def _readline(channel: _StdChannel) -> str:
@@ -2084,32 +1741,385 @@ else:
         return _readline(channel)
 
 
-def interactive() -> bool:
+class _AskWidget(yuio.widget.Widget[T], _t.Generic[T]):
+    _layout: yuio.widget.VerticalLayout[T]
+
+    def __init__(self, prompt: yuio.string.Colorable, widget: yuio.widget.Widget[T]):
+        self._prompt = yuio.widget.Text(prompt)
+        self._error: Exception | None = None
+        self._inner = widget
+
+    def event(self, e: yuio.widget.KeyboardEvent, /) -> yuio.widget.Result[T] | None:
+        try:
+            result = self._inner.event(e)
+        except yuio.parse.ParsingError as err:
+            self._error = err
+        else:
+            self._error = None
+            return result
+
+    def layout(self, rc: yuio.widget.RenderContext, /) -> tuple[int, int]:
+        builder = (
+            yuio.widget.VerticalLayoutBuilder()
+            .add(self._prompt)
+            .add(self._inner, receive_events=True)
+        )
+        if self._error is not None:
+            rc.bell()
+            error_msg = yuio.string.colorize(
+                "<c msg/decoration:error>▲</c> %s",
+                yuio.string.Indent(self._error, indent=0, continuation_indent=2),
+                default_color="msg/text:error",
+                ctx=rc.make_repr_context(),
+            )
+            builder = builder.add(yuio.widget.Text(error_msg))
+
+        self._layout = builder.build()
+        return self._layout.layout(rc)
+
+    def draw(self, rc: yuio.widget.RenderContext, /):
+        self._layout.draw(rc)
+
+    @property
+    def help_data(self) -> yuio.widget.WidgetHelp:
+        return self._inner.help_data
+
+
+def _ask(
+    msg: _t.LiteralString,
+    /,
+    *args,
+    parser: yuio.parse.Parser[_t.Any],
+    default: _t.Any = yuio.MISSING,
+    default_interactive: _t.Any = yuio.MISSING,
+    input_description: str | None = None,
+    default_description: str | None = None,
+) -> _t.Any:
+    if default_interactive is yuio.MISSING:
+        default_interactive = default
+
+    # Normalized before the skip report, which names the question too.
+    msg = msg.rstrip()
+    if msg.endswith(":"):
+        needs_colon = True
+        msg = msg[:-1]  # pyrefly: ignore[bad-assignment]
+    else:
+        needs_colon = msg and msg[-1] not in string.punctuation
+
+    if reason := _state().policy.skip_reason:
+        if default is yuio.MISSING:
+            raise UserIoError("Can't ask a question because %s", reason)
+        _report_skipped_question(
+            _state().stderr_channel,
+            msg,
+            args,
+            parser=parser,
+            value=default,
+            reason=reason,
+        )
+        return default
+
+    channel = _prompt_channel()
+    term = channel.interactive_term
+    ctx = channel.make_repr_context()
+
+    if default_interactive is None and not yuio.parse._is_optional_parser(parser):
+        parser = yuio.parse.Optional(parser)
+
+    base_color = ctx.get_color("msg/text:question")
+    prompt = yuio.string.colorize(msg, *args, default_color=base_color, ctx=ctx)
+
+    use_widget = term.can_run_widgets
+
+    if not input_description:
+        if use_widget:
+            input_description = parser.describe()
+        else:
+            # A plain prompt has no widget to show the choices in.
+            input_description = _try_describe_choices(parser) or parser.describe()
+
+    if default_interactive is not yuio.MISSING and default_description is None:
+        default_description = _describe_value(parser, default_interactive)
+
+    _wait_for_foreground(channel)
+
+    if use_widget:
+        # Use widget.
+
+        if needs_colon:
+            prompt.append_color(base_color)
+            prompt.append_str(":")
+
+        if parser.is_secret():
+            inner_widget = yuio.parse._secret_widget(
+                parser, default_interactive, input_description, default_description
+            )
+        else:
+            inner_widget = parser.widget(
+                default_interactive, input_description, default_description
+            )
+
+        widget = _AskWidget(prompt, inner_widget)
+        with SuspendOutput():
+            try:
+                result = widget.run(term, ctx.theme)
+            except EOFError as e:  # pragma: no cover
+                raise UserIoError("Unexpected end of input") from e
+            except OSError as e:  # pragma: no cover
+                raise UserIoError("Can't read user input") from e
+
+            if result is yuio.MISSING:
+                result = default_interactive
+
+            result_desc = _describe_value(parser, result)
+
+            prompt.append_color(base_color)
+            prompt.append_str(" ")
+            prompt.append_color(base_color | ctx.get_color("code"))
+            prompt.append_str(result_desc)
+
+            channel.info(prompt, tag="question")
+
+            return result
+    else:
+        # Use raw input.
+
+        prompt += base_color
+        if input_description:
+            prompt += " ("
+            prompt += input_description
+            prompt += ")"
+        if default_description:
+            prompt += " ["
+            prompt += base_color | ctx.get_color("code")
+            prompt += default_description
+            prompt += base_color
+            prompt += "]"
+        prompt += yuio.string.Esc(": " if needs_colon else " ")
+        if parser.is_secret():
+            do_input = _getpass
+        else:
+            do_input = _read
+        with SuspendOutput():
+            while True:
+                try:
+                    answer = do_input(channel, prompt)
+                except EOFError as e:
+                    if default is yuio.MISSING:
+                        raise UserIoError("Unexpected end of input") from e
+                    _report_skipped_question(
+                        channel,
+                        msg,
+                        args,
+                        parser=parser,
+                        value=default,
+                        reason="the input stream ran out",
+                    )
+                    return default
+                except OSError as e:
+                    raise UserIoError("Can't read user input") from e
+                if not answer and default_interactive is not yuio.MISSING:
+                    return default_interactive
+                elif not answer:
+                    channel.error("Input is required.")
+                else:
+                    try:
+                        return parser.parse(answer)
+                    except yuio.parse.ParsingError as e:
+                        channel.error(e)
+
+
+class _Asker(_t.Generic[S]):
+    # Result of subscripting `ask`; holds the type hint from the subscript and
+    # builds the parser from it on call.
+    def __init__(self, hint: _t.Any, /):
+        self._hint = hint
+
+    @_t.overload
+    def __call__(
+        self,
+        msg: _t.LiteralString,
+        /,
+        *args,
+        default: M | yuio.Missing = yuio.MISSING,
+        default_interactive: _t.Any = yuio.MISSING,
+        parser: yuio.parse.Parser[S] | None = None,
+        input_description: str | None = None,
+        default_description: str | None = None,
+    ) -> S | M: ...
+    @_t.overload
+    def __call__(
+        self,
+        msg: str,
+        /,
+        *,
+        default: M | yuio.Missing = yuio.MISSING,
+        default_interactive: _t.Any = yuio.MISSING,
+        parser: yuio.parse.Parser[S] | None = None,
+        input_description: str | None = None,
+        default_description: str | None = None,
+    ) -> S | M: ...
+    def __call__(self, *args, **kwargs):
+        if "parser" not in kwargs:
+            hint = self._hint if self._hint is not None else str
+            kwargs["parser"] = yuio.parse.from_type_hint(hint)
+        return _ask(*args, **kwargs)
+
+    def __repr__(self) -> str:
+        return f"ask[{_tx.type_repr(self._hint)}]"
+
+
+@_t.final
+class _Ask:
+    """ask[T](msg: typing.LiteralString, /, *args, parser: ~yuio.parse.Parser[T] | None = None, default: U, default_interactive: typing.Any, input_description: str | None = None, default_description: str | None = None) -> T | U
+    ask[T](msg: str, /, *, parser: ~yuio.parse.Parser[T] | None = None, default: U, default_interactive: typing.Any, input_description: str | None = None, default_description: str | None = None) -> T | U
+
+    Ask user to provide an input, parse it and return a value.
+
+    A question is only asked when the run is interactive (see
+    :func:`interactive`). The prompt goes to :data:`sys.stderr`, which is then
+    a terminal, and the answer is read from :data:`sys.stdin`. When the run
+    is not interactive, :data:`sys.stdin` is left unread: `default` is returned
+    if given, otherwise :class:`UserIoError` is raised.
+
+    :flag:`--interactive` asks anyway. It moves the question, and only the
+    question, to the terminal device from :func:`yuio.term.get_tty`, so a
+    prompt doesn't end up in a file that :data:`sys.stderr` was redirected to.
+    Other messages stay where they were sent. If there is no single terminal
+    to use (no controlling terminal, or its input and output are different
+    devices), the question uses the standard streams as they are: the prompt
+    goes wherever :data:`sys.stderr` points, and the answer comes from
+    :data:`sys.stdin`. On Windows, if that stream isn't a console, the prompt
+    is written to the console directly and the answer is read from it.
+
+    .. vhs:: /_tapes/questions.tape
+        :alt: Demonstration of the `ask` function.
+        :width: 480
+        :height: 240
+
+    :func:`ask` accepts generic parameters, which determine how input is parsed.
+    For example, if you're asking for an enum element,
+    Yuio will show user a choice widget.
+
+    You can also supply a custom :class:`~yuio.parse.Parser`,
+    which will determine the widget that is displayed to the user,
+    the way autocompletion works, etc.
+
+    A widget needs a terminal on both input and output, and color support
+    (the widget draws with control sequences, which are enabled together with
+    colors). Otherwise the question is a plain line prompt. At a plain prompt,
+    a parser with a fixed set of values lists all of them in the prompt text.
+
+    .. note::
+
+        Type checkers infer ``ask[T]``'s result for plain types, enums, and
+        generic collections, but not for :obj:`~typing.Literal`,
+        :obj:`~typing.Annotated`, or unions. Those still work at runtime; pass
+        `parser` or add a ``# type: ignore`` when you type-check such calls.
+
+    .. note::
+
+        :func:`ask` is designed to interact with users, not to read data. If
+        :data:`sys.stdin` is a file or a pipe, the run is not interactive, so
+        the question isn't asked and the stream is never read. There is no way
+        to feed answers in.
+
+        When designing your program, make sure that users have alternative means
+        to provide values: use configs or CLI arguments, allow passing passwords
+        via environment variables, etc.
+
+    :param msg:
+        prompt to display to user.
+    :param args:
+        arguments for ``%``\\ - formatting the prompt.
+    :param parser:
+        parser to use to parse user input. See :mod:`yuio.parse` for more info.
+    :param default:
+        default value returned when the run is not interactive, so the question
+        can't be asked. It is also returned when input runs out, for example
+        when the user presses :kbd:`Ctrl+D` at a plain line prompt (a widget
+        binds :kbd:`Ctrl+D` to accepting the answer, so it never gets there).
+
+        When this default is used, a line with the question, the value, and
+        the reason the question wasn't asked is printed where the prompt would
+        have gone. For a secret answer, the line says a default was applied
+        without naming it.
+    :param default_interactive:
+        default value to return if user input is empty. The prompt shows it,
+        and :kbd:`enter` accepts it. If not given, `default` is used.
+
+        Pass both when they differ: ``ask("Continue?", default_interactive=False,
+        default=True)`` lets a user decide, but continues when there is nobody
+        to ask.
+    :param input_description:
+        description of the expected input, like ``"yes/no"`` for boolean
+        inputs. If not given, the parser describes itself. At a plain line
+        prompt, a parser with a fixed set of values lists all of them instead.
+    :param default_description:
+        description of the `default_interactive` value.
+    :returns:
+        parsed user input.
+    :raises:
+        raises :class:`UserIoError` if the question can't be asked, or input
+        runs out, and there is no `default`. Also raises it if reading the
+        answer fails, with or without a `default`.
+    :example:
+        .. invisible-code-block: python
+
+            import enum
+
+        .. code-block:: python
+
+            class Level(enum.Enum):
+                WARNING = "Warning"
+                INFO = "Info"
+                DEBUG = "Debug"
+
+
+            answer = yuio.io.ask[Level](
+                "Choose a logging level",
+                default=Level.INFO,
+            )
+
     """
-    Check whether this run is interactive, that is, whether there is a user
-    who can answer a question.
 
-    A run is interactive when no continuous integration environment is detected,
-    a console is attached (only Windows can run without one), and
-    :data:`sys.stdin` and :data:`sys.stderr` are the same terminal.
-    :data:`sys.stdout` is not checked, so a program that writes its result to
-    a pipe or a file can still ask questions.
+    def __getitem__(self, ty: type[S], /) -> _Asker[S]:
+        return _Asker(ty)
 
-    :flag:`--interactive` and :flag:`--no-interactive` override this check, the
-    way :flag:`--color` overrides color detection.
+    @_t.overload
+    def __call__(
+        self,
+        msg: _t.LiteralString,
+        /,
+        *args,
+        default: M | yuio.Missing = yuio.MISSING,
+        default_interactive: _t.Any = yuio.MISSING,
+        parser: yuio.parse.Parser[S] | None = None,
+        input_description: str | None = None,
+        default_description: str | None = None,
+    ) -> S | M: ...
+    @_t.overload
+    def __call__(
+        self,
+        msg: str,
+        /,
+        *,
+        default: M | yuio.Missing = yuio.MISSING,
+        default_interactive: _t.Any = yuio.MISSING,
+        parser: yuio.parse.Parser[S] | None = None,
+        input_description: str | None = None,
+        default_description: str | None = None,
+    ) -> S | M: ...
+    def __call__(self, *args, **kwargs):
+        if "parser" not in kwargs:
+            kwargs["parser"] = yuio.parse.from_type_hint(str)
+        return _ask(*args, **kwargs)
 
-    The answer is computed once per :func:`setup`; a later
-    ``setup(interactive=...)`` changes it.
-
-    """
-
-    return _state().policy.interactive
+    def __repr__(self) -> str:
+        return "ask"
 
 
-def _console_is_attached():
-    # On Windows, there is no way to bring a process to foreground (AFAIK?).
-    # Thus, we need to check if there's a console window.
-    return yuio.term._has_console_window()
+ask = _Ask()
 
 
 class _WaitForUserWidget(yuio.widget.Widget[None]):
@@ -2176,65 +2186,19 @@ def wait_for_user(
             return
 
 
-def detect_editor(fallbacks: list[str] | None = None) -> str | None:
+def interactive() -> bool:
     """
-    Detect the user's preferred editor.
+    Check whether this run is interactive, that is, whether there is a user
+    who can answer a question.
 
-    This function checks the ``VISUAL`` and ``EDITOR`` environment variables.
-    If they're not set, it checks if any of the fallback editors are available.
-    If none can be found, it returns :data:`None`.
-
-    :param fallbacks:
-        list of fallback editors to try. By default, we try "nano", "vim", "vi",
-        "msedit", "edit", "notepad", "gedit".
-    :returns:
-        on Windows, returns an executable name; on Unix, may return a shell command
-        or an executable name.
+    A run is interactive when no continuous integration environment is detected,
+    a console is attached, :data:`~sys.stdin` and :data:`~sys.stderr` are
+    the same terminal. :data:`sys.stdout` is not checked, so a program that writes
+    its result to a pipe or a file can still ask questions.
 
     """
 
-    if os.name != "nt":
-        if editor := os.environ.get("VISUAL"):
-            return editor
-        if editor := os.environ.get("EDITOR"):
-            return editor
-
-    if fallbacks is None:
-        fallbacks = ["nano", "vim", "vi", "msedit", "edit", "notepad", "gedit"]
-    for fallback in fallbacks:
-        if shutil.which(fallback):
-            return fallback
-    return None
-
-
-def detect_shell(fallbacks: list[str] | None = None) -> str | None:
-    """
-    Detect the user's preferred shell.
-
-    This function checks the ``SHELL`` environment variable.
-    If it's not set, it checks if any of the fallback shells are available.
-    If none can be found, it returns :data:`None`.
-
-    :param fallbacks:
-        list of fallback shells to try. By default, we try "pwsh" and "powershell"
-        on Windows, and "bash", "sh", "/bin/sh" on Linux/MacOS.
-    :returns:
-        returns an executable name.
-
-    """
-
-    if os.name != "nt" and (shell := os.environ.get("SHELL")):
-        return shell
-
-    if fallbacks is None:
-        if os.name != "nt":
-            fallbacks = ["bash", "sh", "/bin/sh"]
-        else:
-            fallbacks = ["pwsh", "powershell"]
-    for fallback in fallbacks:
-        if shutil.which(fallback):
-            return fallback
-    return None
+    return _state().policy.interactive
 
 
 def edit(
@@ -2319,14 +2283,7 @@ def edit(
                 "environment variables contain correct path to an editor executable"
             )
 
-    try:
-        tty_in, tty_out = term.istream.fileno(), term.ostream.fileno()
-        if not isinstance(tty_in, int) or not isinstance(tty_out, int):
-            raise ValueError
-    except (AttributeError, OSError, ValueError):
-        raise UserIoError(
-            "Can't run editor: terminal streams don't have file descriptors"
-        )
+    tty_in, tty_out = _child_descriptors(term, "Can't run editor")
 
     if dedent:
         text = _dedent(text)
@@ -2407,6 +2364,37 @@ def edit(
     return text
 
 
+def detect_editor(fallbacks: list[str] | None = None) -> str | None:
+    """
+    Detect the user's preferred editor.
+
+    This function checks the ``VISUAL`` and ``EDITOR`` environment variables.
+    If they're not set, it checks if any of the fallback editors are available.
+    If none can be found, it returns :data:`None`.
+
+    :param fallbacks:
+        list of fallback editors to try. By default, we try "nano", "vim", "vi",
+        "msedit", "edit", "notepad", "gedit".
+    :returns:
+        on Windows, returns an executable name; on Unix, may return a shell command
+        or an executable name.
+
+    """
+
+    if os.name != "nt":
+        if editor := os.environ.get("VISUAL"):
+            return editor
+        if editor := os.environ.get("EDITOR"):
+            return editor
+
+    if fallbacks is None:
+        fallbacks = ["nano", "vim", "vi", "msedit", "edit", "notepad", "gedit"]
+    for fallback in fallbacks:
+        if shutil.which(fallback):
+            return fallback
+    return None
+
+
 def shell(
     *,
     shell: str | None = None,
@@ -2462,14 +2450,7 @@ def shell(
                 "environment variable contain correct path to a shell executable"
             )
 
-    try:
-        tty_in, tty_out = term.istream.fileno(), term.ostream.fileno()
-        if not isinstance(tty_in, int) or not isinstance(tty_out, int):
-            raise ValueError
-    except (AttributeError, OSError, ValueError):
-        raise UserIoError(
-            "Can't run shell: terminal streams don't have file descriptors"
-        )
+    tty_in, tty_out = _child_descriptors(term, "Can't run shell")
 
     _wait_for_foreground(channel)
 
@@ -2580,6 +2561,36 @@ def shell(
                     os.remove(rcpath)
             except OSError:
                 pass
+
+
+def detect_shell(fallbacks: list[str] | None = None) -> str | None:
+    """
+    Detect the user's preferred shell.
+
+    This function checks the ``SHELL`` environment variable.
+    If it's not set, it checks if any of the fallback shells are available.
+    If none can be found, it returns :data:`None`.
+
+    :param fallbacks:
+        list of fallback shells to try. By default, we try "pwsh" and "powershell"
+        on Windows, and "bash", "sh", "/bin/sh" on Linux/MacOS.
+    :returns:
+        returns an executable name.
+
+    """
+
+    if os.name != "nt" and (shell := os.environ.get("SHELL")):
+        return shell
+
+    if fallbacks is None:
+        if os.name != "nt":
+            fallbacks = ["bash", "sh", "/bin/sh"]
+        else:
+            fallbacks = ["pwsh", "powershell"]
+    for fallback in fallbacks:
+        if shutil.which(fallback):
+            return fallback
+    return None
 
 
 class MessageChannelBase:
@@ -3281,6 +3292,11 @@ class _StdChannel(MessageChannel):
         )
 
 
+def _is_task_terminal(term: yuio.term.Term) -> bool:
+    # Tasks are never drawn in CI.
+    return term.ostream_is_tty and not yuio.term.detect_ci()
+
+
 def _make_std_channels(
     term: yuio.term.InteractiveTerm, task_ostream: _t.TextIO, *, for_stdout: bool
 ) -> tuple[_StdChannel, _StdChannel]:
@@ -3363,7 +3379,7 @@ class SuspendOutput:
 
         """
 
-        return _state().bypass_stderr
+        return _state().stderr_bypass_channel
 
     @property
     def stdout(self) -> MessageChannelBase:
@@ -3372,7 +3388,7 @@ class SuspendOutput:
 
         """
 
-        return _state().bypass_stdout
+        return _state().stdout_bypass_channel
 
     def resume(self):
         """
@@ -4557,6 +4573,8 @@ def wait(
     initial_status: Task.Status = yuio.widget.Task.Status.RUNNING,
     parent: TaskBase | None | yuio.Missing = yuio.MISSING,
 ) -> None: ...
+
+
 @_t.overload
 def wait(
     duration: float | datetime.timedelta,
@@ -4571,6 +4589,8 @@ def wait(
     initial_status: Task.Status = yuio.widget.Task.Status.RUNNING,
     parent: TaskBase | None | yuio.Missing = yuio.MISSING,
 ) -> None: ...
+
+
 def wait(
     duration: float | datetime.timedelta,
     /,
@@ -4661,6 +4681,8 @@ async def async_wait(
     initial_status: Task.Status = yuio.widget.Task.Status.RUNNING,
     parent: TaskBase | None | yuio.Missing = yuio.MISSING,
 ) -> None: ...
+
+
 @_t.overload
 async def async_wait(
     duration: float | datetime.timedelta,
@@ -4675,6 +4697,8 @@ async def async_wait(
     initial_status: Task.Status = yuio.widget.Task.Status.RUNNING,
     parent: TaskBase | None | yuio.Missing = yuio.MISSING,
 ) -> None: ...
+
+
 async def async_wait(
     duration: float | datetime.timedelta,
     /,

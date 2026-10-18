@@ -99,11 +99,10 @@ ask[T](msg: LiteralString, /, *args,
   enums, generic collections, and classes, but not for `Literal`, `Annotated`,
   or union subscripts. Those still work at runtime; add a `# type: ignore` or
   pass the parser via `parser=` (which type checkers do infer).
-- **Neither default falls back to the other.** `default` is the value returned
-  when the run is not interactive. `default_interactive` is the value the
-  prompt offers and `enter` accepts; it is *never* used in a non-interactive
-  run. A call with only `default_interactive` still raises `UserIoError` when
-  the run is not interactive.
+- `default` is the value returned when the run is not interactive; the prompt
+  offers it too. `default_interactive` overrides what the prompt offers and
+  `enter` accepts. It is never used in a non-interactive run, so a call with
+  only `default_interactive` still raises `UserIoError` there.
 - `default_interactive=None` on a non-`Optional` parser auto-wraps it in
   `yuio.parse.Optional` so an empty answer is accepted.
 
@@ -118,8 +117,7 @@ class Level(enum.Enum):
 
 level = yuio.io.ask[Level](
     "Choose a logging level",
-    default_interactive=Level.INFO,  # offered at the prompt
-    default=Level.INFO,              # applied when nobody is watching
+    default=Level.INFO,  # offered at the prompt, applied when nobody is watching
 )
 ```
 
@@ -174,7 +172,6 @@ ok: bool | None = None
 while ok is None:
     answer = yuio.io.ask[bool | t.Literal["shell"]](
         "Proceed with the deployment?",
-        default_interactive=True,
         default=True,
     )
     if answer == "shell":

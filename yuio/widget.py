@@ -1101,7 +1101,7 @@ class RenderContext:
         :param width:
             sets initial value for
             :attr:`ReprContext.width <yuio.string.ReprContext.width>`.
-            If not given, uses the current frame's width; :data:`None` disables
+            If not given, uses the current frame's width. :data:`None` disables
             wrapping.
         :returns:
             a new repr context suitable for rendering colorized strings.
