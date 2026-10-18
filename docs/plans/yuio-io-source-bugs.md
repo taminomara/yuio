@@ -206,3 +206,53 @@ Two related items are deliberately **not** here because the feature does resolve
   - **C.** `B`, but storing the term and theme rather than a callable. Rejected on inspection: a snapshot drifts whenever the default destination is replaced without going through `setup`, which the suite does routinely, and `test_a_later_setup_changes_what_the_next_conversion_renders` is what would catch it.
 - **The publication-ordering hazard is orthogonal.** Any callable closing over `yuio.io`'s globals has to be published as that module's last statement whichever module holds the slot, since it is callable from another thread the moment it lands. Moving the slot would not have prevented the `NameError` the channels work hit, and `test_the_registration_is_the_last_thing_the_module_does` pins the rule independently of where the slot lives.
 - **Priority:** P3. No user-visible symptom; the current shape is correct and pinned. Deferred by the author for a design pass of its own.
+
+### BUG-A12: unexpected behavior when copying configs with files that involve a union with sub-configs
+
+Yuio used to disallow optional nested configs or configs not on top level of a type; i.e.: `field: SubConfig | U | V`, or `field: SubConfig | None`, or `field: list[SubConfig]`. It now defaults to parsing them as JSON, and that makes things weird:
+
+```python
+class C(Config):
+    inner: SubConfig | Literal["skip"] | None
+```
+
+- `inner` will not be copied when calling `copy(config)` or deep-merged when running `update`;
+- `inner` will be parsed as JSON, but it *looks* as if it should be an inner config with the usual semantics.
+
+These are not necessarily bad things, but current API is a bit confusing.
+
+### FEATURE-A13: allow customising keys which contain fields when reading a config from a file
+
+E.g.:
+
+```python
+class C(Config):
+    condition: str | None = field(default=None, config_key="if")
+```
+
+### FEATURE-A14: handle `type T = ...` syntax when deriving parsers
+
+Python's new `type` syntax makes a new type (`typing.TypeAliasType`), and Yuio fails to infer parsers for such types. We need to decide whether to allow falling back to unwrapping them if specific parser is not registered. E.g. should `type T = int` parse as `int` the same way `T: TypeAlias = int` does?
+
+### FEATURE-A15: simpler parser registration
+
+Reduce boilerplate when registering parser for a simple type. Proposed API:
+
+```python
+class Foo:
+    ...
+
+register_type_hint_conversion_for(Foo, lambda ty, origin, args: FooParser())
+```
+
+Need to think about collections and generics:
+
+```python
+class Foo[T]:
+    ...
+
+register_type_hint_conversion_for(
+    # Foo,  # Or Foo[T], or Foo[Any]?
+    ...
+)
+```
