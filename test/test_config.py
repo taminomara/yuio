@@ -1400,9 +1400,8 @@ class TestConfigParser:
         assert parser.get_nargs() == 1
         assert parser.options() is None
         assert not parser.is_secret()
-        assert parser.describe() is None
-        assert parser.describe_or_def() == "<config-parser>"
-        assert parser.describe_many() == "<config-parser>"
+        assert parser.describe().is_discardable()
+        assert str(parser.describe()) == "<config-parser>"
         with pytest.raises(RuntimeError, match=r"unable to parse multiple values"):
             parser.parse_many([])
 

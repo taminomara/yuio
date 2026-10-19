@@ -721,9 +721,8 @@ class TestCommitParser:
         assert parser.get_nargs() == 1
         with pytest.raises(RuntimeError):
             assert parser.parse_many(["HEAD"])
-        assert parser.describe() == "<commit>"
-        assert parser.describe_or_def() == "<commit>"
-        assert parser.describe_many() == "<commit>"
+        assert str(parser.describe()) == "<commit>"
+        assert not parser.describe().is_discardable()
         assert parser.describe_value(repo.show("HEAD")) == "HEAD"
 
     def test_json_schema(self, repo):
@@ -787,9 +786,8 @@ class TestRefParser:
         assert parser.get_nargs() == 1
         with pytest.raises(RuntimeError):
             assert parser.parse_many(["HEAD"])
-        assert parser.describe() == name
-        assert parser.describe_or_def() == name
-        assert parser.describe_many() == name
+        assert str(parser.describe()) == name
+        assert not parser.describe().is_discardable()
         assert parser.describe_value("HEAD") == "HEAD"
 
         completer = parser.completer()

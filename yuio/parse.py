@@ -259,10 +259,6 @@ However, you can still use them in case you need to.
 
     .. automethod:: describe
 
-    .. automethod:: describe_or_def
-
-    .. automethod:: describe_many
-
     .. automethod:: describe_value
 
     .. automethod:: options
@@ -1150,49 +1146,17 @@ class Parser(PartialParser, _t.Generic[T_co]):
         return True
 
     @abc.abstractmethod
-    def describe(self) -> str | None:
+    def describe(self) -> yuio.desc.Desc:
         """
-        Return a human-readable description of an expected input.
+        Describe what the user can type, as a description node.
 
-        Used to describe expected input in widgets.
+        CLI help always uses this node to name an argument. Prompts skip
+        a :meth:`discardable <yuio.desc.Desc.is_discardable>` node,
+        such as a metavar derived from a type name, a secret, or an empty set
+        of choices.
 
         :returns:
-            human-readable description of an expected input. Can return :data:`None`
-            for simple values that don't need a special description.
-
-        """
-
-        raise NotImplementedError()
-
-    @abc.abstractmethod
-    def describe_or_def(self) -> str:
-        """
-        Like :py:meth:`~Parser.describe`, but guaranteed to return something.
-
-        Used to describe expected input in CLI help.
-
-        :returns:
-            human-readable description of an expected input.
-
-        """
-
-        raise NotImplementedError()
-
-    @abc.abstractmethod
-    def describe_many(self) -> str | tuple[str, ...]:
-        """
-        Return a human-readable description of a container element.
-
-        Used to describe expected input in CLI help.
-
-        :returns:
-            human-readable description of expected inputs. If the value is a string,
-            then it describes an individual member of a collection. The the value
-            is a tuple, then each of the tuple's element describes an expected value
-            at the corresponding position.
-        :raises:
-            :class:`RuntimeError` if trying to call this method on a parser
-            that doesn't supports parsing collections of objects.
+            description of an expected input.
 
         """
 
@@ -1461,14 +1425,10 @@ class ValueParser(Parser[T], PartialParser, _t.Generic[T]):
     def check_type(self, value: object, /) -> _t.TypeGuard[T]:
         return isinstance(value, self._value_type)
 
-    def describe(self) -> str | None:
-        return None
-
-    def describe_or_def(self) -> str:
-        return self.describe() or f"<{_to_dash_case(self.__class__.__name__)}>"
-
-    def describe_many(self) -> str | tuple[str, ...]:
-        return self.describe_or_def()
+    def describe(self) -> yuio.desc.Desc:
+        return yuio.desc.Metavar(
+            _to_dash_case(self.__class__.__name__), discardable=True
+        )
 
     def describe_value(self, value: object, /) -> str:
         assert self.assert_type(value)
@@ -1639,14 +1599,8 @@ class MappingParser(WrappingParser[T, Parser[U]], _t.Generic[T, U]):
     def get_nargs(self) -> _t.Literal["+", "*"] | int:
         return self._inner.get_nargs()
 
-    def describe(self) -> str | None:
+    def describe(self) -> yuio.desc.Desc:
         return self._inner.describe()
-
-    def describe_or_def(self) -> str:
-        return self._inner.describe_or_def()
-
-    def describe_many(self) -> str | tuple[str, ...]:
-        return self._inner.describe_many()
 
     def _describe_choices(self) -> str | None:
         options = self.options()
@@ -2275,8 +2229,8 @@ class Bool(ValueParser[bool]):
             raise ParsingError.type_mismatch(value, bool, ctx=ctx)
         return value
 
-    def describe(self) -> str | None:
-        return "{yes|no}"
+    def describe(self) -> yuio.desc.Desc:
+        return yuio.desc.Choice(("yes", "no"))
 
     def describe_value(self, value: object, /) -> str:
         assert self.assert_type(value)
@@ -2417,15 +2371,8 @@ class _EnumBase(WrappingParser[T, U], ValueParser[T], _t.Generic[T, U]):
             ctx=ctx,
         )
 
-    def describe(self) -> str | None:
-        enum_values = tuple(self._value_to_str(e) for e in self._get_items())
-        desc = "|".join(enum_values)
-        if len(enum_values) > 1:
-            desc = f"{{{desc}}}"
-        return desc
-
-    def describe_many(self) -> str | tuple[str, ...]:
-        return self.describe_or_def()
+    def describe(self) -> yuio.desc.Desc:
+        return yuio.desc.Choice(tuple(self._value_to_str(e) for e in self._get_items()))
 
     def describe_value(self, value: object, /) -> str:
         assert self.assert_type(value)
@@ -3112,8 +3059,8 @@ class DateTime(ValueParser[datetime.datetime]):
                 fallback_msg="Can't parse value as `datetime`",
             ) from None
 
-    def describe(self) -> str | None:
-        return "YYYY-MM-DD[ HH:MM:SS]"
+    def describe(self) -> yuio.desc.Desc:
+        return yuio.desc.Text("YYYY-MM-DD[ HH:MM:SS]")
 
     def to_json_schema(
         self, ctx: yuio.json_schema.JsonSchemaContext, /
@@ -3185,8 +3132,8 @@ class Date(ValueParser[datetime.date]):
                 fallback_msg="Can't parse value as `date`",
             ) from None
 
-    def describe(self) -> str | None:
-        return "YYYY-MM-DD"
+    def describe(self) -> yuio.desc.Desc:
+        return yuio.desc.Text("YYYY-MM-DD")
 
     def to_json_schema(
         self, ctx: yuio.json_schema.JsonSchemaContext, /
@@ -3253,8 +3200,8 @@ class Time(ValueParser[datetime.time]):
                 fallback_msg="Can't parse value as `time`",
             ) from None
 
-    def describe(self) -> str | None:
-        return "HH:MM:SS"
+    def describe(self) -> yuio.desc.Desc:
+        return yuio.desc.Text("HH:MM:SS")
 
     def to_json_schema(
         self, ctx: yuio.json_schema.JsonSchemaContext, /
@@ -3400,8 +3347,8 @@ class TimeDelta(ValueParser[datetime.timedelta]):
 
         return timedelta
 
-    def describe(self) -> str | None:
-        return "[+|-]HH:MM:SS"
+    def describe(self) -> yuio.desc.Desc:
+        return yuio.desc.Text("[+|-]HH:MM:SS")
 
     def to_json_schema(
         self, ctx: yuio.json_schema.JsonSchemaContext, /
@@ -3454,14 +3401,8 @@ class Seconds(TimeDelta):
             ) from None
         return datetime.timedelta(seconds=seconds)
 
-    def describe(self) -> str | None:
-        return "<seconds>"
-
-    def describe_or_def(self) -> str:
-        return "<seconds>"
-
-    def describe_many(self) -> str | tuple[str, ...]:
-        return "<seconds>"
+    def describe(self) -> yuio.desc.Desc:
+        return yuio.desc.Metavar("seconds")
 
     def describe_value(self, value: object) -> str:
         assert self.assert_type(value)
@@ -3514,12 +3455,11 @@ class Path(ValueParser[pathlib.Path]):
             raise
         return res
 
-    def describe(self) -> str | None:
+    def describe(self) -> yuio.desc.Desc:
         if self._extensions is not None:
-            desc = "|".join(f"<*{e}>" for e in self._extensions)
-            if len(self._extensions) > 1:
-                desc = f"{{{desc}}}"
-            return desc
+            return yuio.desc.Choice(
+                tuple(yuio.desc.Metavar(f"*{e}") for e in self._extensions)
+            )
         else:
             return super().describe()
 
@@ -3851,14 +3791,10 @@ class CollectionParser(
     def get_nargs(self) -> _t.Literal["+", "*"] | int:
         return "*"
 
-    def describe(self) -> str | None:
-        delimiter = self._delimiter or " "
-        value = self._inner.describe_or_def()
-
-        return f"{value}[{delimiter}{value}[{delimiter}...]]"
-
-    def describe_many(self) -> str | tuple[str, ...]:
-        return self._inner.describe_or_def()
+    def describe(self) -> yuio.desc.Desc:
+        return yuio.desc.List(
+            yuio.desc.Desc.of(self._inner.describe()), self._delimiter
+        )
 
     def describe_value(self, value: object, /) -> str:
         assert self.assert_type(value)
@@ -4459,13 +4395,11 @@ class Tuple(
     def get_nargs(self) -> _t.Literal["+", "*"] | int:
         return len(self._inner)
 
-    def describe(self) -> str | None:
-        delimiter = self._delimiter or " "
-        desc = [parser.describe_or_def() for parser in self._inner]
-        return delimiter.join(desc)
-
-    def describe_many(self) -> str | tuple[str, ...]:
-        return tuple(parser.describe_or_def() for parser in self._inner)
+    def describe(self) -> yuio.desc.Desc:
+        return yuio.desc.Tuple(
+            tuple(yuio.desc.Desc.of(parser.describe()) for parser in self._inner),
+            self._delimiter or " ",
+        )
 
     def describe_value(self, value: object, /) -> str:
         assert self.assert_type(value)
@@ -4892,7 +4826,7 @@ class Union(WrappingParser[T, tuple[Parser[T], ...]], ValueParser[T], _t.Generic
             msgs.append(
                 yuio.string.Format(
                     "  Trying as `%s`:\n%s",
-                    parser.describe_or_def(),
+                    str(parser.describe()),
                     yuio.string.Indent(error, indent=4),
                 )
             )
@@ -4903,23 +4837,13 @@ class Union(WrappingParser[T, tuple[Parser[T], ...]], ValueParser[T], _t.Generic
     def check_type(self, value: object, /) -> _t.TypeGuard[T]:
         return True
 
-    def describe(self) -> str | None:
-        if len(self._inner) > 1:
-
-            def strip_curly_brackets(desc: str):
-                if desc.startswith("{") and desc.endswith("}") and "|" in desc:
-                    s = desc[1:-1]
-                    if "{" not in s and "}" not in s:
-                        return s
-                return desc
-
-            desc = "|".join(
-                strip_curly_brackets(parser.describe_or_def()) for parser in self._inner
-            )
-            desc = f"{{{desc}}}"
+    def describe(self) -> yuio.desc.Desc:
+        if len(self._inner) == 1:
+            return self._inner[0].describe()
         else:
-            desc = "|".join(parser.describe_or_def() for parser in self._inner)
-        return desc
+            return yuio.desc.Choice(
+                tuple(yuio.desc.Desc.of(parser.describe()) for parser in self._inner)
+            )
 
     def describe_value(self, value: object, /) -> str:
         for parser in self._inner:
@@ -4951,9 +4875,7 @@ class Union(WrappingParser[T, tuple[Parser[T], ...]], ValueParser[T], _t.Generic
         completers = []
         for parser in self._inner:
             if completer := parser.completer():
-                d = parser.describe()
-                label = None if d is None else str(yuio.desc.Desc.of(d))
-                completers.append((label, completer))
+                completers.append((str(parser.describe()), completer))
         if not completers:
             return None
         elif len(completers) == 1:
@@ -5582,23 +5504,12 @@ class OneOf(ValidatingParser[T], _t.Generic[T]):
                 yuio.string.JoinRepr.or_(self._allowed_values),
             )
 
-    def describe(self) -> str | None:
-        desc = "|".join(self.describe_value(e) for e in self._allowed_values)
-        if len(desc) < 80:
-            if len(self._allowed_values) > 1:
-                desc = f"{{{desc}}}"
-            return desc
+    def describe(self) -> yuio.desc.Desc:
+        values = tuple(self.describe_value(e) for e in self._allowed_values)
+        if len("|".join(values)) < 80:
+            return yuio.desc.Choice(values)
         else:
             return super().describe()
-
-    def describe_or_def(self) -> str:
-        desc = "|".join(self.describe_value(e) for e in self._allowed_values)
-        if len(desc) < 80:
-            if len(self._allowed_values) > 1:
-                desc = f"{{{desc}}}"
-            return desc
-        else:
-            return super().describe_or_def()
 
     def options(self) -> _t.Collection[yuio.widget.Option[T]] | None:
         return [
@@ -5699,14 +5610,8 @@ class WithMeta(MappingParser[T, T], _t.Generic[T]):
     def check_type(self, value: object, /) -> _t.TypeGuard[T]:
         return True
 
-    def describe(self) -> str | None:
-        return self._desc or self._inner.describe()
-
-    def describe_or_def(self) -> str:
-        return self._desc or self._inner.describe_or_def()
-
-    def describe_many(self) -> str | tuple[str, ...]:
-        return self._desc or self._inner.describe_many()
+    def describe(self) -> yuio.desc.Desc:
+        return yuio.desc.Desc.of(self._desc) if self._desc else self._inner.describe()
 
     def describe_value(self, value: object, /) -> str:
         return self._inner.describe_value(value)

@@ -11,6 +11,7 @@ from fractions import Fraction
 import jsonschema
 import pytest
 
+import yuio.desc
 import yuio.json_schema
 import yuio.parse
 import yuio.secret
@@ -300,9 +301,8 @@ class TestStr:
         assert not parser.is_secret()
         with pytest.raises(RuntimeError):
             assert parser.parse_many(["1", "2", "3"])
-        assert parser.describe() is None
-        assert parser.describe_or_def() == "<str>"
-        assert parser.describe_many() == "<str>"
+        assert parser.describe().is_discardable()
+        assert str(parser.describe()) == "<str>"
         assert parser.describe_value("foo") == "foo"
 
     def test_json_schema(self):
@@ -421,9 +421,8 @@ class TestInt:
         assert not parser.is_secret()
         with pytest.raises(RuntimeError):
             assert parser.parse_many(["1", "2", "3"])
-        assert parser.describe() is None
-        assert parser.describe_or_def() == "<int>"
-        assert parser.describe_many() == "<int>"
+        assert parser.describe().is_discardable()
+        assert str(parser.describe()) == "<int>"
         assert parser.describe_value(10) == "10"
 
     def test_json_schema(self):
@@ -499,9 +498,8 @@ class TestFloat:
         assert not parser.is_secret()
         with pytest.raises(RuntimeError):
             assert parser.parse_many(["1", "2", "3"])
-        assert parser.describe() is None
-        assert parser.describe_or_def() == "<float>"
-        assert parser.describe_many() == "<float>"
+        assert parser.describe().is_discardable()
+        assert str(parser.describe()) == "<float>"
         assert parser.describe_value(10.5) == "10.5"
 
     def test_json_schema(self):
@@ -577,9 +575,7 @@ class TestBool:
         assert not parser.is_secret()
         with pytest.raises(RuntimeError):
             assert parser.parse_many(["1", "2", "3"])
-        assert parser.describe() == "{yes|no}"
-        assert parser.describe_or_def() == "{yes|no}"
-        assert parser.describe_many() == "{yes|no}"
+        assert str(parser.describe()) == "{yes|no}"
         assert parser.describe_value(True) == "yes"
         assert parser.describe_value(False) == "no"
 
@@ -707,9 +703,7 @@ class TestEnum:
         assert not parser.is_secret()
         with pytest.raises(RuntimeError):
             assert parser.parse_many(["1", "2", "3"])
-        assert parser.describe() == "{Cats|Dogs|:3}"
-        assert parser.describe_or_def() == "{Cats|Dogs|:3}"
-        assert parser.describe_many() == "{Cats|Dogs|:3}"
+        assert str(parser.describe()) == "{Cats|Dogs|:3}"
         assert parser.describe_value(self.Cuteness.BLAHAJ) == ":3"
 
     def test_basics_by_name(self):
@@ -719,9 +713,7 @@ class TestEnum:
         assert not parser.is_secret()
         with pytest.raises(RuntimeError):
             assert parser.parse_many(["1", "2", "3"])
-        assert parser.describe() == "{CATS|DOGS|BLAHAJ}"
-        assert parser.describe_or_def() == "{CATS|DOGS|BLAHAJ}"
-        assert parser.describe_many() == "{CATS|DOGS|BLAHAJ}"
+        assert str(parser.describe()) == "{CATS|DOGS|BLAHAJ}"
         assert parser.describe_value(self.Cuteness.BLAHAJ) == "BLAHAJ"
 
     def test_json_schema_by_value(self):
@@ -873,8 +865,7 @@ class TestEnum:
         with pytest.raises(yuio.parse.ParsingError, match=r"Can't parse 10 as Colors"):
             parser.parse_config(10)
 
-        assert parser.describe() == "{RED|GREEN|BLUE}"
-        assert parser.describe_or_def() == "{RED|GREEN|BLUE}"
+        assert str(parser.describe()) == "{RED|GREEN|BLUE}"
         assert parser.describe_value(self.Colors.RED) == "RED"
 
     def test_by_name_magic(self):
@@ -892,8 +883,7 @@ class TestEnum:
         ):
             parser.parse_config(10)
 
-        assert parser.describe() == "{RED|GREEN|BLUE}"
-        assert parser.describe_or_def() == "{RED|GREEN|BLUE}"
+        assert str(parser.describe()) == "{RED|GREEN|BLUE}"
         assert parser.describe_value(self.ColorsByName.RED) == "RED"
 
     def test_to_dash_case(self):
@@ -1051,7 +1041,7 @@ class TestLiteral:
 
     def test_describe(self):
         literal = yuio.parse.Literal("a", "b", "c")
-        assert literal.describe() == "{a|b|c}"
+        assert str(literal.describe()) == "{a|b|c}"
 
     def test_describe_value(self):
         literal = yuio.parse.Literal("a", "b", "c")
@@ -1129,9 +1119,8 @@ class TestDecimal:
         assert not parser.is_secret()
         with pytest.raises(RuntimeError):
             assert parser.parse_many(["1", "2", "3"])
-        assert parser.describe() is None
-        assert parser.describe_or_def() == "<decimal>"
-        assert parser.describe_many() == "<decimal>"
+        assert parser.describe().is_discardable()
+        assert str(parser.describe()) == "<decimal>"
         assert parser.describe_value(Decimal(10)) == "10"
 
     def test_json_schema(self):
@@ -1203,9 +1192,8 @@ class TestFraction:
         assert not parser.is_secret()
         with pytest.raises(RuntimeError):
             assert parser.parse_many(["1", "2", "3"])
-        assert parser.describe() is None
-        assert parser.describe_or_def() == "<fraction>"
-        assert parser.describe_many() == "<fraction>"
+        assert parser.describe().is_discardable()
+        assert str(parser.describe()) == "<fraction>"
         assert parser.describe_value(Fraction(10)) == "10"
 
     def test_json_schema(self):
@@ -1296,9 +1284,8 @@ class TestJson:
         assert not parser.is_secret()
         with pytest.raises(RuntimeError):
             assert parser.parse_many(["1", "2", "3"])
-        assert parser.describe() is None
-        assert parser.describe_or_def() == "<json>"
-        assert parser.describe_many() == "<json>"
+        assert parser.describe().is_discardable()
+        assert str(parser.describe()) == "<json>"
         assert parser.describe_value(dict(a=0)) == "{'a': 0}"
 
     def test_unstructured(self):
@@ -1394,9 +1381,7 @@ class TestDateTime:
         assert not parser.is_secret()
         with pytest.raises(RuntimeError):
             assert parser.parse_many(["1", "2", "3"])
-        assert parser.describe() == "YYYY-MM-DD[ HH:MM:SS]"
-        assert parser.describe_or_def() == "YYYY-MM-DD[ HH:MM:SS]"
-        assert parser.describe_many() == "YYYY-MM-DD[ HH:MM:SS]"
+        assert str(parser.describe()) == "YYYY-MM-DD[ HH:MM:SS]"
         assert (
             parser.describe_value(datetime.datetime(2025, 1, 1))
             == "2025-01-01 00:00:00"
@@ -1489,9 +1474,7 @@ class TestDate:
         assert not parser.is_secret()
         with pytest.raises(RuntimeError):
             assert parser.parse_many(["1", "2", "3"])
-        assert parser.describe() == "YYYY-MM-DD"
-        assert parser.describe_or_def() == "YYYY-MM-DD"
-        assert parser.describe_many() == "YYYY-MM-DD"
+        assert str(parser.describe()) == "YYYY-MM-DD"
         assert parser.describe_value(datetime.date(2025, 1, 1)) == "2025-01-01"
 
     def test_json_schema(self):
@@ -1570,9 +1553,7 @@ class TestTime:
         assert not parser.is_secret()
         with pytest.raises(RuntimeError):
             assert parser.parse_many(["1", "2", "3"])
-        assert parser.describe() == "HH:MM:SS"
-        assert parser.describe_or_def() == "HH:MM:SS"
-        assert parser.describe_many() == "HH:MM:SS"
+        assert str(parser.describe()) == "HH:MM:SS"
         assert parser.describe_value(datetime.time()) == "00:00:00"
 
     def test_json_schema(self):
@@ -1649,9 +1630,7 @@ class TestTimeDelta:
         assert not parser.is_secret()
         with pytest.raises(RuntimeError):
             assert parser.parse_many(["1", "2", "3"])
-        assert parser.describe() == "[+|-]HH:MM:SS"
-        assert parser.describe_or_def() == "[+|-]HH:MM:SS"
-        assert parser.describe_many() == "[+|-]HH:MM:SS"
+        assert str(parser.describe()) == "[+|-]HH:MM:SS"
         assert parser.describe_value(datetime.timedelta(hours=10)) == "10:00:00"
 
     def test_json_schema(self):
@@ -1791,6 +1770,14 @@ class TestTimeDelta:
             )
 
 
+class TestSeconds:
+    def test_basics(self):
+        parser = yuio.parse.Seconds()
+        assert not parser.describe().is_discardable()
+        assert str(parser.describe()) == "<seconds>"
+        assert parser.describe_value(datetime.timedelta(seconds=1.5)) == "1.5"
+
+
 class TestPath:
     def test_basics(self):
         parser = yuio.parse.Path()
@@ -1800,17 +1787,14 @@ class TestPath:
         assert not parser.is_secret()
         with pytest.raises(RuntimeError):
             assert parser.parse_many(["1", "2", "3"])
-        assert parser.describe() is None
-        assert parser.describe_or_def() == "<path>"
-        assert parser.describe_many() == "<path>"
+        assert parser.describe().is_discardable()
+        assert str(parser.describe()) == "<path>"
         assert parser.describe_value(pathlib.Path("/")) == os.path.sep
 
         parser = yuio.parse.Path(extensions=[".toml"])
-        assert parser.describe_or_def() == "<*.toml>"
-        assert parser.describe_or_def() == "<*.toml>"
+        assert str(parser.describe()) == "<*.toml>"
         parser = yuio.parse.Path(extensions=[".toml", ".yaml"])
-        assert parser.describe_or_def() == "{<*.toml>|<*.yaml>}"
-        assert parser.describe_or_def() == "{<*.toml>|<*.yaml>}"
+        assert str(parser.describe()) == "{<*.toml>|<*.yaml>}"
 
     def test_json_schema(self):
         parser = yuio.parse.Path()
@@ -2350,9 +2334,8 @@ class TestMap:
         assert not parser.is_secret()
         with pytest.raises(RuntimeError):
             assert parser.parse_many(["1", "2", "3"])
-        assert parser.describe() is None
-        assert parser.describe_or_def() == "<int>"
-        assert parser.describe_many() == "<int>"
+        assert parser.describe().is_discardable()
+        assert str(parser.describe()) == "<int>"
         assert parser.describe_value(TestMap.Wrapper(10)) == "10"
 
     def test_secret(self):
@@ -2369,9 +2352,7 @@ class TestMap:
         assert parser.get_nargs() == "*"
         assert parser.options() is None
         assert parser.parse_many(["1", "2", "3"]) == TestMap.Wrapper([1, 2, 3])
-        assert parser.describe() == "<int>[ <int>[ ...]]"
-        assert parser.describe_or_def() == "<int>[ <int>[ ...]]"
-        assert parser.describe_many() == "<int>"
+        assert str(parser.describe()) == "<int>[ ...]"
         assert parser.describe_value(TestMap.Wrapper([])) == ""
 
     def test_same_type(self):
@@ -2448,9 +2429,8 @@ class TestApply:
         assert not parser.is_secret()
         with pytest.raises(RuntimeError):
             assert parser.parse_many(["1", "2", "3"])
-        assert parser.describe() is None
-        assert parser.describe_or_def() == "<int>"
-        assert parser.describe_many() == "<int>"
+        assert parser.describe().is_discardable()
+        assert str(parser.describe()) == "<int>"
         assert parser.describe_value(10) == "10"
 
     def test_secret(self):
@@ -2462,9 +2442,7 @@ class TestApply:
         assert parser.supports_parse_many()
         assert parser.get_nargs() == "*"
         assert parser.parse_many(["1", "2", "3"]) == [1, 2, 3]
-        assert parser.describe() == "<int>[ <int>[ ...]]"
-        assert parser.describe_or_def() == "<int>[ <int>[ ...]]"
-        assert parser.describe_many() == "<int>"
+        assert str(parser.describe()) == "<int>[ ...]"
         assert parser.describe_value([]) == ""
 
     def test_json_schema(self):
@@ -2564,9 +2542,7 @@ class TestSimpleCollections:
         assert parser.parse("1 2 3") == ctor([1, 2, 3])
         assert parser.parse_config([1, 2, 3]) == ctor([1, 2, 3])
         assert parser.parse_many(["1", "2", "3"]) == ctor([1, 2, 3])
-        assert parser.describe() == "<int>[ <int>[ ...]]"
-        assert parser.describe_or_def() == "<int>[ <int>[ ...]]"
-        assert parser.describe_many() == "<int>"
+        assert str(parser.describe()) == "<int>[ ...]"
         assert parser.describe_value(ctor([1, 2, 3])) == "1 2 3"
 
         with pytest.raises(yuio.parse.ParsingError, match=r"Expected .*?, got int"):
@@ -2597,9 +2573,7 @@ class TestSimpleCollections:
         assert parser.parse("1, 2, 3") == ctor([1, 2, 3])
         assert parser.parse_config([1, 2, 3]) == ctor([1, 2, 3])
         assert parser.parse_many(["1", "2", "3"]) == ctor([1, 2, 3])
-        assert parser.describe() == "<int>[,<int>[,...]]"
-        assert parser.describe_or_def() == "<int>[,<int>[,...]]"
-        assert parser.describe_many() == "<int>"
+        assert str(parser.describe()) == "<int>[,...]"
         assert parser.describe_value(ctor([1, 2, 3])) == "1,2,3"
 
     def test_partial(self, test_params):
@@ -2706,9 +2680,7 @@ class TestDict:
         assert parser.parse_config({1: "a", 2: "b"}) == {1: "a", 2: "b"}
         assert parser.parse_config([(1, "a"), (2, "b")]) == {1: "a", 2: "b"}
         assert parser.parse_many(["1:a", "2:b"]) == {1: "a", 2: "b"}
-        assert parser.describe() == "<int>:<str>[ <int>:<str>[ ...]]"
-        assert parser.describe_or_def() == "<int>:<str>[ <int>:<str>[ ...]]"
-        assert parser.describe_many() == "<int>:<str>"
+        assert str(parser.describe()) == "<int>:<str>[ ...]"
         assert parser.describe_value({1: "a", 2: "b"}) == "1:a 2:b"
 
         with pytest.raises(
@@ -2726,9 +2698,7 @@ class TestDict:
         assert parser.get_nargs() == "*"
         assert parser.parse("1-a, 2-b") == {1: "a", 2: "b"}
         assert parser.parse_many(["1-a", "2-b"]) == {1: "a", 2: "b"}
-        assert parser.describe() == "<int>-<str>[,<int>-<str>[,...]]"
-        assert parser.describe_or_def() == "<int>-<str>[,<int>-<str>[,...]]"
-        assert parser.describe_many() == "<int>-<str>"
+        assert str(parser.describe()) == "<int>-<str>[,...]"
         assert parser.describe_value({1: "a", 2: "b"}) == "1-a,2-b"
 
     def test_partial(self):
@@ -2804,9 +2774,7 @@ class TestTuple:
         assert parser.options() is None
         assert not parser.is_secret()
         assert parser.parse_many(["1"]) == (1,)
-        assert parser.describe() == "<int>"
-        assert parser.describe_or_def() == "<int>"
-        assert parser.describe_many() == ("<int>",)
+        assert str(parser.describe()) == "<int>"
         assert parser.describe_value((10,)) == "10"
 
         parser = yuio.parse.Tuple(yuio.parse.Int(), yuio.parse.Str())
@@ -2814,9 +2782,7 @@ class TestTuple:
         assert parser.get_nargs() == 2
         assert parser.options() is None
         assert parser.parse_many(["1", "x"]) == (1, "x")
-        assert parser.describe() == "<int> <str>"
-        assert parser.describe_or_def() == "<int> <str>"
-        assert parser.describe_many() == ("<int>", "<str>")
+        assert str(parser.describe()) == "<int> <str>"
         assert parser.describe_value((10, "x")) == "10 x"
 
         parser = yuio.parse.Tuple(yuio.parse.Int(), yuio.parse.Str(), yuio.parse.Bool())
@@ -2824,9 +2790,7 @@ class TestTuple:
         assert parser.get_nargs() == 3
         assert parser.options() is None
         assert parser.parse_many(["1", "x", "no"]) == (1, "x", False)
-        assert parser.describe() == "<int> <str> {yes|no}"
-        assert parser.describe_or_def() == "<int> <str> {yes|no}"
-        assert parser.describe_many() == ("<int>", "<str>", "{yes|no}")
+        assert str(parser.describe()) == "<int> <str> {yes|no}"
         assert parser.describe_value((10, "x", False)) == "10 x no"
 
     def test_secret(self):
@@ -2933,9 +2897,8 @@ class TestOptional:
         assert not parser.is_secret()
         with pytest.raises(RuntimeError):
             assert parser.parse_many(["1", "2", "3"])
-        assert parser.describe() is None
-        assert parser.describe_or_def() == "<int>"
-        assert parser.describe_many() == "<int>"
+        assert parser.describe().is_discardable()
+        assert str(parser.describe()) == "<int>"
         assert parser.describe_value(10) == "10"
         assert parser.describe_value(None) == "<none>"
 
@@ -2958,9 +2921,7 @@ class TestOptional:
         assert parser.supports_parse_many()
         assert parser.get_nargs() == "*"
         assert parser.parse_many(["1", "2", "3"]) == [1, 2, 3]
-        assert parser.describe() == "<int>[ <int>[ ...]]"
-        assert parser.describe_or_def() == "<int>[ <int>[ ...]]"
-        assert parser.describe_many() == "<int>"
+        assert str(parser.describe()) == "<int>[ ...]"
         assert parser.describe_value([]) == ""
         assert parser.describe_value(None) == "<none>"
 
@@ -3022,9 +2983,7 @@ class TestUnion:
         assert parser.get_nargs() == 1
         with pytest.raises(RuntimeError):
             assert parser.parse_many(["1", "2", "3"])
-        assert parser.describe() == "{<int>|<str>}"
-        assert parser.describe_or_def() == "{<int>|<str>}"
-        assert parser.describe_many() == "{<int>|<str>}"
+        assert str(parser.describe()) == "{<int>|<str>}"
         assert parser.describe_value(10) == "10"
 
     def test_secret(self):
@@ -3165,9 +3124,7 @@ class TestWithMeta:
         assert not parser.is_secret()
         with pytest.raises(RuntimeError):
             assert parser.parse_many(["1", "2", "3"])
-        assert parser.describe() == "desc"
-        assert parser.describe_or_def() == "desc"
-        assert parser.describe_many() == "desc"
+        assert str(parser.describe()) == "desc"
         assert parser.describe_value(10) == "10"
 
     def test_secret(self):
@@ -3213,7 +3170,7 @@ class TestWithMeta:
         parser = yuio.parse.from_type_hint(
             _t.Annotated[int, yuio.parse.WithMeta(desc="desc")]
         )
-        assert parser.describe() == "desc"
+        assert str(parser.describe()) == "desc"
 
     def test_from_type_hint_annotated_not_partial(self):
         with pytest.raises(
@@ -3236,9 +3193,8 @@ class TestSecret:
         assert parser.is_secret()
         with pytest.raises(RuntimeError):
             assert parser.parse_many(["1", "2", "3"])
-        assert parser.describe() is None
-        assert parser.describe_or_def() == "<str>"
-        assert parser.describe_many() == "<str>"
+        assert parser.describe().is_discardable()
+        assert str(parser.describe()) == "<str>"
         assert parser.describe_value(10) == "***"
 
     def test_from_type_hint(self):
@@ -3332,6 +3288,104 @@ class TestSecret:
             match=r"^In \$\[1\]:\n  Expected int, got str$",
         ):
             parser.parse_config([10, "xxx", 12])
+
+
+def test_value_parser_default_is_a_discardable_metavar():
+    assert yuio.parse.Str().describe() == yuio.desc.Metavar("str", discardable=True)
+    assert yuio.parse.Int().describe().is_discardable()
+
+
+def test_custom_metavars_are_not_discardable():
+    assert yuio.parse.Seconds().describe() == yuio.desc.Metavar("seconds")
+    assert yuio.parse.WithMeta(
+        yuio.parse.Str(), desc="<commit>"
+    ).describe() == yuio.desc.Metavar("commit")
+    assert yuio.parse.WithMeta(
+        yuio.parse.Str(), desc="HH:MM:SS"
+    ).describe() == yuio.desc.Text("HH:MM:SS")
+
+
+def test_an_empty_label_forwards_to_the_inner_parser():
+    assert yuio.parse.WithMeta(
+        yuio.parse.Int(), desc=""
+    ).describe() == yuio.desc.Metavar("int", discardable=True)
+
+
+def test_short_one_of_is_a_choice():
+    assert yuio.parse.OneOf(
+        yuio.parse.Str(), ["a", "b"]
+    ).describe() == yuio.desc.Choice(("a", "b"))
+    assert (
+        str(
+            yuio.parse.Union(
+                yuio.parse.OneOf(yuio.parse.Str(), ["a", "b"]), yuio.parse.Int()
+            ).describe()
+        )
+        == "{a|b|<int>}"
+    )
+
+
+class _DescribeColor(enum.Enum):
+    RED = "red"
+    GREEN = "green"
+
+
+class _DescribeEmpty(enum.Enum):
+    pass
+
+
+@pytest.mark.parametrize(
+    "parser",
+    [
+        yuio.parse.Str(),
+        yuio.parse.Lower(yuio.parse.Str()),
+        yuio.parse.Upper(yuio.parse.Str()),
+        yuio.parse.CaseFold(yuio.parse.Str()),
+        yuio.parse.Strip(yuio.parse.Str()),
+        yuio.parse.Regex(yuio.parse.Str(), r"^a|b$"),
+        yuio.parse.Int(),
+        yuio.parse.Float(),
+        yuio.parse.Bool(),
+        yuio.parse.Enum(_DescribeColor),
+        yuio.parse.Enum(_DescribeEmpty),
+        yuio.parse.Literal("a", "b"),
+        yuio.parse.Literal(),
+        yuio.parse.Decimal(),
+        yuio.parse.Fraction(),
+        yuio.parse.Json(),
+        yuio.parse.DateTime(),
+        yuio.parse.Date(),
+        yuio.parse.Time(),
+        yuio.parse.TimeDelta(),
+        yuio.parse.Seconds(),
+        yuio.parse.Path(),
+        yuio.parse.Path(extensions=[".toml"]),
+        yuio.parse.Path(extensions=[]),
+        yuio.parse.ExistingPath(),
+        yuio.parse.NonExistentPath(),
+        yuio.parse.File(),
+        yuio.parse.Dir(),
+        yuio.parse.GitRepo(),
+        yuio.parse.Gt(yuio.parse.Int(), 0),
+        yuio.parse.LenBound(yuio.parse.Str(), lower_inclusive=1),
+        yuio.parse.OneOf(yuio.parse.Str(), ["a", "b"]),
+        yuio.parse.OneOf(yuio.parse.Str(), []),
+        yuio.parse.Map(yuio.parse.Int(), lambda x: x),
+        yuio.parse.Apply(yuio.parse.Int(), lambda x: None),
+        yuio.parse.List(yuio.parse.Int()),
+        yuio.parse.Set(yuio.parse.Int()),
+        yuio.parse.FrozenSet(yuio.parse.Int()),
+        yuio.parse.Dict(yuio.parse.Int(), yuio.parse.Str()),
+        yuio.parse.Tuple(yuio.parse.Int(), yuio.parse.Str()),
+        yuio.parse.Optional(yuio.parse.Int()),
+        yuio.parse.Union(yuio.parse.Int(), yuio.parse.Str()),
+        yuio.parse.WithMeta(yuio.parse.Int(), desc="desc"),
+        yuio.parse.WithMeta(yuio.parse.Int(), desc=""),
+        yuio.parse.Secret(yuio.parse.Str()),
+    ],
+)
+def test_describe_is_never_empty(parser):
+    assert str(parser.describe())
 
 
 class TestPostValidateNoStrandedAbstracts:

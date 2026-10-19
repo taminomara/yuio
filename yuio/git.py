@@ -156,6 +156,7 @@ from dataclasses import dataclass
 from datetime import datetime
 
 import yuio.complete
+import yuio.desc
 import yuio.exec
 import yuio.parse
 from yuio.util import dedent as _dedent
@@ -1409,18 +1410,8 @@ T = _t.TypeVar("T")
 
 
 class _RefParserImpl(yuio.parse.Str, _t.Generic[T]):
-    @functools.cached_property
-    def _description(self):
-        return "<" + self.__class__.__name__.removesuffix("Parser").lower() + ">"
-
-    def describe(self) -> str | None:
-        return self._description
-
-    def describe_or_def(self) -> str:
-        return self._description
-
-    def describe_many(self) -> str | tuple[str, ...]:
-        return self._description
+    def describe(self) -> yuio.desc.Desc:
+        return yuio.desc.Metavar(self.__class__.__name__.removesuffix("Parser").lower())
 
 
 class RefParser(_RefParserImpl[Ref]):

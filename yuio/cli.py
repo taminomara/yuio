@@ -1505,7 +1505,7 @@ class ParseOneOption(ParserOption[T], _t.Generic[T]):
             nargs=1,
             allow_no_args=default is not yuio.MISSING and flags is yuio.POSITIONAL,
             required=required,
-            metavar=parser.describe_or_def(),
+            metavar=parser.describe(),
             mutex_group=mutex_group,
             usage=usage,
             help=help,
@@ -1579,7 +1579,7 @@ class ParseManyOption(ParserOption[T], _t.Generic[T]):
             nargs=nargs,
             allow_no_args=allow_no_args,
             required=required,
-            metavar=_many_metavar(parser, nargs),
+            metavar=_element_metavars(parser.describe(), nargs),
             mutex_group=mutex_group,
             usage=usage,
             help=help,
@@ -1633,9 +1633,7 @@ class ParseManyOption(ParserOption[T], _t.Generic[T]):
                 res.append_str("=")
                 res.append_color(ctx.get_color("hl/str:sh-usage"))
                 res.append_str("'")
-                res.append_colorized_str(
-                    ctx.str(yuio.desc.Desc.of(self.parser.describe_or_def()))
-                )
+                res.append_colorized_str(ctx.str(self.parser.describe()))
                 res.append_color(ctx.get_color("hl/str:sh-usage"))
                 res.append_str("'")
                 comment = (
@@ -1694,7 +1692,7 @@ class CollectOption(ParserOption[T], _t.Generic[T]):
             nargs=1,
             allow_no_args=False,
             required=required,
-            metavar=_many_metavar(parser, 1),
+            metavar=_element_metavars(parser.describe(), 1),
             mutex_group=mutex_group,
             usage=usage,
             help=help,
@@ -3300,15 +3298,6 @@ class _HelpFormatter:
             if n_inherited > 0:
                 arg_group.items.append(_InheritedOpts(n_inherited=n_inherited))
             self.nodes.append(arg_group)
-
-
-def _many_metavar(
-    parser: yuio.parse.Parser[_t.Any], nargs: str | int
-) -> yuio.desc.Desc | tuple[yuio.desc.Desc, ...]:
-    many = parser.describe_many()
-    if isinstance(many, str):
-        return _element_metavars(yuio.desc.Desc.of(many), nargs)
-    return tuple(yuio.desc.Desc.of(m) for m in many)
 
 
 def _element_metavars(

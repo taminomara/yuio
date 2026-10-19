@@ -1740,6 +1740,44 @@ class TestHelperFunctions:
     def test_element_metavars(self, desc, nargs, expected):
         assert yuio.cli._element_metavars(desc, nargs) == expected
 
+    @pytest.mark.parametrize(
+        ("parser", "expected"),
+        [
+            (
+                yuio.parse.List(yuio.parse.Int()),
+                yuio.desc.Metavar("int", discardable=True),
+            ),
+            (
+                yuio.parse.Dict(yuio.parse.Str(), yuio.parse.Int()),
+                yuio.desc.Tuple(
+                    (
+                        yuio.desc.Metavar("str", discardable=True),
+                        yuio.desc.Metavar("int", discardable=True),
+                    ),
+                    ":",
+                ),
+            ),
+            (
+                yuio.parse.Tuple(yuio.parse.Int(), yuio.parse.Str()),
+                (
+                    yuio.desc.Metavar("int", discardable=True),
+                    yuio.desc.Metavar("str", discardable=True),
+                ),
+            ),
+            (
+                yuio.parse.WithMeta(
+                    yuio.parse.Tuple(yuio.parse.Int(), yuio.parse.Str()), desc="desc"
+                ),
+                yuio.desc.Text("desc"),
+            ),
+        ],
+    )
+    def test_element_metavars_of_parsers(self, parser, expected):
+        assert (
+            yuio.cli._element_metavars(parser.describe(), parser.get_nargs())
+            == expected
+        )
+
 
 class TestMetavarNodes:
     @pytest.mark.parametrize(
@@ -1800,18 +1838,12 @@ class TestMetavarNodes:
         parts = list(alias[0])
         assert parts[parts.index("'") :] == [
             "'",
+            yuio.string.NO_WRAP_START,
             self.METAVAR_C,
             "<int>",
+            yuio.string.NO_WRAP_END,
             self.PUNCT_C,
-            "[",
-            self.METAVAR_C,
-            ",<int>",
-            self.PUNCT_C,
-            "[",
-            self.METAVAR_C,
-            ",...",
-            self.PUNCT_C,
-            "]]",
+            "[,...]",
             self.STR_C,
             "'",
         ]

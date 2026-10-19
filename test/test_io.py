@@ -4601,8 +4601,8 @@ class TestAskNoColor:
         io_mocker.expect_screen(
             [
                 "> Enter some numbers",
-                "  (<int>[ <int>[    ",
-                "  ...]]):           ",
+                "  (<int>[ ...]):    ",
+                "                    ",
             ],
         )
         io_mocker.expect_istream_readline("123 456\n")
@@ -5159,7 +5159,7 @@ class TestPlainPromptChoices:
             )
 
         assert ostream.getvalue() == (
-            "> Where? ([ [ ...]]) Can't parse 'a', should be\n> Where? ([ [ ...]]) "
+            "> Where? ({}[ ...]) Can't parse 'a', should be\n> Where? ({}[ ...]) "
         )
 
     @pytest.mark.linux
@@ -5320,7 +5320,7 @@ class TestWidgetPromptChoices:
             [
                 "Where?                                  ",
                 ">                                       ",
-                "<str>[ <str>[ ...]] • f1 help           ",
+                "<str>[ ...] • f1 help                   ",
                 "                                        ",
                 "                                        ",
             ],
@@ -5362,7 +5362,7 @@ class TestWidgetPromptChoices:
             [
                 "Where?                                                                ",
                 ">                                                                     ",
-                "{us-east|eu-west|<str>}[ {us-east|eu-west|<str>}[ ...]] • f1 help     ",
+                "{us-east|eu-west|<str>}[ ...] • f1 help                               ",
                 "                                                                      ",
                 "                                                                      ",
             ],
