@@ -4603,8 +4603,9 @@ class TestAskNoColor:
         io_mocker.expect_screen(
             [
                 "> Enter some numbers",
+                "  :                 ",
                 "  <int>[ ...]       ",
-                "> :                 ",
+                ">                   ",
             ],
         )
         io_mocker.expect_istream_readline("123 456\n")
@@ -5305,6 +5306,40 @@ class TestPlainPromptChoices:
             "  }\n"
             "> "
         )
+
+    @pytest.mark.parametrize("width", [40], indirect=True)
+    def test_a_colon_ends_the_question_line_of_a_multiline_hint(
+        self, regions: list[str], answers: io.StringIO, ostream: io.StringIO
+    ):
+        answers.write("region-03\n")
+        answers.seek(0)
+
+        yuio.io.ask("Region", parser=yuio.parse.OneOf(yuio.parse.Str(), regions))
+
+        assert ostream.getvalue() == (
+            "> Region:\n"
+            "  {\n"
+            + "".join(f"    {r} |\n" for r in regions[:-1])
+            + f"    {regions[-1]}\n"
+            "  }\n"
+            "> "
+        )
+
+    @pytest.mark.parametrize("width", [40], indirect=True)
+    def test_a_default_marker_after_a_colon_question_has_no_colon(
+        self, regions: list[str], answers: io.StringIO, ostream: io.StringIO
+    ):
+        answers.write("\n")
+        answers.seek(0)
+
+        yuio.io.ask(
+            "Region",
+            parser=yuio.parse.OneOf(yuio.parse.Str(), regions),
+            default_interactive="region-00",
+        )
+
+        assert ostream.getvalue().startswith("> Region:\n")
+        assert ostream.getvalue().endswith("  }\n> [region-00] ")
 
     @pytest.mark.parametrize("width", [40], indirect=True)
     def test_the_default_marker_follows_a_multiline_hint(

@@ -1859,18 +1859,14 @@ def _ask(
         # Use raw input.
 
         prompt += base_color
-        sep = ": " if needs_colon else " "
-        tail = yuio.string.ColorizedString(base_color)
+        default_marker = yuio.string.ColorizedString(base_color)
         if default_description:
-            tail += "["
-            tail += base_color | ctx.get_color("code")
-            tail += default_description
-            tail += base_color
-            tail += "]"
-            tail += yuio.string.Esc(sep)
-        else:
-            # Starts the final line when the hint goes under the question.
-            tail += yuio.string.Esc(sep.lstrip())
+            default_marker += "["
+            default_marker += base_color | ctx.get_color("code")
+            default_marker += default_description
+            default_marker += base_color
+            default_marker += "]"
+        colon = yuio.string.Esc(":" if needs_colon else "")
         one_line = prompt.copy()
         if input_description:
             one_line += " ("
@@ -1878,13 +1874,16 @@ def _ask(
             one_line += ")"
         if default_description:
             one_line += " "
-            one_line += tail
-        else:
-            one_line += yuio.string.Esc(sep)
+            one_line += default_marker
+        one_line += colon
+        one_line += yuio.string.Esc(" ")
+        decoration, _ = channel._get_indent("question", ctx)
         if (
             hint_node is None
             or ctx.width is None
-            or yuio.string.line_width(str(one_line)) <= ctx.width
+            or yuio.string.ColorizedString(decoration).width
+            + yuio.string.line_width(str(one_line))
+            <= ctx.width
         ):
             prompt = one_line
         else:
@@ -1896,9 +1895,11 @@ def _ask(
             for line in hint.wrap(ctx.width, indent="  "):
                 hint_block += line
                 hint_block += "\n"
-            channel.info(prompt, tag="question")
+            channel.info(prompt + colon, tag="question")
             channel.raw(hint_block)
-            prompt = tail
+            prompt = default_marker
+            if default_description:
+                prompt += yuio.string.Esc(" ")
         if parser.is_secret():
             do_input = _getpass
         else:
