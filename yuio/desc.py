@@ -102,8 +102,8 @@ class Desc(abc.ABC):
 
     def is_discardable(self) -> bool:
         """
-        Whether this node carries no useful information and can be dropped
-        when it's a part of a bigger description.
+        Whether this node carries no useful information. Prompts show no hint
+        for such a node; CLI help still names it.
 
         """
 
@@ -114,8 +114,8 @@ class Desc(abc.ABC):
         """
         Shorten this node so that its plain form fits into ``width`` characters.
 
-        Choices and tuples drop whole values, replacing them with ``…``.
-        A node that fits is returned as is. When even the shortest form
+        Choices and tuples drop whole values, replacing them with ``…``;
+        when the first value alone is too wide, it is shortened too. A node that fits is returned as is. When even the shortest form
         doesn't fit, it is returned anyway.
 
         """
@@ -154,8 +154,8 @@ class Metavar(Desc):
 
     discardable: bool = dataclasses.field(default=False, kw_only=True)
     """
-    Whether this is a generic placeholder that can be dropped
-    from a bigger description.
+    Whether this is a generic placeholder. Prompts show no hint for it;
+    CLI help still names it.
 
     """
 
@@ -288,6 +288,12 @@ class Choice(Desc):
             res = Choice(self.items[:n] + ("…",))
             if len(str(res)) <= width:
                 return res
+        if self.items:
+            first = self.items[0]
+            first = Text(first) if isinstance(first, str) else first
+            first = _truncate_first(first, width - len("{|…}"))
+            if first is not None:
+                return Choice((first, "…"))
         return Choice(("…",))
 
 
@@ -318,9 +324,16 @@ class List(Desc):
         self, ctx: yuio.string.ReprContext, indent: int
     ) -> yuio.string.ColorizedString:
         delimiter = self.delimiter if self.delimiter is not None else " "
+        tail = f"[{delimiter}...]"
         res = yuio.string.ColorizedString()
-        res.append_colorized_str(self.item._render(ctx, indent))
-        _append_punct(res, ctx, f"[{delimiter}...]")
+        if self._breaks(ctx, indent):
+            assert ctx.width is not None
+            # The tail goes on the item's last line, so the item must leave room.
+            with ctx.with_settings(width=ctx.width - len(tail)):
+                res.append_colorized_str(self.item._render(ctx, indent))
+        else:
+            res.append_colorized_str(self.item._render(ctx, indent))
+        _append_punct(res, ctx, tail)
         return res
 
     def truncate(self, width: int, /) -> Desc:
@@ -370,7 +383,20 @@ class Tuple(Desc):
             res = Tuple(self.items[:n] + (Text("…"),), self.delimiter)
             if len(str(res)) <= width:
                 return res
+        if self.items:
+            first = _truncate_first(self.items[0], width - len(self.delimiter) - 1)
+            if first is not None:
+                return Tuple((first, Text("…")), self.delimiter)
         return Tuple((Text("…"),), self.delimiter)
+
+
+def _truncate_first(node: Desc, width: int) -> Desc | None:
+    # `None` when the node can't keep anything besides `…` within `width`.
+    res = node.truncate(width)
+    text = str(res)
+    if text == "…" or len(text) > width:
+        return None
+    return res
 
 
 def _truncate_text(node: Desc, width: int) -> Desc:

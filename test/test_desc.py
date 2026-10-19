@@ -142,7 +142,13 @@ REGIONS = tuple(f"region-{i:02}" for i in range(10))
         (
             Choice((Metavar("region"), "b")),
             8,
-            Choice(("…",)),
+            Choice((Text("<re…"), "…")),
+        ),
+        (Choice(("region", "b")), 7, Choice((Text("re…"), "…"))),
+        (
+            Tuple((Metavar("region"), Metavar("str")), " "),
+            7,
+            Tuple((Text("<reg…"), Text("…")), " "),
         ),
         (
             List(Choice(REGIONS), None),
@@ -177,6 +183,12 @@ def test_truncated_list_renders_the_worked_example():
     assert len(truncated) == 49
 
 
+def test_truncate_shortens_a_first_value_too_wide_to_keep_whole():
+    truncated = str(Choice((List(Choice(REGIONS), None), Metavar("str"))).truncate(50))
+    assert truncated == "{{region-00|region-01|region-02|…}[ ...]|…}"
+    assert len(truncated) <= 50
+
+
 MULTILINE_REGIONS = (
     "{\n" + "".join(f"  {r} |\n" for r in REGIONS[:-1]) + f"  {REGIONS[-1]}\n" + "}"
 )
@@ -192,6 +204,17 @@ def test_multiline_list_appends_its_tail_to_the_last_line(
 ):
     with ctx.with_settings(multiline=True, width=30):
         assert str(ctx.str(List(Choice(REGIONS), None))) == MULTILINE_REGIONS + "[ ...]"
+
+
+def test_multiline_list_breaks_its_item_when_only_the_tail_overflows(
+    ctx: yuio.string.ReprContext,
+):
+    # The item fits in 18 columns, the item with its tail doesn't.
+    with ctx.with_settings(multiline=True, width=18):
+        assert (
+            str(ctx.str(List(Choice(("aaa", "bbb", "ccc")), None)))
+            == "{\n  aaa |\n  bbb |\n  ccc\n}[ ...]"
+        )
 
 
 def test_multiline_choice_that_fits_stays_on_one_line(ctx: yuio.string.ReprContext):

@@ -170,7 +170,11 @@ and run `poe lint` to replace:
   help bar cuts a hint longer than 50 characters by whole values, and a long
   hint at a plain prompt goes under the question, one value per line. Values
   never break across lines in help, and the `--help=all` alias line colors its
-  value by node kind.
+  value by node kind. A `WithMeta` label shaped like `{x|y}` inside a `Union` is
+  no longer brace-stripped, so it renders as `{{x|y}|<str>}`. `Union` completer
+  group labels for type-derived members now read like `<path>` where they were
+  empty. `yuio.cli.Option.metavar` now accepts a `yuio.desc` node as well as a
+  string.
 - 💥 Log records printed by `yuio.io.Handler` go through `yuio.io.stderr`, so a
   `SuspendOutput` pause holds them only when stderr is the terminal.
 - 💥 The terminal section of a `--bug-report` dump lists the color level of each

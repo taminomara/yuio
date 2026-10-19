@@ -2046,8 +2046,11 @@ class _Ask:
         to ask.
     :param input_description:
         description of the expected input, like ``"yes/no"`` for boolean
-        inputs. If not given, the parser describes itself. At a plain line
-        prompt, a parser with a fixed set of values lists all of them instead.
+        inputs. If not given, the parser describes itself; such a hint is
+        omitted when the parser's description is discardable. In the widget's
+        help bar, it is cut at 50 characters by whole values. At a plain line
+        prompt, it goes under the question, one value per line, when it doesn't
+        fit. A string passed here is never truncated.
     :param default_description:
         description of the `default_interactive` value.
     :returns:

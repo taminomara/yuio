@@ -1692,7 +1692,7 @@ class CollectOption(ParserOption[T], _t.Generic[T]):
             nargs=1,
             allow_no_args=False,
             required=required,
-            metavar=_element_metavars(parser.describe(), 1),
+            metavar=_element_metavars(parser.describe(), nargs),
             mutex_group=mutex_group,
             usage=usage,
             help=help,

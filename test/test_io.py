@@ -5321,6 +5321,21 @@ class TestPlainPromptChoices:
             "> "
         )
 
+    @pytest.mark.parametrize("width", [20], indirect=True)
+    def test_a_list_tail_stays_on_the_closing_brace_line(
+        self, answers: io.StringIO, ostream: io.StringIO
+    ):
+        answers.write("aaa\n")
+        answers.seek(0)
+
+        yuio.io.ask(
+            "Where?", parser=yuio.parse.List(yuio.parse.Literal("aaa", "bbb", "ccc"))
+        )
+
+        assert ostream.getvalue() == (
+            "> Where?\n  {\n    aaa |\n    bbb |\n    ccc\n  }[ ...]\n> "
+        )
+
     @pytest.mark.parametrize("width", [40], indirect=True)
     def test_a_colon_ends_the_question_line_of_a_multiline_hint(
         self, regions: list[str], answers: io.StringIO, ostream: io.StringIO

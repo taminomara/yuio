@@ -1856,3 +1856,26 @@ class TestMetavarNodes:
             parser=yuio.parse.WithMeta(yuio.parse.List(yuio.parse.Int()), desc="xs"),
         )
         assert opt.nth_metavar(0) == yuio.desc.Text("xs")
+
+    @pytest.mark.parametrize(
+        ("parser", "expected"),
+        [
+            (
+                yuio.parse.List(yuio.parse.Int()),
+                yuio.desc.Metavar("int", discardable=True),
+            ),
+            (
+                yuio.parse.Dict(yuio.parse.Str(), yuio.parse.Int()),
+                yuio.desc.Tuple(
+                    (
+                        yuio.desc.Metavar("str", discardable=True),
+                        yuio.desc.Metavar("int", discardable=True),
+                    ),
+                    ":",
+                ),
+            ),
+        ],
+    )
+    def test_collect_option_stores_one_element(self, parser, expected):
+        opt = yuio.cli.CollectOption(flags=["--f"], dest="f", parser=parser)
+        assert opt.nth_metavar(0) == expected
