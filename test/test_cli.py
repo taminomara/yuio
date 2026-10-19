@@ -3,6 +3,7 @@ import pytest
 import yuio
 import yuio.cli
 import yuio.config
+import yuio.desc
 import yuio.parse
 import yuio.rst
 
@@ -1655,3 +1656,60 @@ class TestHelperFunctions:
     )
     def test_quote(self, input, expected):
         assert yuio.cli._quote(input) == expected
+
+    @pytest.mark.parametrize(
+        ("desc", "nargs", "expected"),
+        [
+            (
+                yuio.desc.List(yuio.desc.Metavar("int"), None),
+                "+",
+                yuio.desc.Metavar("int"),
+            ),
+            (
+                yuio.desc.List(
+                    yuio.desc.Tuple(
+                        (yuio.desc.Metavar("str"), yuio.desc.Metavar("int")), ":"
+                    ),
+                    " ",
+                ),
+                "+",
+                yuio.desc.Tuple(
+                    (yuio.desc.Metavar("str"), yuio.desc.Metavar("int")), ":"
+                ),
+            ),
+            (
+                yuio.desc.Tuple(
+                    (yuio.desc.Metavar("int"), yuio.desc.Metavar("str")), " "
+                ),
+                2,
+                (yuio.desc.Metavar("int"), yuio.desc.Metavar("str")),
+            ),
+            (
+                yuio.desc.Text("desc"),
+                2,
+                yuio.desc.Text("desc"),
+            ),
+            (
+                yuio.desc.Metavar("secret", discardable=True),
+                "+",
+                yuio.desc.Metavar("secret", discardable=True),
+            ),
+            (
+                yuio.desc.Choice(
+                    (
+                        yuio.desc.List(yuio.desc.Metavar("int"), None),
+                        yuio.desc.Metavar("str"),
+                    )
+                ),
+                "+",
+                yuio.desc.Choice(
+                    (
+                        yuio.desc.List(yuio.desc.Metavar("int"), None),
+                        yuio.desc.Metavar("str"),
+                    )
+                ),
+            ),
+        ],
+    )
+    def test_element_metavars(self, desc, nargs, expected):
+        assert yuio.cli._element_metavars(desc, nargs) == expected

@@ -196,6 +196,7 @@ from dataclasses import dataclass
 
 import yuio
 import yuio.complete
+import yuio.desc
 import yuio.doc
 import yuio.hl
 import yuio.parse
@@ -3312,6 +3313,17 @@ def _format_metavar(metavar: str, ctx: yuio.string.ReprContext):
         is_punctuation = not is_punctuation
 
     return res
+
+
+def _element_metavars(
+    desc: yuio.desc.Desc, nargs: str | int
+) -> yuio.desc.Desc | tuple[yuio.desc.Desc, ...]:
+    if isinstance(nargs, int):
+        if isinstance(desc, yuio.desc.Tuple):
+            return desc.items
+    elif nargs in ("+", "*") and isinstance(desc, yuio.desc.List):
+        return desc.item
+    return desc
 
 
 _ARGS_COLUMN_WIDTH = 26
