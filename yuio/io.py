@@ -455,6 +455,7 @@ from dataclasses import dataclass
 from logging import LogRecord
 
 import yuio.color
+import yuio.desc
 import yuio.hl
 import yuio.parse
 import yuio.string
@@ -1797,15 +1798,19 @@ def _ask(
 
     use_widget = term.can_run_widgets
 
-    if not input_description:
+    hint_node: yuio.desc.Desc | None = None
+    if input_description:
+        hint_node = yuio.desc.Desc.of(input_description)
+    else:
         node = parser.describe()
-        if use_widget:
+        if node.is_discardable():
+            input_description = None
+        elif use_widget:
             # Capped so the help bar keeps room for its other entries.
-            input_description = (
-                None if node.is_discardable() else str(node.truncate(50))
-            )
+            input_description = str(node.truncate(50))
         else:
-            input_description = None if node.is_discardable() else str(node)
+            hint_node = node
+            input_description = str(node)
 
     if default_interactive is not yuio.MISSING and default_description is None:
         default_description = _describe_value(parser, default_interactive)
@@ -1854,17 +1859,46 @@ def _ask(
         # Use raw input.
 
         prompt += base_color
-        if input_description:
-            prompt += " ("
-            prompt += input_description
-            prompt += ")"
+        sep = ": " if needs_colon else " "
+        tail = yuio.string.ColorizedString(base_color)
         if default_description:
-            prompt += " ["
-            prompt += base_color | ctx.get_color("code")
-            prompt += default_description
-            prompt += base_color
-            prompt += "]"
-        prompt += yuio.string.Esc(": " if needs_colon else " ")
+            tail += "["
+            tail += base_color | ctx.get_color("code")
+            tail += default_description
+            tail += base_color
+            tail += "]"
+            tail += yuio.string.Esc(sep)
+        else:
+            # Starts the final line when the hint goes under the question.
+            tail += yuio.string.Esc(sep.lstrip())
+        one_line = prompt.copy()
+        if input_description:
+            one_line += " ("
+            one_line += input_description
+            one_line += ")"
+        if default_description:
+            one_line += " "
+            one_line += tail
+        else:
+            one_line += yuio.string.Esc(sep)
+        if (
+            hint_node is None
+            or ctx.width is None
+            or yuio.string.line_width(str(one_line)) <= ctx.width
+        ):
+            prompt = one_line
+        else:
+            with ctx.with_settings(multiline=True, width=ctx.width - 2):
+                hint = ctx.str(
+                    yuio.string.WithBaseColor(hint_node, base_color=base_color)
+                )
+            hint_block = yuio.string.ColorizedString()
+            for line in hint.wrap(ctx.width, indent="  "):
+                hint_block += line
+                hint_block += "\n"
+            channel.info(prompt, tag="question")
+            channel.raw(hint_block)
+            prompt = tail
         if parser.is_secret():
             do_input = _getpass
         else:

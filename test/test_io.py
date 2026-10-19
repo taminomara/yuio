@@ -4550,21 +4550,22 @@ class TestAskNoColor:
     def test_parser(self, io_mocker: IOMocker):
         io_mocker.expect_screen(
             [
-                "> Are you there? (  ",
-                "  {yes|no})         ",
+                "> Are you there?    ",
+                "  {yes|no}          ",
+                ">                   ",
             ],
         )
         io_mocker.expect_istream_readline("what?\n")
         io_mocker.expect_screen(
             [
-                "> Are you there? (  ",
-                "  {yes|no}) what?   ",
+                "> Are you there?    ",
+                "  {yes|no}          ",
+                "> what?             ",
                 "Can't parse 'what?' ",
                 "as bool, should be  ",
                 "yes, no, true, or   ",
                 "false               ",
-                "> Are you there? (  ",
-                "  {yes|no})         ",
+                ">                   ",
             ],
         )
         io_mocker.expect_istream_readline("y\n")
@@ -4575,21 +4576,22 @@ class TestAskNoColor:
     def test_parser_hint(self, io_mocker: IOMocker):
         io_mocker.expect_screen(
             [
-                "> Are you there? (  ",
-                "  {yes|no})         ",
+                "> Are you there?    ",
+                "  {yes|no}          ",
+                ">                   ",
             ],
         )
         io_mocker.expect_istream_readline("what?\n")
         io_mocker.expect_screen(
             [
-                "> Are you there? (  ",
-                "  {yes|no}) what?   ",
+                "> Are you there?    ",
+                "  {yes|no}          ",
+                "> what?             ",
                 "Can't parse 'what?' ",
                 "as bool, should be  ",
                 "yes, no, true, or   ",
                 "false               ",
-                "> Are you there? (  ",
-                "  {yes|no})         ",
+                ">                   ",
             ],
         )
         io_mocker.expect_istream_readline("y\n")
@@ -4601,8 +4603,8 @@ class TestAskNoColor:
         io_mocker.expect_screen(
             [
                 "> Enter some numbers",
-                "  (<int>[ ...]):    ",
-                "                    ",
+                "  <int>[ ...]       ",
+                "> :                 ",
             ],
         )
         io_mocker.expect_istream_readline("123 456\n")
@@ -4978,8 +4980,18 @@ class TestPromptStyleLadder:
 
 class TestPlainPromptChoices:
     @pytest.fixture
-    def term(self, ostream: io.StringIO, istream: _t.TextIO) -> yuio.term.Term:
-        return make_term(ostream, istream, color_support=yuio.term.ColorSupport.NONE)
+    def term(
+        self,
+        ostream: io.StringIO,
+        istream: _t.TextIO,
+        request: pytest.FixtureRequest,
+    ) -> yuio.term.Term:
+        return make_term(
+            ostream,
+            istream,
+            color_support=yuio.term.ColorSupport.NONE,
+            **getattr(request, "param", {}),
+        )
 
     @pytest.fixture
     def width(self, request: pytest.FixtureRequest) -> int:
@@ -5277,7 +5289,7 @@ class TestPlainPromptChoices:
         )
 
     @pytest.mark.parametrize("width", [40], indirect=True)
-    def test_a_listing_wider_than_the_terminal_wraps(
+    def test_a_listing_wider_than_the_terminal_goes_under_the_question(
         self, regions: list[str], answers: io.StringIO, ostream: io.StringIO
     ):
         answers.write("region-03\n")
@@ -5286,11 +5298,44 @@ class TestPlainPromptChoices:
         yuio.io.ask("Where?", parser=yuio.parse.OneOf(yuio.parse.Str(), regions))
 
         assert ostream.getvalue() == (
-            "> Where? (\n"
-            "  {region-00|region-01|region-02|region-\n"
-            "  03|region-04|region-05|region-06|regio\n"
-            "  n-07|region-08|region-09}) "
+            "> Where?\n"
+            "  {\n"
+            + "".join(f"    {r} |\n" for r in regions[:-1])
+            + f"    {regions[-1]}\n"
+            "  }\n"
+            "> "
         )
+
+    @pytest.mark.parametrize("width", [40], indirect=True)
+    def test_the_default_marker_follows_a_multiline_hint(
+        self, regions: list[str], answers: io.StringIO, ostream: io.StringIO
+    ):
+        answers.write("\n")
+        answers.seek(0)
+
+        assert (
+            yuio.io.ask(
+                "Where?",
+                parser=yuio.parse.OneOf(yuio.parse.Str(), regions),
+                default_interactive="region-00",
+            )
+            == "region-00"
+        )
+
+        assert ostream.getvalue().endswith("  }\n> [region-00] ")
+
+    @pytest.mark.parametrize("width", [40], indirect=True)
+    @pytest.mark.parametrize("term", [{"ostream_is_tty": False}], indirect=True)
+    def test_an_unknown_width_keeps_the_hint_inline(
+        self, regions: list[str], answers: io.StringIO, ostream: io.StringIO
+    ):
+        # A non-tty output has no width.
+        answers.write("region-03\n")
+        answers.seek(0)
+
+        yuio.io.ask("Where?", parser=yuio.parse.OneOf(yuio.parse.Str(), regions))
+
+        assert ostream.getvalue().startswith("> Where? ({region-00|")
 
 
 class TestWidgetPromptChoices:
