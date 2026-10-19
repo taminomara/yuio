@@ -828,11 +828,12 @@ class Option(abc.ABC, _t.Generic[T_cov]):
 
     """
 
-    metavar: str | tuple[str, ...]
+    metavar: str | yuio.desc.Desc | tuple[str | yuio.desc.Desc, ...]
     """
     Option's meta variable, used for displaying help messages.
 
-    If :attr:`~Option.nargs` is an integer, this can be a tuple of strings,
+    Strings are converted to description nodes with :meth:`yuio.desc.Desc.of`.
+    If :attr:`~Option.nargs` is an integer, this can be a tuple of metavars,
     one for each argument. If :attr:`~Option.nargs` is zero, this can be an empty
     tuple.
 
@@ -1050,12 +1051,12 @@ class Option(abc.ABC, _t.Generic[T_cov]):
         if self.nargs == "+":
             if self.allow_no_args:
                 res.append_str("[")
-            res.append_colorized_str(_format_metavar(self.nth_metavar(0), ctx))
+            res.append_colorized_str(ctx.str(self.nth_metavar(0)))
             if self.allow_no_args:
                 res.append_str(" ...]")
             else:
                 res.append_str(" [")
-                res.append_colorized_str(_format_metavar(self.nth_metavar(0), ctx))
+                res.append_colorized_str(ctx.str(self.nth_metavar(0)))
                 res.append_str(" ...]")
         elif isinstance(self.nargs, int) and self.nargs:
             if self.allow_no_args:
@@ -1064,7 +1065,7 @@ class Option(abc.ABC, _t.Generic[T_cov]):
             for i in range(self.nargs):
                 if sep:
                     res.append_str(" ")
-                res.append_colorized_str(_format_metavar(self.nth_metavar(i), ctx))
+                res.append_colorized_str(ctx.str(self.nth_metavar(i)))
                 sep = True
             if self.allow_no_args:
                 res.append_str("]")
@@ -1170,21 +1171,19 @@ class Option(abc.ABC, _t.Generic[T_cov]):
     def get_completer(self) -> tuple[yuio.complete.Completer | None, bool]:
         return None, False
 
-    def nth_metavar(self, n: int) -> str:
+    def nth_metavar(self, n: int) -> yuio.desc.Desc:
         """
         Get metavar for n-th argument for this option.
 
         """
 
         if not self.metavar:
-            return "<argument>"
+            return yuio.desc.Metavar("argument")
         if isinstance(self.metavar, tuple):
-            if n >= len(self.metavar):
-                return self.metavar[-1]
-            else:
-                return self.metavar[n]
+            metavar = self.metavar[min(n, len(self.metavar) - 1)]
         else:
-            return self.metavar
+            metavar = self.metavar
+        return yuio.desc.Desc.of(metavar)
 
 
 @dataclass(eq=False, kw_only=True)
@@ -1580,7 +1579,7 @@ class ParseManyOption(ParserOption[T], _t.Generic[T]):
             nargs=nargs,
             allow_no_args=allow_no_args,
             required=required,
-            metavar=parser.describe_many(),
+            metavar=_many_metavar(parser, nargs),
             mutex_group=mutex_group,
             usage=usage,
             help=help,
@@ -1634,7 +1633,10 @@ class ParseManyOption(ParserOption[T], _t.Generic[T]):
                 res.append_str("=")
                 res.append_color(ctx.get_color("hl/str:sh-usage"))
                 res.append_str("'")
-                res.append_str(self.parser.describe_or_def())
+                res.append_colorized_str(
+                    ctx.str(yuio.desc.Desc.of(self.parser.describe_or_def()))
+                )
+                res.append_color(ctx.get_color("hl/str:sh-usage"))
                 res.append_str("'")
                 comment = (
                     "can be given as a single argument with delimiter-separated list."
@@ -1692,7 +1694,7 @@ class CollectOption(ParserOption[T], _t.Generic[T]):
             nargs=1,
             allow_no_args=False,
             required=required,
-            metavar=parser.describe_many(),
+            metavar=_many_metavar(parser, 1),
             mutex_group=mutex_group,
             usage=usage,
             help=help,
@@ -2536,7 +2538,7 @@ class _BoundOption:
     def allow_abbrev(self):
         return self.wrapped.allow_abbrev
 
-    def nth_metavar(self, n: int) -> str:
+    def nth_metavar(self, n: int) -> yuio.desc.Desc:
         return self.wrapped.nth_metavar(n)
 
 
@@ -2886,7 +2888,7 @@ class CliParser(_t.Generic[NamespaceT]):
             arg,
             index=self._current_index,
             pos=pos,
-            metavar=opt.nth_metavar(0),
+            metavar=str(opt.nth_metavar(0)),
             flag=flag,
         )
 
@@ -2902,7 +2904,7 @@ class CliParser(_t.Generic[NamespaceT]):
                     arg,
                     index=self._current_index,
                     pos=0,
-                    metavar=opt.nth_metavar(len(self._current_flag_args)),
+                    metavar=str(opt.nth_metavar(len(self._current_flag_args))),
                     flag=flag,
                 )
             )
@@ -2925,8 +2927,10 @@ class CliParser(_t.Generic[NamespaceT]):
                     arg,
                     index=self._current_index,
                     pos=0,
-                    metavar=current_positional.nth_metavar(
-                        len(self._current_positional_args)
+                    metavar=str(
+                        current_positional.nth_metavar(
+                            len(self._current_positional_args)
+                        )
                     ),
                     flag=None,
                 )
@@ -2997,12 +3001,12 @@ class CliParser(_t.Generic[NamespaceT]):
             if seen := self._seen_mutex_groups.get(opt.mutex_group):
                 raise ArgumentError(
                     "Flag <c msg/text:code/sh-usage hl/flag:sh-usage>%s</c> can't be given together with flag <c msg/text:code/sh-usage hl/flag:sh-usage>%s</c>",
-                    flag or self._make_flag(opt.nth_metavar(0)),
+                    flag or self._make_flag(str(opt.nth_metavar(0))),
                     seen[1],
                 )
             self._seen_mutex_groups[opt.mutex_group] = (
                 opt,
-                flag or self._make_flag(opt.nth_metavar(0)),
+                flag or self._make_flag(str(opt.nth_metavar(0))),
             )
 
         if isinstance(arguments, list):
@@ -3067,7 +3071,7 @@ def _check_nargs(opt: _BoundOption, flag: Flag | None, args: list[Argument]):
                 if opt.flags is yuio.POSITIONAL:
                     raise ArgumentError(
                         "Missing required positional <c msg/text:code/sh-usage hl/flag:sh-usage>%s</c>",
-                        opt.nth_metavar(0),
+                        str(opt.nth_metavar(0)),
                         flag=flag,
                         option=opt.wrapped,
                     )
@@ -3084,7 +3088,7 @@ def _check_nargs(opt: _BoundOption, flag: Flag | None, args: list[Argument]):
                     "Missing required positional%s %s",
                     s,
                     yuio.string.JoinStr(
-                        [opt.nth_metavar(i) for i in range(len(args), n)],
+                        [str(opt.nth_metavar(i)) for i in range(len(args), n)],
                         color="msg/text:code/sh-usage hl/flag:sh-usage",
                     ),
                     flag=flag,
@@ -3298,21 +3302,13 @@ class _HelpFormatter:
             self.nodes.append(arg_group)
 
 
-def _format_metavar(metavar: str, ctx: yuio.string.ReprContext):
-    punct_color = ctx.get_color("hl/punct:sh-usage")
-    metavar_color = ctx.get_color("hl/metavar:sh-usage")
-
-    res = _ColorizedString()
-    is_punctuation = False
-    for part in re.split(r"((?:[{}()[\]\\;!&|]|\s)+)", metavar):
-        if is_punctuation:
-            res.append_color(punct_color)
-        else:
-            res.append_color(metavar_color)
-        res.append_str(part)
-        is_punctuation = not is_punctuation
-
-    return res
+def _many_metavar(
+    parser: yuio.parse.Parser[_t.Any], nargs: str | int
+) -> yuio.desc.Desc | tuple[yuio.desc.Desc, ...]:
+    many = parser.describe_many()
+    if isinstance(many, str):
+        return _element_metavars(yuio.desc.Desc.of(many), nargs)
+    return tuple(yuio.desc.Desc.of(m) for m in many)
 
 
 def _element_metavars(
@@ -3538,7 +3534,7 @@ class _CliFormatter(yuio.doc.Formatter):  # type: ignore
                 res.append_color(self.punct_color)
                 res.append_str("[")
             res.append_colorized_str(
-                _format_metavar(node.cmd.metavar, self.ctx).with_base_color(
+                self.ctx.str(yuio.desc.Desc.of(node.cmd.metavar)).with_base_color(
                     self.base_color
                 )
             )
@@ -3590,9 +3586,7 @@ class _CliFormatter(yuio.doc.Formatter):  # type: ignore
             self._format(help)
 
     def _format_HelpArg(self, node: _HelpArg):
-        lead = _format_metavar(node.arg.nth_metavar(0), self.ctx).with_base_color(
-            self.base_color
-        )
+        lead = self.ctx.str(node.arg.nth_metavar(0)).with_base_color(self.base_color)
 
         help = _parse_option_help(node.arg, self.parser, self.ctx, all=self.all)
 

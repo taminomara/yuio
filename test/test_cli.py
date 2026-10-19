@@ -2,10 +2,12 @@ import pytest
 
 import yuio
 import yuio.cli
+import yuio.color
 import yuio.config
 import yuio.desc
 import yuio.parse
 import yuio.rst
+import yuio.string
 
 from typing import TYPE_CHECKING
 
@@ -1709,7 +1711,70 @@ class TestHelperFunctions:
                     )
                 ),
             ),
+            (
+                yuio.desc.List(yuio.desc.Metavar("int"), None),
+                "*",
+                yuio.desc.Metavar("int"),
+            ),
+            (
+                yuio.desc.List(yuio.desc.Metavar("int"), None),
+                2,
+                yuio.desc.List(yuio.desc.Metavar("int"), None),
+            ),
+            (
+                yuio.desc.Tuple(
+                    (yuio.desc.Metavar("int"), yuio.desc.Metavar("str")), " "
+                ),
+                "+",
+                yuio.desc.Tuple(
+                    (yuio.desc.Metavar("int"), yuio.desc.Metavar("str")), " "
+                ),
+            ),
+            (
+                yuio.desc.List(yuio.desc.Metavar("int"), None),
+                "?",
+                yuio.desc.List(yuio.desc.Metavar("int"), None),
+            ),
         ],
     )
     def test_element_metavars(self, desc, nargs, expected):
         assert yuio.cli._element_metavars(desc, nargs) == expected
+
+
+class TestMetavarNodes:
+    @pytest.mark.parametrize(
+        ("metavar", "n", "expected"),
+        [
+            ("", 0, yuio.desc.Metavar("argument")),
+            ((), 0, yuio.desc.Metavar("argument")),
+            (("", "<x>"), 1, yuio.desc.Metavar("x")),
+            (("", "<x>"), 0, yuio.desc.Text("")),
+            ("<n>", 0, yuio.desc.Metavar("n")),
+            (yuio.desc.Text(""), 0, yuio.desc.Text("")),
+            (("<a>", "<b>"), 5, yuio.desc.Metavar("b")),
+        ],
+    )
+    def test_nth_metavar_wraps_and_clamps(self, metavar, n, expected):
+        opt = int_option()
+        opt.metavar = metavar
+        assert opt.nth_metavar(n) == expected
+
+    LEGACY_PARTS = [yuio.color.Color.NONE, "<a>", " ", "<b>"]
+
+    def test_a_string_metavar_renders_as_the_legacy_colorizer_did(self):
+        ctx = yuio.string.ReprContext.make_dummy()
+        opt = int_option()
+        opt.metavar = "<a> <b>"
+        parts = list(opt.format_metavar(ctx))
+        assert "".join(p for p in parts if isinstance(p, str)) == " <a> <b>"
+        assert yuio.string.NO_WRAP_START not in parts
+        legacy = self.LEGACY_PARTS
+        assert parts[parts.index("<a>") :] == legacy[legacy.index("<a>") :]
+
+    def test_many_valued_option_stores_a_node(self):
+        opt = yuio.cli.ParseManyOption(
+            flags=["--xs"],
+            dest="xs",
+            parser=yuio.parse.WithMeta(yuio.parse.List(yuio.parse.Int()), desc="xs"),
+        )
+        assert isinstance(opt.nth_metavar(0), yuio.desc.Desc)

@@ -84,6 +84,7 @@ import sys
 from dataclasses import dataclass
 
 import yuio
+import yuio.desc
 import yuio.string
 from yuio.util import commonprefix as _commonprefix
 
@@ -1157,7 +1158,7 @@ class _OptionSerializer(_CustomCompleterRegistrar):
         flags: list[str],
         path: str,
         nargs: str | int,
-        metavar: str | tuple[str, ...],
+        metavar: str | yuio.desc.Desc | tuple[str | yuio.desc.Desc, ...],
         help: str | yuio.Disabled,
     ):
         super().__init__()
@@ -1367,7 +1368,7 @@ class _ProgramSerializer:
         self,
         flags: list[str] | yuio.Positional,
         nargs: str | int,
-        metavar: str | tuple[str, ...],
+        metavar: str | yuio.desc.Desc | tuple[str | yuio.desc.Desc, ...],
         help: str | yuio.Disabled,
         completer: Completer | None,
         is_many: bool,
@@ -1385,7 +1386,7 @@ class _ProgramSerializer:
         self,
         flags: list[str],
         nargs: str | int,
-        metavar: str | tuple[str, ...],
+        metavar: str | yuio.desc.Desc | tuple[str | yuio.desc.Desc, ...],
         help: str | yuio.Disabled,
         model: _OptionSerializer.Model,
     ):
