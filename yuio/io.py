@@ -1556,15 +1556,6 @@ def _describe_value(parser: yuio.parse.Parser[_t.Any], value: _t.Any) -> str:
         return str(value)
 
 
-def _try_describe_choices(parser: yuio.parse.Parser[_t.Any]) -> str | None:
-    # Listing choices runs caller code (`Map` callbacks); a failure there
-    # drops the listing instead of crashing.
-    try:
-        return parser._describe_choices()
-    except Exception:
-        return None
-
-
 def _report_skipped_question(
     channel: MessageChannelBase,
     msg: str,
@@ -1814,9 +1805,7 @@ def _ask(
                 None if node.is_discardable() else str(node.truncate(50))
             )
         else:
-            hint = None if node.is_discardable() else str(node)
-            # A plain prompt has no widget to show the choices in.
-            input_description = _try_describe_choices(parser) or hint
+            input_description = None if node.is_discardable() else str(node)
 
     if default_interactive is not yuio.MISSING and default_description is None:
         default_description = _describe_value(parser, default_interactive)

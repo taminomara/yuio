@@ -5200,7 +5200,7 @@ class TestPlainPromptChoices:
 
         assert ostream.getvalue() == "Warning: Password input may be echoed.\n> Where? "
 
-    def test_a_metavar_on_the_parser_does_not_hide_its_choices(
+    def test_a_label_replaces_the_listing_at_a_plain_prompt(
         self, answers: io.StringIO, ostream: io.StringIO
     ):
         answers.write("eu-west\n")
@@ -5216,9 +5216,9 @@ class TestPlainPromptChoices:
             == "eu-west"
         )
 
-        assert ostream.getvalue() == "> Where? ({us-east|eu-west}) "
+        assert ostream.getvalue() == "> Where? (a region) "
 
-    def test_a_failing_value_mapping_falls_back_to_the_description(
+    def test_a_failing_value_mapping_still_describes(
         self, answers: io.StringIO, ostream: io.StringIO
     ):
 
@@ -5241,34 +5241,6 @@ class TestPlainPromptChoices:
         )
 
         assert ostream.getvalue() == "> Where? ({us-east|eu-west}) "
-
-    def test_the_listing_spells_an_option_the_way_the_widget_draws_it(
-        self, answers: io.StringIO, ostream: io.StringIO
-    ):
-
-        class Zones(yuio.parse.Str):
-            def options(self) -> _t.Collection[yuio.widget.Option[str]] | None:
-                return [
-                    yuio.widget.Option(
-                        "us-east",
-                        "us-east",
-                        display_text_prefix="aws:",
-                        display_text_suffix="/1a",
-                    ),
-                    yuio.widget.Option(
-                        "eu-west",
-                        "eu-west",
-                        display_text_prefix="aws:",
-                        display_text_suffix="/1b",
-                    ),
-                ]
-
-        answers.write("us-east\n")
-        answers.seek(0)
-
-        assert yuio.io.ask("Where?", parser=Zones()) == "us-east"
-
-        assert ostream.getvalue() == "> Where? ({aws:us-east/1a|aws:eu-west/1b}) "
 
     def test_a_caller_supplied_description_replaces_the_listing(
         self, regions: list[str], answers: io.StringIO, ostream: io.StringIO
