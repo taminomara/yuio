@@ -482,6 +482,7 @@ from copy import copy as _copy
 import yuio
 import yuio.color
 import yuio.complete
+import yuio.desc
 import yuio.json_schema
 import yuio.string
 import yuio.widget
@@ -4950,7 +4951,9 @@ class Union(WrappingParser[T, tuple[Parser[T], ...]], ValueParser[T], _t.Generic
         completers = []
         for parser in self._inner:
             if completer := parser.completer():
-                completers.append((parser.describe(), completer))
+                d = parser.describe()
+                label = None if d is None else str(yuio.desc.Desc.of(d))
+                completers.append((label, completer))
         if not completers:
             return None
         elif len(completers) == 1:

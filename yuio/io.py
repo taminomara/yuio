@@ -455,6 +455,7 @@ from dataclasses import dataclass
 from logging import LogRecord
 
 import yuio.color
+import yuio.desc
 import yuio.hl
 import yuio.parse
 import yuio.string
@@ -1808,10 +1809,11 @@ def _ask(
 
     if not input_description:
         if use_widget:
-            input_description = parser.describe()
+            hint = parser.describe()
         else:
             # A plain prompt has no widget to show the choices in.
-            input_description = _try_describe_choices(parser) or parser.describe()
+            hint = _try_describe_choices(parser) or parser.describe()
+        input_description = None if not hint else str(yuio.desc.Desc.of(hint))
 
     if default_interactive is not yuio.MISSING and default_description is None:
         default_description = _describe_value(parser, default_interactive)
