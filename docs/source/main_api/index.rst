@@ -29,6 +29,9 @@ The primary interface.
    secret
       Working with sensitive data.
 
+   desc
+      Describing expected parser input.
+
    dbg
       Automated environment collection for bug reports.
 
