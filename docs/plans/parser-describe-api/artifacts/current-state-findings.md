@@ -75,7 +75,7 @@ Line numbers refer to the working tree at commit `b5e2b75` on branch `feat/term-
   `options`, so `Map`, `Apply`, `Optional`, `Secret`, and `WithMeta` each restate those two.
 - **Raised by:** structural-analyst S1, S2.
 - **Confidence:** Verified.
-- **Bears on:** S-1, S-2, S-3, D-1, D-2.
+- **Bears on:** S-9, S-10; D-1, D-2
 
 ### C-2: `describe`, `describe_or_def`, and `describe_many` carry one value for every leaf; only composites separate them
 
@@ -109,7 +109,7 @@ Line numbers refer to the working tree at commit `b5e2b75` on branch `feat/term-
   `('<int>', '<str>')`.
 - **Raised by:** structural-analyst S1, S7; behavioral-analyst measured-outputs table.
 - **Confidence:** Verified.
-- **Bears on:** S-1, S-2, D-1.
+- **Bears on:** S-6, S-9; D-2, D-8
 
 ### C-3: `OneOf` writes its description body twice with an 80-character cutoff, and the two fallbacks differ
 
@@ -142,7 +142,7 @@ Line numbers refer to the working tree at commit `b5e2b75` on branch `feat/term-
   `<str>`, while `_describe_choices()` returns the full list. `Enum` and `Literal` have no cutoff.
 - **Raised by:** structural-analyst S1; behavioral-analyst B4.
 - **Confidence:** Verified.
-- **Bears on:** S-1, S-5, D-1, D-4.
+- **Bears on:** S-2; D-4
 
 ### C-4: The "join with `|`, wrap in braces when more than one" rule is written five times, and `Union` parses it back
 
@@ -163,7 +163,7 @@ Line numbers refer to the working tree at commit `b5e2b75` on branch `feat/term-
   ```
 - **Raised by:** structural-analyst S1, S7.
 - **Confidence:** Verified.
-- **Bears on:** S-4, D-3.
+- **Bears on:** S-1; D-3
 
 ### C-5: `_describe_choices` exists because `describe()` is lossy by design, and it is computed from `options()` rather than from the describe family
 
@@ -214,7 +214,7 @@ Line numbers refer to the working tree at commit `b5e2b75` on branch `feat/term-
   never read by `_describe_options`.
 - **Raised by:** structural-analyst S3; behavioral-analyst B2, B4.
 - **Confidence:** Verified.
-- **Bears on:** S-3, S-4, S-5, D-1, D-3, D-4.
+- **Bears on:** S-3, S-5, S-7, S-8; D-1, D-6, D-7, D-10
 
 ### C-6: Callers ask five distinct questions through four public names and one private one
 
@@ -247,7 +247,7 @@ Line numbers refer to the working tree at commit `b5e2b75` on branch `feat/term-
   `ParseManyOption` calls both `describe_many()` (metavar) and `describe_or_def()` (alias line) on one parser.
 - **Raised by:** structural-analyst S4; behavioral-analyst B1.
 - **Confidence:** Verified.
-- **Bears on:** S-1 through S-6, D-1, D-2.
+- **Bears on:** S-8, S-9; D-1, D-11
 
 ### C-7: The `describe_many` tuple form is produced only by `Tuple`, consumed by `nth_metavar`, and collapsed by `WithMeta`
 
@@ -280,7 +280,7 @@ Line numbers refer to the working tree at commit `b5e2b75` on branch `feat/term-
   metavar is also serialized into shell completion data unchanged (`cli.py:2154`, `2186`).
 - **Raised by:** structural-analyst S6; behavioral-analyst B5.
 - **Confidence:** Verified.
-- **Bears on:** S-2, D-2.
+- **Bears on:** S-10; D-2
 
 ### C-8: The "guaranteed non-empty" contract of `describe_or_def` is violated by empty choice sets, and `or` fall-throughs hide it
 
@@ -298,7 +298,7 @@ Line numbers refer to the working tree at commit `b5e2b75` on branch `feat/term-
   `"> Where? ([ [ ...]]) ..."`, which is `CollectionParser.describe` composed over an empty inner description.
 - **Raised by:** behavioral-analyst B3. Verified by orchestrator.
 - **Confidence:** Verified.
-- **Bears on:** S-1, S-5, D-4, D-6.
+- **Bears on:** S-1, S-2; D-4, D-18, D-19
 
 ### C-9: `Secret`'s `_describe_choices` override is bypassed for short lists; the values show in the plain prompt and in CLI help
 
@@ -318,7 +318,7 @@ Line numbers refer to the working tree at commit `b5e2b75` on branch `feat/term-
   ```
 - **Raised by:** behavioral-analyst B7. Verified by orchestrator.
 - **Confidence:** Verified.
-- **Bears on:** S-5, D-5.
+- **Bears on:** S-4; D-5
 
 ### C-10: Exception handling differs per method and per caller
 
@@ -348,7 +348,7 @@ Line numbers refer to the working tree at commit `b5e2b75` on branch `feat/term-
   callback raises still gets `({us-east|eu-west})` from `describe()`.
 - **Raised by:** behavioral-analyst B2.
 - **Confidence:** Verified.
-- **Bears on:** S-3, D-3, D-4.
+- **Bears on:** S-8; D-10
 
 ### C-11: Tests pin the trio per parser and the plain-prompt listing format; no golden file pins CLI help
 
@@ -372,7 +372,7 @@ Line numbers refer to the working tree at commit `b5e2b75` on branch `feat/term-
   ```
 - **Raised by:** structural-analyst S6; behavioral-analyst B6.
 - **Confidence:** Verified.
-- **Bears on:** every S entry; Unit sequencing; D-7.
+- **Bears on:** every S entry; Unit sequencing; D-14, D-17, D-18
 
 ### C-12: Docstrings assign each method one surface, and the code uses them elsewhere
 
@@ -398,7 +398,7 @@ Line numbers refer to the working tree at commit `b5e2b75` on branch `feat/term-
   ```
 - **Raised by:** behavioral-analyst B9; structural-analyst S4.
 - **Confidence:** Verified.
-- **Bears on:** S-1, S-2, D-1, Unit 4.
+- **Bears on:** S-9, S-10; D-9
 
 ### C-13: No in-tree parser sets an option display prefix or suffix
 
@@ -410,7 +410,7 @@ Line numbers refer to the working tree at commit `b5e2b75` on branch `feat/term-
   `parse.py:787` and two docstring references in `theme.py` only.
 - **Raised by:** structural-analyst S5 (left unverified); verified by orchestrator.
 - **Confidence:** Verified.
-- **Bears on:** D-3.
+- **Bears on:** S-7; D-1
 
 ### C-14: `_describe_choices` is private by name and a cross-module, cross-instance contract in practice
 
@@ -432,7 +432,7 @@ Line numbers refer to the working tree at commit `b5e2b75` on branch `feat/term-
   ```
 - **Raised by:** structural-analyst S7.
 - **Confidence:** Verified.
-- **Bears on:** S-3, D-1.
+- **Bears on:** S-7; D-1
 
 ### C-15: Describe results are recomputed per call; the CLI captures them once at option construction
 
@@ -447,7 +447,7 @@ Line numbers refer to the working tree at commit `b5e2b75` on branch `feat/term-
   ```
 - **Raised by:** behavioral-analyst B8.
 - **Confidence:** Verified.
-- **Bears on:** Risks.
+- **Bears on:** Risks (Unit 5 blast radius)
 
 ## Findings No Agent Could Audit
 
