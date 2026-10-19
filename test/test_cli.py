@@ -1759,17 +1759,63 @@ class TestMetavarNodes:
         opt.metavar = metavar
         assert opt.nth_metavar(n) == expected
 
-    LEGACY_PARTS = [yuio.color.Color.NONE, "<a>", " ", "<b>"]
+    METAVAR_C = yuio.color.Color.FORE_RED
+    PUNCT_C = yuio.color.Color.FORE_CYAN
+    STR_C = yuio.color.Color.FORE_GREEN
 
-    def test_a_string_metavar_renders_as_the_legacy_colorizer_did(self):
+    @pytest.fixture
+    def ctx(self) -> yuio.string.ReprContext:
         ctx = yuio.string.ReprContext.make_dummy()
+        ctx.theme.set_color("hl/metavar:sh-usage", self.METAVAR_C)
+        ctx.theme.set_color("hl/punct:sh-usage", self.PUNCT_C)
+        ctx.theme.set_color("hl/str:sh-usage", self.STR_C)
+        return ctx
+
+    def test_a_string_metavar_renders_as_the_legacy_colorizer_did(self, ctx):
         opt = int_option()
         opt.metavar = "<a> <b>"
         parts = list(opt.format_metavar(ctx))
-        assert "".join(p for p in parts if isinstance(p, str)) == " <a> <b>"
         assert yuio.string.NO_WRAP_START not in parts
-        legacy = self.LEGACY_PARTS
-        assert parts[parts.index("<a>") :] == legacy[legacy.index("<a>") :]
+        assert parts == [
+            self.PUNCT_C,
+            " ",
+            self.METAVAR_C,
+            "<a>",
+            self.PUNCT_C,
+            " ",
+            self.METAVAR_C,
+            "<b>",
+        ]
+
+    def test_help_all_alias_renders_the_value_as_a_colorized_node(self, ctx):
+        opt = yuio.cli.ParseManyOption(
+            flags=["--xs"],
+            dest="xs",
+            parser=yuio.parse.List(yuio.parse.Int(), delimiter=","),
+        )
+        aliases = opt.format_alias_flags(ctx, all=True)
+        assert aliases
+        alias = aliases[-1]
+        assert isinstance(alias, tuple)
+        parts = list(alias[0])
+        assert parts[parts.index("'") :] == [
+            "'",
+            self.METAVAR_C,
+            "<int>",
+            self.PUNCT_C,
+            "[",
+            self.METAVAR_C,
+            ",<int>",
+            self.PUNCT_C,
+            "[",
+            self.METAVAR_C,
+            ",...",
+            self.PUNCT_C,
+            "]]",
+            self.STR_C,
+            "'",
+        ]
+        assert parts[parts.index("'") - 1] == self.STR_C
 
     def test_many_valued_option_stores_a_node(self):
         opt = yuio.cli.ParseManyOption(
@@ -1777,4 +1823,4 @@ class TestMetavarNodes:
             dest="xs",
             parser=yuio.parse.WithMeta(yuio.parse.List(yuio.parse.Int()), desc="xs"),
         )
-        assert isinstance(opt.nth_metavar(0), yuio.desc.Desc)
+        assert opt.nth_metavar(0) == yuio.desc.Text("xs")
