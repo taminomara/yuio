@@ -4998,7 +4998,7 @@ class TestPlainPromptChoices:
 
     @pytest.fixture
     def regions(self) -> list[str]:
-        # Ten, so `OneOf` gives up describing the list (past eighty characters).
+        # Ten, so the listing is longer than a narrow terminal.
         return [f"region-{i:02}" for i in range(10)]
 
     def test_the_prompt_names_every_valid_choice(
@@ -5026,7 +5026,7 @@ class TestPlainPromptChoices:
 
         assert ostream.getvalue() == "> Where? (us-east) "
 
-    def test_the_prompt_lists_choices_the_parser_describes_none_of(
+    def test_the_prompt_lists_every_choice_of_a_long_set(
         self, regions: list[str], answers: io.StringIO, ostream: io.StringIO
     ):
         answers.write("region-03\n")
@@ -5329,20 +5329,21 @@ class TestWidgetPromptChoices:
 
     @pytest.fixture
     def regions(self) -> list[str]:
-        # Ten, so `OneOf` gives up describing the list (past eighty characters).
+        # Ten, so the listing is longer than a narrow terminal.
         return [f"region-{i:02}" for i in range(10)]
 
+    @pytest.mark.parametrize("width", [80], indirect=True)
     def test_a_long_list_of_values_does_not_displace_the_format_hint(
         self, regions: list[str], io_mocker: IOMocker
     ):
-        # An entry too wide for the help bar takes itself and every later entry off it.
+        # The hint is capped so `f1 help` stays visible beside it.
         io_mocker.expect_screen(
             [
-                "Where?                                  ",
-                ">                                       ",
-                "<str>[ ...] • f1 help                   ",
-                "                                        ",
-                "                                        ",
+                "Where?".ljust(80),
+                ">".ljust(80),
+                "{region-00|region-01|region-02|region-03|…}[ ...] • f1 help".ljust(80),
+                " " * 80,
+                " " * 80,
             ],
         )
         io_mocker.text("region-03")
@@ -5353,6 +5354,27 @@ class TestWidgetPromptChoices:
                 "Where?",
                 parser=yuio.parse.List(yuio.parse.OneOf(yuio.parse.Str(), regions)),
             ) == ["region-03"]
+
+    @pytest.mark.parametrize("width", [100], indirect=True)
+    def test_a_caller_supplied_hint_is_never_truncated(self, io_mocker: IOMocker):
+        long_hint = "x" * 60
+        io_mocker.expect_screen(
+            [
+                "Q?".ljust(100),
+                ">".ljust(100),
+                f"{long_hint} • f1 help".ljust(100),
+                " " * 100,
+                " " * 100,
+            ],
+        )
+        io_mocker.text("answer")
+        io_mocker.key(yuio.widget.Key.ENTER)
+
+        with io_mocker.mock():
+            assert (
+                yuio.io.ask("Q?", parser=yuio.parse.Str(), input_description=long_hint)
+                == "answer"
+            )
 
     def test_building_the_prompt_does_not_map_every_value(self, io_mocker: IOMocker):
         mapped: list[str] = []

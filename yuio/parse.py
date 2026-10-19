@@ -5513,11 +5513,9 @@ class OneOf(ValidatingParser[T], _t.Generic[T]):
             )
 
     def describe(self) -> yuio.desc.Desc:
-        values = tuple(self.describe_value(e) for e in self._allowed_values)
-        if len("|".join(values)) < 80:
-            return yuio.desc.Choice(values)
-        else:
-            return super().describe()
+        return yuio.desc.Choice(
+            tuple(self.describe_value(e) for e in self._allowed_values)
+        )
 
     def options(self) -> _t.Collection[yuio.widget.Option[T]] | None:
         return [

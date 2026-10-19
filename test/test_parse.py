@@ -3334,6 +3334,25 @@ def test_short_one_of_is_a_choice():
     )
 
 
+def test_one_of_lists_every_value():
+    regions = [f"region-{i:02}" for i in range(10)]
+    assert (
+        str(yuio.parse.OneOf(yuio.parse.Str(), regions).describe())
+        == "{" + "|".join(regions) + "}"
+    )
+    assert yuio.parse.OneOf(
+        yuio.parse.Literal("a", "b"), []
+    ).describe() == yuio.desc.Choice(())
+    assert (
+        str(
+            yuio.parse.Union(
+                yuio.parse.OneOf(yuio.parse.Literal("a", "b"), []), yuio.parse.Str()
+            ).describe()
+        )
+        == "<str>"
+    )
+
+
 def test_single_member_union_forwards_to_its_member():
     assert yuio.parse.Union(yuio.parse.Str()).describe().is_discardable()
     assert str(yuio.parse.Union(yuio.parse.Str()).describe()) == "<str>"

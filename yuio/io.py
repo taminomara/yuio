@@ -1808,10 +1808,13 @@ def _ask(
 
     if not input_description:
         node = parser.describe()
-        hint = None if node.is_discardable() else str(node)
         if use_widget:
-            input_description = hint
+            # Capped so the help bar keeps room for its other entries.
+            input_description = (
+                None if node.is_discardable() else str(node.truncate(50))
+            )
         else:
+            hint = None if node.is_discardable() else str(node)
             # A plain prompt has no widget to show the choices in.
             input_description = _try_describe_choices(parser) or hint
 
