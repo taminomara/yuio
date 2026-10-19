@@ -175,3 +175,86 @@ def test_truncated_list_renders_the_worked_example():
     truncated = str(List(Choice(REGIONS), None).truncate(50))
     assert truncated == "{region-00|region-01|region-02|region-03|…}[ ...]"
     assert len(truncated) == 49
+
+
+MULTILINE_REGIONS = (
+    "{\n" + "".join(f"  {r} |\n" for r in REGIONS[:-1]) + f"  {REGIONS[-1]}\n" + "}"
+)
+
+
+def test_multiline_choice_breaks_one_value_per_line(ctx: yuio.string.ReprContext):
+    with ctx.with_settings(multiline=True, width=30):
+        assert str(ctx.str(Choice(REGIONS))) == MULTILINE_REGIONS
+
+
+def test_multiline_list_appends_its_tail_to_the_last_line(
+    ctx: yuio.string.ReprContext,
+):
+    with ctx.with_settings(multiline=True, width=30):
+        assert str(ctx.str(List(Choice(REGIONS), None))) == MULTILINE_REGIONS + "[ ...]"
+
+
+def test_multiline_choice_that_fits_stays_on_one_line(ctx: yuio.string.ReprContext):
+    with ctx.with_settings(multiline=True, width=30):
+        assert str(ctx.str(Choice(("a", "b")))) == "{a|b}"
+
+
+def test_multiline_nested_choice_indents_one_level_deeper(
+    ctx: yuio.string.ReprContext,
+):
+    node = Tuple((Choice(REGIONS), Metavar("int")), " ")
+    with ctx.with_settings(multiline=True, width=30):
+        rendered = str(ctx.str(node))
+    assert rendered.startswith("{\n  region-00 |\n")
+    assert rendered.endswith("\n} <int>")
+
+
+def test_multiline_is_off_without_a_width(ctx: yuio.string.ReprContext):
+    with ctx.with_settings(multiline=True, width=None):
+        assert str(ctx.str(Choice(REGIONS))) == str(Choice(REGIONS))
+
+
+def test_multiline_is_off_without_the_flag(ctx: yuio.string.ReprContext):
+    with ctx.with_settings(multiline=False, width=30):
+        assert str(ctx.str(Choice(REGIONS))) == str(Choice(REGIONS))
+
+
+def test_multiline_nested_list_breaks_at_its_own_indent(
+    ctx: yuio.string.ReprContext,
+):
+    node = Choice((List(Choice(REGIONS), None), Metavar("str")))
+    expected = (
+        "{\n  {\n"
+        + "".join(f"    {r} |\n" for r in REGIONS[:-1])
+        + f"    {REGIONS[-1]}\n"
+        + "  }[ ...] |\n  <str>\n}"
+    )
+    with ctx.with_settings(multiline=True, width=30):
+        assert str(ctx.str(node)) == expected
+
+
+def test_multiline_nested_item_that_fits_its_indent_stays_on_one_line(
+    ctx: yuio.string.ReprContext,
+):
+    node = Choice((Choice(("a", "b")), List(Choice(("c", "d")), ","), "x" * 20))
+    with ctx.with_settings(multiline=True, width=30):
+        assert str(ctx.str(node)) == (
+            "{\n  a |\n  b |\n  {c|d}[,...] |\n  " + "x" * 20 + "\n}"
+        )
+
+
+def test_multiline_keeps_colors_and_nowrap_values(ctx: yuio.string.ReprContext):
+    with ctx.with_settings(multiline=True, width=30):
+        parts = list(ctx.str(Choice(REGIONS)))
+    punct_color = ctx.get_color("hl/punct:sh-usage")
+    metavar_color = ctx.get_color("hl/metavar:sh-usage")
+    assert parts.count(NO_WRAP_START) == len(REGIONS)
+    for punct in ("{", " |", "}"):
+        assert parts[parts.index(punct) - 1] == punct_color
+    i = parts.index(REGIONS[0])
+    assert parts[i - 2 : i + 2] == [
+        NO_WRAP_START,
+        metavar_color,
+        REGIONS[0],
+        NO_WRAP_END,
+    ]

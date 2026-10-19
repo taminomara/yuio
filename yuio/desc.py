@@ -81,11 +81,24 @@ class Desc(abc.ABC):
     def __str__(self) -> str:
         raise NotImplementedError()
 
-    @abc.abstractmethod
     def __colorized_str__(
         self, ctx: yuio.string.ReprContext, /
     ) -> yuio.string.ColorizedString:
+        return self._render(ctx, 0)
+
+    @abc.abstractmethod
+    def _render(
+        self, ctx: yuio.string.ReprContext, indent: int
+    ) -> yuio.string.ColorizedString:
+        # `indent` is the indentation of the line where this node starts.
         raise NotImplementedError()
+
+    def _breaks(self, ctx: yuio.string.ReprContext, indent: int) -> bool:
+        return (
+            ctx.multiline
+            and ctx.width is not None
+            and len(str(self)) > ctx.width - indent
+        )
 
     def is_discardable(self) -> bool:
         """
@@ -149,8 +162,8 @@ class Metavar(Desc):
     def __str__(self) -> str:
         return f"<{self.name}>"
 
-    def __colorized_str__(
-        self, ctx: yuio.string.ReprContext, /
+    def _render(
+        self, ctx: yuio.string.ReprContext, indent: int
     ) -> yuio.string.ColorizedString:
         res = yuio.string.ColorizedString()
         _append_value(res, ctx, str(self))
@@ -179,8 +192,8 @@ class Text(Desc):
     def __str__(self) -> str:
         return self.text
 
-    def __colorized_str__(
-        self, ctx: yuio.string.ReprContext, /
+    def _render(
+        self, ctx: yuio.string.ReprContext, indent: int
     ) -> yuio.string.ColorizedString:
         punct_color = ctx.get_color("hl/punct:sh-usage")
         metavar_color = ctx.get_color("hl/metavar:sh-usage")
@@ -227,23 +240,43 @@ class Choice(Desc):
             return str(self.items[0])
         return "{" + "|".join(map(str, self.items)) + "}"
 
-    def __colorized_str__(
-        self, ctx: yuio.string.ReprContext, /
+    def _render(
+        self, ctx: yuio.string.ReprContext, indent: int
     ) -> yuio.string.ColorizedString:
         res = yuio.string.ColorizedString()
         braces = len(self.items) != 1
+        if braces and self._breaks(ctx, indent):
+            item_indent = indent + 2
+            _append_punct(res, ctx, "{")
+            for i, item in enumerate(self.items):
+                if i > 0:
+                    _append_punct(res, ctx, " |")
+                res.append_str("\n" + " " * item_indent)
+                self._append_item(res, ctx, item, item_indent)
+            res.append_str("\n" + " " * indent)
+            _append_punct(res, ctx, "}")
+            return res
         if braces:
             _append_punct(res, ctx, "{")
         for i, item in enumerate(self.items):
             if i > 0:
                 _append_punct(res, ctx, "|")
-            if isinstance(item, str):
-                _append_value(res, ctx, item)
-            else:
-                res.append_colorized_str(item.__colorized_str__(ctx))
+            self._append_item(res, ctx, item, indent)
         if braces:
             _append_punct(res, ctx, "}")
         return res
+
+    @staticmethod
+    def _append_item(
+        res: yuio.string.ColorizedString,
+        ctx: yuio.string.ReprContext,
+        item: str | Desc,
+        indent: int,
+    ):
+        if isinstance(item, str):
+            _append_value(res, ctx, item)
+        else:
+            res.append_colorized_str(item._render(ctx, indent))
 
     def is_discardable(self) -> bool:
         return not self.items
@@ -281,12 +314,12 @@ class List(Desc):
         delimiter = self.delimiter if self.delimiter is not None else " "
         return f"{self.item}[{delimiter}...]"
 
-    def __colorized_str__(
-        self, ctx: yuio.string.ReprContext, /
+    def _render(
+        self, ctx: yuio.string.ReprContext, indent: int
     ) -> yuio.string.ColorizedString:
         delimiter = self.delimiter if self.delimiter is not None else " "
         res = yuio.string.ColorizedString()
-        res.append_colorized_str(self.item.__colorized_str__(ctx))
+        res.append_colorized_str(self.item._render(ctx, indent))
         _append_punct(res, ctx, f"[{delimiter}...]")
         return res
 
@@ -320,14 +353,14 @@ class Tuple(Desc):
     def __str__(self) -> str:
         return self.delimiter.join(map(str, self.items))
 
-    def __colorized_str__(
-        self, ctx: yuio.string.ReprContext, /
+    def _render(
+        self, ctx: yuio.string.ReprContext, indent: int
     ) -> yuio.string.ColorizedString:
         res = yuio.string.ColorizedString()
         for i, item in enumerate(self.items):
             if i > 0:
                 _append_punct(res, ctx, self.delimiter)
-            res.append_colorized_str(item.__colorized_str__(ctx))
+            res.append_colorized_str(item._render(ctx, indent))
         return res
 
     def truncate(self, width: int, /) -> Desc:
