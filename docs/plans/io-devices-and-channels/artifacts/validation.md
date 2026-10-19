@@ -494,4 +494,3 @@ fully confirmed.
 | SUGG-021 | Confirmed | Contradicts CHANGELOG.md; commit touched this doc but missed D8 | — |
 | SUGG-022 | Confirmed | New sentence-length names confirmed alongside pre-existing short names | — |
 | SUGG-023 | Confirmed | Exact param/usage counts confirmed | — |
-

@@ -686,7 +686,7 @@ The investigation that led to the description tree is in
       region-08 |
       region-09
     }
-  > 
+  >
   ```
   With `default_interactive="region-00"` the last line is `> [region-00] `. A long `Text` hint (a long `WithMeta`
   label) that does not fit inline goes below the question the same way and wraps at spaces with the two-space indent.

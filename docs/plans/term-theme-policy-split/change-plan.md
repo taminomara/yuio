@@ -1924,4 +1924,3 @@ The companion files live under `artifacts/`.
   script's failure above, and the Windows paths, which the plan already lists as
   unverified. The operator has confirmed `yuio.io.get_term()` (F2, F61) and the
   80-column rule for piped help and the usage hint (F22, F52).
-

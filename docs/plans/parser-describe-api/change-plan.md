@@ -220,7 +220,7 @@ default:
     region-08 |
     region-09
   }
-> 
+>
 ```
 
 The invariant "`str(parser.describe())` is non-empty for every in-tree parser, and `is_discardable()` is true exactly
