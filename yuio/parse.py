@@ -3576,6 +3576,11 @@ class Secret(Map[SecretValue[T], T], _t.Generic[T]):
     Wraps result of the inner parser into :class:`~yuio.secret.SecretValue`
     and ensures that :func:`yuio.io.ask` doesn't show value as user enters it.
 
+    A secret is described as ``<secret>``, whatever its inner parser is.
+    To name it differently, wrap it: ``WithMeta(Secret(Int()), desc="<pin>")``
+    shows ``<pin>`` and stays secret, while ``Secret(WithMeta(...))``
+    still shows ``<secret>``.
+
     """
 
     if TYPE_CHECKING:
@@ -3636,6 +3641,9 @@ class Secret(Map[SecretValue[T], T], _t.Generic[T]):
 
     def options(self) -> _t.Collection[yuio.widget.Option[SecretValue[T]]] | None:
         return None
+
+    def describe(self) -> yuio.desc.Desc:
+        return yuio.desc.Metavar("secret", discardable=True)
 
     def _describe_choices(self) -> str | None:
         # Never list a secret's values.

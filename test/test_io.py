@@ -5180,6 +5180,26 @@ class TestPlainPromptChoices:
 
         assert ostream.getvalue() == "Warning: Password input may be echoed.\n> Where? "
 
+    @pytest.mark.linux
+    @pytest.mark.darwin
+    def test_a_short_secret_set_is_not_listed(
+        self, answers: io.StringIO, ostream: io.StringIO
+    ):
+        answers.write("a\n")
+        answers.seek(0)
+
+        assert (
+            yuio.io.ask(
+                "Where?",
+                parser=yuio.parse.Secret(
+                    yuio.parse.OneOf(yuio.parse.Str(), ["a", "b"])
+                ),
+            ).data
+            == "a"
+        )
+
+        assert ostream.getvalue() == "Warning: Password input may be echoed.\n> Where? "
+
     def test_a_metavar_on_the_parser_does_not_hide_its_choices(
         self, answers: io.StringIO, ostream: io.StringIO
     ):

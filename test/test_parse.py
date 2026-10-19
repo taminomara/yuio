@@ -3194,8 +3194,17 @@ class TestSecret:
         with pytest.raises(RuntimeError):
             assert parser.parse_many(["1", "2", "3"])
         assert parser.describe().is_discardable()
-        assert str(parser.describe()) == "<str>"
+        assert str(parser.describe()) == "<secret>"
         assert parser.describe_value(10) == "***"
+
+    def test_describe_hides_the_inner_parser(self):
+        assert yuio.parse.Secret(
+            yuio.parse.OneOf(yuio.parse.Str(), ["a", "b"])
+        ).describe() == yuio.desc.Metavar("secret", discardable=True)
+        assert (
+            str(yuio.parse.List(yuio.parse.Secret(yuio.parse.Str())).describe())
+            == "<secret>[ ...]"
+        )
 
     def test_from_type_hint(self):
         parser = yuio.parse.from_type_hint(yuio.parse.SecretString)
@@ -3323,6 +3332,11 @@ def test_short_one_of_is_a_choice():
         )
         == "{a|b|<int>}"
     )
+
+
+def test_single_member_union_forwards_to_its_member():
+    assert yuio.parse.Union(yuio.parse.Str()).describe().is_discardable()
+    assert str(yuio.parse.Union(yuio.parse.Str()).describe()) == "<str>"
 
 
 class _DescribeColor(enum.Enum):
