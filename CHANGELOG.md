@@ -156,6 +156,20 @@ and run `poe lint` to replace:
   enumerate its values, instead of returning the ones that can. A
   `yuio.parse.Set` over such a union, like `set[Literal["a", "b"] | str]`, now
   gets a text input instead of a multi-selection widget.
+- 💥 `yuio.parse.Parser.describe()` returns a `yuio.desc` node, such as
+  `yuio.desc.Metavar` or `yuio.desc.Choice`, and never `None`. A string returned
+  by an override still works. `describe_or_def` and `describe_many` are gone:
+  call `describe()`, and CLI help derives per-element metavars from the node.
+  The private `_describe_choices` and `yuio.cli._format_metavar` are gone too. A
+  parser that lists its choices by overriding `options()` alone no longer lists
+  them at a plain prompt; override `describe()` as well. Help and prompts look
+  different: a long `OneOf` set is listed in full in help and everywhere its
+  metavar appears, every empty fixed set shows as `{}`, a collection writes its
+  item once as `<item>[<delim>...]`, and every secret shows as `<secret>`. A
+  `yuio.parse.WithMeta` label replaces the listing at a plain prompt. The widget
+  help bar cuts a long hint by whole values, and a long hint at a plain prompt
+  goes under the question, one value per line. Values never break across lines
+  in help, and the `--help=all` alias line colors its value by node kind.
 - 💥 Log records printed by `yuio.io.Handler` go through `yuio.io.stderr`, so a
   `SuspendOutput` pause holds them only when stderr is the terminal.
 - 💥 The terminal section of a `--bug-report` dump lists the color level of each
@@ -223,8 +237,8 @@ and run `poe lint` to replace:
   integration environment was detected.
 - 🐛 A plain line prompt (the one a terminal without color support gets) now
   lists the values its parser accepts when the set is fixed, including through
-  `Optional`, `Map`, `Apply`, `WithMeta`, `Union` and `Set`. Pass
-  `input_description=` to show something else.
+  `Optional`, `Map`, `Apply`, `Union` and `Set`. Pass `input_description=` to
+  show something else.
 - 🐛 Fixed `yuio.io.ask` looping forever when its input stream reached end of
   input at a plain prompt (`NO_COLOR=1` is enough to get one). A question with
   no default answered by Ctrl-D printed "Input is required." and asked again.

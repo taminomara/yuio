@@ -10,10 +10,14 @@ import yuio.color
 import yuio.config
 import yuio.doc
 import yuio.io
+import yuio.parse
+import yuio.secret
 import yuio.term
 from yuio.app import App, CommandInfo, app, field, inline, positional
 
 from .conftest import RcCompare, _MockedIStream
+
+from typing import Annotated
 
 
 @pytest.fixture
@@ -1703,6 +1707,29 @@ class TestShortHelp:
         text = rendered_help(stdout, width)
         assert "First paragraph of the socket help." in text
         assert "Second paragraph of the socket help." not in text
+
+
+class _DescribeHelpConfig(yuio.config.Config):
+    region: Annotated[str, yuio.parse.OneOf([f"region-{i:02}" for i in range(10)])] = (
+        "region-00"
+    )
+    tags: Annotated[set[str], yuio.parse.Set(delimiter=",")] = set()
+    token: yuio.secret.SecretString = yuio.secret.SecretString("")
+
+
+def test_describe_help_shows_full_set_short_collection_and_secret(stdout, width):
+    @app
+    def main(cfg: _DescribeHelpConfig):
+        pass
+
+    with pytest.raises(SystemExit):
+        main.run(["--help=all"])
+
+    text = " ".join(rendered_help(stdout, width).split())
+    assert "region-00" in text
+    assert "region-09" in text
+    assert "--cfg-tags='<str>[,...]'" in text
+    assert "<secret>" in text
 
 
 class LongHelpConfig(yuio.config.Config):

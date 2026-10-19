@@ -131,6 +131,13 @@ Now that we know how to use parsers, we can customize CLI arguments and config f
             ):
                 ...
 
+A label from :class:`yuio.parse.WithMeta` replaces the inner parser's description
+everywhere, including a plain prompt over a fixed set of values.
+``WithMeta(OneOf(...), desc="<region>")`` keeps a long set of values out of
+``--help``. A custom parser describes its input by returning a :mod:`yuio.desc`
+node, such as :class:`yuio.desc.Metavar` or :class:`yuio.desc.Choice`, from
+:meth:`~yuio.parse.Parser.describe`.
+
 
 Enum parser
 -----------
