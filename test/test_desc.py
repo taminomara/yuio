@@ -1,37 +1,39 @@
 import pytest
 
+import yuio.string
+from yuio.color import Color
 from yuio.desc import Choice, Desc, List, Metavar, Text, Tuple
+from yuio.string import NO_WRAP_END, NO_WRAP_START
+
+_PLAIN_CASES = [
+    (Metavar("int", discardable=True), "<int>", True),
+    (Metavar("commit"), "<commit>", False),
+    (Text("a region"), "a region", False),
+    (Text(""), "", False),
+    (Choice(()), "{}", True),
+    (Choice(("a",)), "a", False),
+    (Choice(("a", "b")), "{a|b}", False),
+    (
+        Choice((Metavar("int"), "a", "b", Metavar("str"))),
+        "{<int>|a|b|<str>}",
+        False,
+    ),
+    (Choice((Choice(("a", "b")), Metavar("str"))), "{a|b|<str>}", False),
+    (Choice((Choice(()), Metavar("str"))), "<str>", False),
+    (
+        Choice((List(Choice(("a", "b")), None), Metavar("str"))),
+        "{{a|b}[ ...]|<str>}",
+        False,
+    ),
+    (Choice(("a|b", "us east")), "{a|b|us east}", False),
+    (List(Choice(("a", "b", "c")), ","), "{a|b|c}[,...]", False),
+    (List(Metavar("int"), None), "<int>[ ...]", False),
+    (Tuple((Metavar("int"), Metavar("str")), " "), "<int> <str>", False),
+    (Tuple((Metavar("int"),), " "), "<int>", False),
+]
 
 
-@pytest.mark.parametrize(
-    ("node", "plain", "discardable"),
-    [
-        (Metavar("int", discardable=True), "<int>", True),
-        (Metavar("commit"), "<commit>", False),
-        (Text("a region"), "a region", False),
-        (Text(""), "", False),
-        (Choice(()), "{}", True),
-        (Choice(("a",)), "a", False),
-        (Choice(("a", "b")), "{a|b}", False),
-        (
-            Choice((Metavar("int"), "a", "b", Metavar("str"))),
-            "{<int>|a|b|<str>}",
-            False,
-        ),
-        (Choice((Choice(("a", "b")), Metavar("str"))), "{a|b|<str>}", False),
-        (Choice((Choice(()), Metavar("str"))), "<str>", False),
-        (
-            Choice((List(Choice(("a", "b")), None), Metavar("str"))),
-            "{{a|b}[ ...]|<str>}",
-            False,
-        ),
-        (Choice(("a|b", "us east")), "{a|b|us east}", False),
-        (List(Choice(("a", "b", "c")), ","), "{a|b|c}[,...]", False),
-        (List(Metavar("int"), None), "<int>[ ...]", False),
-        (Tuple((Metavar("int"), Metavar("str")), " "), "<int> <str>", False),
-        (Tuple((Metavar("int"),), " "), "<int>", False),
-    ],
-)
+@pytest.mark.parametrize(("node", "plain", "discardable"), _PLAIN_CASES)
 def test_plain_form_and_discardable(node: Desc, plain: str, discardable: bool):
     assert str(node) == plain
     assert node.is_discardable() is discardable
@@ -55,6 +57,7 @@ def test_nested_choice_flattens_at_construction():
         ("", Text("")),
         ("<a> <b>", Text("<a> <b>")),
         ("<>", Text("<>")),
+        ("<a>\n", Text("<a>\n")),
     ],
 )
 def test_of_parses_metavar_spelling(value: str, expected: Desc):
@@ -65,3 +68,49 @@ def test_of_parses_metavar_spelling(value: str, expected: Desc):
 def test_of_returns_a_node_as_is():
     node = Metavar("int", discardable=True)
     assert Desc.of(node) is node
+
+
+@pytest.fixture
+def ctx() -> yuio.string.ReprContext:
+    ctx = yuio.string.ReprContext.make_dummy()
+    ctx.theme.set_color("hl/metavar:sh-usage", Color.FORE_RED)
+    ctx.theme.set_color("hl/punct:sh-usage", Color.FORE_CYAN)
+    return ctx
+
+
+def _texts(rendered: yuio.string.ColorizedString) -> str:
+    return "".join(p for p in rendered if isinstance(p, str))
+
+
+@pytest.mark.parametrize("node", [case[0] for case in _PLAIN_CASES])
+def test_colorized_text_equals_plain(node: Desc, ctx: yuio.string.ReprContext):
+    assert _texts(ctx.str(node)) == str(node)
+
+
+def test_metavar_is_one_nowrap_token_in_metavar_color(ctx: yuio.string.ReprContext):
+    parts = list(ctx.str(Metavar("int")))
+    assert parts.index(NO_WRAP_START) < parts.index("<int>") < parts.index(NO_WRAP_END)
+    assert ctx.get_color("hl/metavar:sh-usage") in parts
+
+
+def test_choice_values_are_nowrap_and_punctuation_is_punct_colored(
+    ctx: yuio.string.ReprContext,
+):
+    parts = list(ctx.str(Choice(("us-east", "eu-west"))))
+    assert parts.count(NO_WRAP_START) == 2
+    assert ctx.get_color("hl/punct:sh-usage") in parts
+    assert "|" in parts
+    assert "{" in parts
+    assert "}" in parts
+
+
+def test_text_keeps_the_legacy_split_and_wraps_freely(ctx: yuio.string.ReprContext):
+    parts = list(ctx.str(Text("YYYY-MM-DD[ HH:MM:SS]")))
+    assert NO_WRAP_START not in parts
+    assert "[ " in parts
+    assert parts[parts.index("[ ") - 1] == ctx.get_color("hl/punct:sh-usage")
+
+
+def test_a_wrapped_choice_breaks_only_at_bars(ctx: yuio.string.ReprContext):
+    lines = ctx.str(Choice(("us-west-2", "us-east-1", "eu-west-1"))).wrap(14)
+    assert [str(line) for line in lines] == ["{us-west-2|", "us-east-1|", "eu-west-1}"]

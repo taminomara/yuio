@@ -38,6 +38,8 @@ import dataclasses
 import re
 from dataclasses import dataclass
 
+import yuio.string
+
 __all__ = [
     "Choice",
     "Desc",
@@ -47,7 +49,24 @@ __all__ = [
     "Tuple",
 ]
 
-_METAVAR_RE = re.compile(r"^<[^<>]+>$")
+_METAVAR_RE = re.compile(r"<[^<>]+>")
+_TEXT_PUNCT_RE = re.compile(r"((?:[{}()[\]\\;!&|]|\s)+)")
+
+
+def _append_punct(
+    res: yuio.string.ColorizedString, ctx: yuio.string.ReprContext, s: str
+):
+    res.append_color(ctx.get_color("hl/punct:sh-usage"))
+    res.append_str(s)
+
+
+def _append_value(
+    res: yuio.string.ColorizedString, ctx: yuio.string.ReprContext, s: str
+):
+    res.append_color(ctx.get_color("hl/metavar:sh-usage"))
+    res.start_no_wrap()
+    res.append_str(s)
+    res.end_no_wrap()
 
 
 class Desc(abc.ABC):
@@ -60,6 +79,12 @@ class Desc(abc.ABC):
 
     @abc.abstractmethod
     def __str__(self) -> str:
+        raise NotImplementedError()
+
+    @abc.abstractmethod
+    def __colorized_str__(
+        self, ctx: yuio.string.ReprContext, /
+    ) -> yuio.string.ColorizedString:
         raise NotImplementedError()
 
     def is_discardable(self) -> bool:
@@ -83,7 +108,7 @@ class Desc(abc.ABC):
 
         if isinstance(value, Desc):
             return value
-        if _METAVAR_RE.match(value):
+        if _METAVAR_RE.fullmatch(value):
             return Metavar(value[1:-1])
         return Text(value)
 
@@ -111,6 +136,13 @@ class Metavar(Desc):
     def __str__(self) -> str:
         return f"<{self.name}>"
 
+    def __colorized_str__(
+        self, ctx: yuio.string.ReprContext, /
+    ) -> yuio.string.ColorizedString:
+        res = yuio.string.ColorizedString()
+        _append_value(res, ctx, str(self))
+        return res
+
     def is_discardable(self) -> bool:
         return self.discardable
 
@@ -130,6 +162,20 @@ class Text(Desc):
 
     def __str__(self) -> str:
         return self.text
+
+    def __colorized_str__(
+        self, ctx: yuio.string.ReprContext, /
+    ) -> yuio.string.ColorizedString:
+        punct_color = ctx.get_color("hl/punct:sh-usage")
+        metavar_color = ctx.get_color("hl/metavar:sh-usage")
+
+        res = yuio.string.ColorizedString()
+        is_punctuation = False
+        for part in _TEXT_PUNCT_RE.split(self.text):
+            res.append_color(punct_color if is_punctuation else metavar_color)
+            res.append_str(part)
+            is_punctuation = not is_punctuation
+        return res
 
 
 @dataclass(frozen=True, slots=True)
@@ -162,6 +208,24 @@ class Choice(Desc):
             return str(self.items[0])
         return "{" + "|".join(map(str, self.items)) + "}"
 
+    def __colorized_str__(
+        self, ctx: yuio.string.ReprContext, /
+    ) -> yuio.string.ColorizedString:
+        res = yuio.string.ColorizedString()
+        braces = len(self.items) != 1
+        if braces:
+            _append_punct(res, ctx, "{")
+        for i, item in enumerate(self.items):
+            if i > 0:
+                _append_punct(res, ctx, "|")
+            if isinstance(item, str):
+                _append_value(res, ctx, item)
+            else:
+                res.append_colorized_str(item.__colorized_str__(ctx))
+        if braces:
+            _append_punct(res, ctx, "}")
+        return res
+
     def is_discardable(self) -> bool:
         return not self.items
 
@@ -189,6 +253,15 @@ class List(Desc):
         delimiter = self.delimiter if self.delimiter is not None else " "
         return f"{self.item}[{delimiter}...]"
 
+    def __colorized_str__(
+        self, ctx: yuio.string.ReprContext, /
+    ) -> yuio.string.ColorizedString:
+        delimiter = self.delimiter if self.delimiter is not None else " "
+        res = yuio.string.ColorizedString()
+        res.append_colorized_str(self.item.__colorized_str__(ctx))
+        _append_punct(res, ctx, f"[{delimiter}...]")
+        return res
+
 
 @dataclass(frozen=True, slots=True)
 class Tuple(Desc):
@@ -211,3 +284,13 @@ class Tuple(Desc):
 
     def __str__(self) -> str:
         return self.delimiter.join(map(str, self.items))
+
+    def __colorized_str__(
+        self, ctx: yuio.string.ReprContext, /
+    ) -> yuio.string.ColorizedString:
+        res = yuio.string.ColorizedString()
+        for i, item in enumerate(self.items):
+            if i > 0:
+                _append_punct(res, ctx, self.delimiter)
+            res.append_colorized_str(item.__colorized_str__(ctx))
+        return res
