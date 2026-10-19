@@ -1802,7 +1802,7 @@ def _ask(
     if input_description:
         hint_node = yuio.desc.Desc.of(input_description)
     else:
-        node = parser.describe()
+        node = yuio.desc.Desc.of(parser.describe())
         if node.is_discardable():
             input_description = None
         elif use_widget:

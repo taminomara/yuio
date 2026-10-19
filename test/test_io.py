@@ -5029,6 +5029,20 @@ class TestPlainPromptChoices:
 
         assert ostream.getvalue() == "> Where? ({us-east|eu-west|ap-south}) "
 
+    def test_a_string_returned_by_describe_is_shown(
+        self, answers: io.StringIO, ostream: io.StringIO
+    ):
+        class Hinted(yuio.parse.Str):
+            def describe(self):  # type: ignore[override]
+                return "a hint"
+
+        answers.write("x\n")
+        answers.seek(0)
+
+        assert yuio.io.ask("Where?", parser=Hinted()) == "x"
+
+        assert ostream.getvalue() == "> Where? (a hint) "
+
     def test_a_lone_choice_is_named_without_braces(
         self, answers: io.StringIO, ostream: io.StringIO
     ):

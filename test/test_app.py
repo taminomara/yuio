@@ -1683,6 +1683,14 @@ class ShortHelpConfig(yuio.config.Config):
     """
 
 
+class _DescribeHelpConfig(yuio.config.Config):
+    region: Annotated[str, yuio.parse.OneOf([f"region-{i:02}" for i in range(10)])] = (
+        "region-00"
+    )
+    tags: Annotated[set[str], yuio.parse.Set(delimiter=",")] = set()
+    token: yuio.secret.SecretString = yuio.secret.SecretString("")
+
+
 class TestShortHelp:
     def test_every_paragraph_is_shown_by_default(self, stdout, width):
         @app
@@ -1708,28 +1716,20 @@ class TestShortHelp:
         assert "First paragraph of the socket help." in text
         assert "Second paragraph of the socket help." not in text
 
+    def test_describe_help_shows_full_set_short_collection_and_secret(
+        self, stdout, width
+    ):
+        @app
+        def main(cfg: _DescribeHelpConfig):
+            pass
 
-class _DescribeHelpConfig(yuio.config.Config):
-    region: Annotated[str, yuio.parse.OneOf([f"region-{i:02}" for i in range(10)])] = (
-        "region-00"
-    )
-    tags: Annotated[set[str], yuio.parse.Set(delimiter=",")] = set()
-    token: yuio.secret.SecretString = yuio.secret.SecretString("")
+        with pytest.raises(SystemExit):
+            main.run(["--help=all"])
 
-
-def test_describe_help_shows_full_set_short_collection_and_secret(stdout, width):
-    @app
-    def main(cfg: _DescribeHelpConfig):
-        pass
-
-    with pytest.raises(SystemExit):
-        main.run(["--help=all"])
-
-    text = " ".join(rendered_help(stdout, width).split())
-    assert "region-00" in text
-    assert "region-09" in text
-    assert "--cfg-tags='<str>[,...]'" in text
-    assert "<secret>" in text
+        text = " ".join(rendered_help(stdout, width).split())
+        assert "region-09" in text
+        assert "--cfg-tags='<str>[,...]'" in text
+        assert "<secret>" in text
 
 
 class LongHelpConfig(yuio.config.Config):

@@ -167,9 +167,10 @@ and run `poe lint` to replace:
   metavar appears, every empty fixed set shows as `{}`, a collection writes its
   item once as `<item>[<delim>...]`, and every secret shows as `<secret>`. A
   `yuio.parse.WithMeta` label replaces the listing at a plain prompt. The widget
-  help bar cuts a long hint by whole values, and a long hint at a plain prompt
-  goes under the question, one value per line. Values never break across lines
-  in help, and the `--help=all` alias line colors its value by node kind.
+  help bar cuts a hint longer than 50 characters by whole values, and a long
+  hint at a plain prompt goes under the question, one value per line. Values
+  never break across lines in help, and the `--help=all` alias line colors its
+  value by node kind.
 - 💥 Log records printed by `yuio.io.Handler` go through `yuio.io.stderr`, so a
   `SuspendOutput` pause holds them only when stderr is the terminal.
 - 💥 The terminal section of a `--bug-report` dump lists the color level of each
