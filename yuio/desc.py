@@ -96,6 +96,19 @@ class Desc(abc.ABC):
 
         return False
 
+    @abc.abstractmethod
+    def truncate(self, width: int, /) -> Desc:
+        """
+        Shorten this node so that its plain form fits into ``width`` characters.
+
+        Choices and tuples drop whole values, replacing them with ``…``.
+        A node that fits is returned as is. When even the shortest form
+        doesn't fit, it is returned anyway.
+
+        """
+
+        raise NotImplementedError()
+
     @staticmethod
     def of(value: str | Desc, /) -> Desc:
         """
@@ -146,6 +159,9 @@ class Metavar(Desc):
     def is_discardable(self) -> bool:
         return self.discardable
 
+    def truncate(self, width: int, /) -> Desc:
+        return _truncate_text(self, width)
+
 
 @dataclass(frozen=True, slots=True)
 class Text(Desc):
@@ -176,6 +192,9 @@ class Text(Desc):
             res.append_str(part)
             is_punctuation = not is_punctuation
         return res
+
+    def truncate(self, width: int, /) -> Desc:
+        return _truncate_text(self, width)
 
 
 @dataclass(frozen=True, slots=True)
@@ -229,6 +248,15 @@ class Choice(Desc):
     def is_discardable(self) -> bool:
         return not self.items
 
+    def truncate(self, width: int, /) -> Desc:
+        if len(str(self)) <= width:
+            return self
+        for n in range(len(self.items) - 1, 0, -1):
+            res = Choice(self.items[:n] + ("…",))
+            if len(str(res)) <= width:
+                return res
+        return Choice(("…",))
+
 
 @dataclass(frozen=True, slots=True)
 class List(Desc):
@@ -262,6 +290,13 @@ class List(Desc):
         _append_punct(res, ctx, f"[{delimiter}...]")
         return res
 
+    def truncate(self, width: int, /) -> Desc:
+        if len(str(self)) <= width:
+            return self
+        delimiter = self.delimiter if self.delimiter is not None else " "
+        tail = f"[{delimiter}...]"
+        return List(self.item.truncate(width - len(tail)), self.delimiter)
+
 
 @dataclass(frozen=True, slots=True)
 class Tuple(Desc):
@@ -294,3 +329,19 @@ class Tuple(Desc):
                 _append_punct(res, ctx, self.delimiter)
             res.append_colorized_str(item.__colorized_str__(ctx))
         return res
+
+    def truncate(self, width: int, /) -> Desc:
+        if len(str(self)) <= width:
+            return self
+        for n in range(len(self.items) - 1, 0, -1):
+            res = Tuple(self.items[:n] + (Text("…"),), self.delimiter)
+            if len(str(res)) <= width:
+                return res
+        return Tuple((Text("…"),), self.delimiter)
+
+
+def _truncate_text(node: Desc, width: int) -> Desc:
+    text = str(node)
+    if len(text) <= width:
+        return node
+    return Text(text[: max(width - 1, 0)] + "…")

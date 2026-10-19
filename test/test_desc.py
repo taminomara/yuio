@@ -90,18 +90,26 @@ def test_colorized_text_equals_plain(node: Desc, ctx: yuio.string.ReprContext):
 def test_metavar_is_one_nowrap_token_in_metavar_color(ctx: yuio.string.ReprContext):
     parts = list(ctx.str(Metavar("int")))
     assert parts.index(NO_WRAP_START) < parts.index("<int>") < parts.index(NO_WRAP_END)
-    assert ctx.get_color("hl/metavar:sh-usage") in parts
+    assert parts[parts.index("<int>") - 1] == ctx.get_color("hl/metavar:sh-usage")
 
 
 def test_choice_values_are_nowrap_and_punctuation_is_punct_colored(
     ctx: yuio.string.ReprContext,
 ):
     parts = list(ctx.str(Choice(("us-east", "eu-west"))))
+    punct_color = ctx.get_color("hl/punct:sh-usage")
+    metavar_color = ctx.get_color("hl/metavar:sh-usage")
+    for punct in "{|}":
+        assert parts[parts.index(punct) - 1] == punct_color
     assert parts.count(NO_WRAP_START) == 2
-    assert ctx.get_color("hl/punct:sh-usage") in parts
-    assert "|" in parts
-    assert "{" in parts
-    assert "}" in parts
+    for value in ("us-east", "eu-west"):
+        i = parts.index(value)
+        assert parts[i - 2 : i + 2] == [
+            NO_WRAP_START,
+            metavar_color,
+            value,
+            NO_WRAP_END,
+        ]
 
 
 def test_text_keeps_the_legacy_split_and_wraps_freely(ctx: yuio.string.ReprContext):
@@ -114,3 +122,56 @@ def test_text_keeps_the_legacy_split_and_wraps_freely(ctx: yuio.string.ReprConte
 def test_a_wrapped_choice_breaks_only_at_bars(ctx: yuio.string.ReprContext):
     lines = ctx.str(Choice(("us-west-2", "us-east-1", "eu-west-1"))).wrap(14)
     assert [str(line) for line in lines] == ["{us-west-2|", "us-east-1|", "eu-west-1}"]
+
+
+REGIONS = tuple(f"region-{i:02}" for i in range(10))
+
+
+@pytest.mark.parametrize(
+    ("node", "width", "expected"),
+    [
+        (Metavar("int"), 5, Metavar("int")),
+        (Metavar("region-00"), 8, Text("<region…")),
+        (Metavar("region-00"), 0, Text("…")),
+        (Text("YYYY-MM-DD[ HH:MM:SS]"), 12, Text("YYYY-MM-DD[…")),
+        (Choice(("a", "b")), 5, Choice(("a", "b"))),
+        (Choice(("a", "bb")), 5, Choice(("a", "…"))),
+        (Choice(("a", "b")), 4, Choice(("…",))),
+        (Choice(("a", "b")), 2, Choice(("…",))),
+        (Choice(("a", "b")), 0, Choice(("…",))),
+        (
+            Choice((Metavar("region"), "b")),
+            8,
+            Choice(("…",)),
+        ),
+        (
+            List(Choice(REGIONS), None),
+            50,
+            List(Choice(REGIONS[:4] + ("…",)), None),
+        ),
+        (List(Metavar("int"), ","), 6, List(Text("…"), ",")),
+        (
+            Tuple((Metavar("int"), Metavar("str"), Metavar("bool")), " "),
+            12,
+            Tuple((Metavar("int"), Text("…")), " "),
+        ),
+        (
+            Tuple((Metavar("int"), Metavar("str")), " "),
+            3,
+            Tuple((Text("…"),), " "),
+        ),
+    ],
+)
+def test_truncate(node: Desc, width: int, expected: Desc):
+    assert node.truncate(width) == expected
+
+
+def test_truncate_returns_a_fitting_node_as_is():
+    node = List(Choice(REGIONS), None)
+    assert node.truncate(len(str(node))) is node
+
+
+def test_truncated_list_renders_the_worked_example():
+    truncated = str(List(Choice(REGIONS), None).truncate(50))
+    assert truncated == "{region-00|region-01|region-02|region-03|…}[ ...]"
+    assert len(truncated) == 49
