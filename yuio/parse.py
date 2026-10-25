@@ -1036,7 +1036,8 @@ class Parser(PartialParser, _t.Generic[T_co]):
 
         """
 
-        assert self.assert_type(value)
+        if not self.check_type(value):
+            raise self._type_error(value)
         self.post_validate_with_ctx(ConfigParsingContext(value), value)
 
     @abc.abstractmethod
@@ -1114,8 +1115,9 @@ class Parser(PartialParser, _t.Generic[T_co]):
         if it returns :data:`False`.
 
         This method always returns :data:`True` or throws an error, but type checkers
-        don't know this. Use ``assert parser.assert_type(value)`` so that they
-        understand that type of the `value` has narrowed.
+        don't know this. ``assert parser.assert_type(value)`` narrows the type
+        of `value`, but ``python -O`` strips the assert; a check that must
+        always run is ``if not parser.check_type(value): raise TypeError(...)``.
 
         :param value:
             value that needs a type check.
@@ -1127,10 +1129,13 @@ class Parser(PartialParser, _t.Generic[T_co]):
         """
 
         if not self.check_type(value):
-            raise TypeError(
-                f"parser {self} can't handle value of type {_tx.type_repr(type(value))}"
-            )
+            raise self._type_error(value)
         return True
+
+    def _type_error(self, value: object, /) -> TypeError:
+        return TypeError(
+            f"parser {self} can't handle value of type {_tx.type_repr(type(value))}"
+        )
 
     @abc.abstractmethod
     def describe(self) -> yuio.desc.Desc:
@@ -1343,7 +1348,8 @@ class ValueParser(Parser[T], PartialParser, _t.Generic[T]):
                     return yuio.json_schema.String()
 
                 def to_json_value(self, value: object, /) -> yuio.json_schema.JsonValue:
-                    assert self.assert_type(value)
+                    if not self.check_type(value):
+                        raise self._type_error(value)
                     return value.data
 
         ::
@@ -1413,7 +1419,8 @@ class ValueParser(Parser[T], PartialParser, _t.Generic[T]):
         )
 
     def describe_value(self, value: object, /) -> str:
-        assert self.assert_type(value)
+        if not self.check_type(value):
+            raise self._type_error(value)
         return str(value) or "<empty>"
 
     def options(self) -> _t.Collection[yuio.widget.Option[T]] | None:
@@ -1745,7 +1752,8 @@ class Map(MappingParser[T, U], _t.Generic[T, U]):
     def post_validate_with_ctx(
         self, ctx: ConfigParsingContext, value: object, /
     ) -> None:
-        assert self.assert_type(value)
+        if not self.check_type(value):
+            raise self._type_error(value)
         if self._rev:
             try:
                 value = self._rev(value)
@@ -2069,7 +2077,8 @@ class Str(ValueParser[str]):
         return yuio.json_schema.String()
 
     def to_json_value(self, value: object, /) -> yuio.json_schema.JsonValue:
-        assert self.assert_type(value)
+        if not self.check_type(value):
+            raise self._type_error(value)
         return value
 
 
@@ -2132,7 +2141,8 @@ class Int(ValueParser[int]):
         return yuio.json_schema.Integer()
 
     def to_json_value(self, value: object, /) -> yuio.json_schema.JsonValue:
-        assert self.assert_type(value)
+        if not self.check_type(value):
+            raise self._type_error(value)
         return value
 
 
@@ -2169,7 +2179,8 @@ class Float(ValueParser[float]):
         return yuio.json_schema.Number()
 
     def to_json_value(self, value: object, /) -> yuio.json_schema.JsonValue:
-        assert self.assert_type(value)
+        if not self.check_type(value):
+            raise self._type_error(value)
         return value
 
 
@@ -2207,7 +2218,8 @@ class Bool(ValueParser[bool]):
         return yuio.desc.Choice(("yes", "no"))
 
     def describe_value(self, value: object, /) -> str:
-        assert self.assert_type(value)
+        if not self.check_type(value):
+            raise self._type_error(value)
         return "yes" if value else "no"
 
     def options(self) -> _t.Collection[yuio.widget.Option[bool]] | None:
@@ -2254,7 +2266,8 @@ class Bool(ValueParser[bool]):
         return yuio.json_schema.Boolean()
 
     def to_json_value(self, value: object, /) -> yuio.json_schema.JsonValue:
-        assert self.assert_type(value)
+        if not self.check_type(value):
+            raise self._type_error(value)
         return value
 
 
@@ -2349,7 +2362,8 @@ class _EnumBase(WrappingParser[T, U], ValueParser[T], _t.Generic[T, U]):
         return yuio.desc.Choice(tuple(self._value_to_str(e) for e in self._get_items()))
 
     def describe_value(self, value: object, /) -> str:
-        assert self.assert_type(value)
+        if not self.check_type(value):
+            raise self._type_error(value)
         return self._value_to_str(value)
 
     def options(self) -> _t.Collection[yuio.widget.Option[T]]:
@@ -2419,7 +2433,8 @@ class _EnumBase(WrappingParser[T, U], ValueParser[T], _t.Generic[T, U]):
         return yuio.json_schema.Enum(items, descriptions)  # type: ignore
 
     def to_json_value(self, value: object, /) -> yuio.json_schema.JsonValue:
-        assert self.assert_type(value)
+        if not self.check_type(value):
+            raise self._type_error(value)
         return self._value_to_json(value)
 
     def __repr__(self):
@@ -2799,7 +2814,8 @@ class Decimal(ValueParser[decimal.Decimal]):
         )
 
     def to_json_value(self, value: object, /) -> yuio.json_schema.JsonValue:
-        assert self.assert_type(value)
+        if not self.check_type(value):
+            raise self._type_error(value)
         return str(value)
 
 
@@ -2901,7 +2917,8 @@ class Fraction(ValueParser[fractions.Fraction]):
         )
 
     def to_json_value(self, value: object, /) -> yuio.json_schema.JsonValue:
-        assert self.assert_type(value)
+        if not self.check_type(value):
+            raise self._type_error(value)
         return str(value)
 
 
@@ -2981,7 +2998,8 @@ class Json(WrappingParser[T, Parser[T]], ValueParser[T], _t.Generic[T]):
             return yuio.json_schema.Any()
 
     def to_json_value(self, value: object, /) -> yuio.json_schema.JsonValue:
-        assert self.assert_type(value)
+        if not self.check_type(value):
+            raise self._type_error(value)
         if self._inner_raw is not None:
             return self._inner_raw.to_json_value(value)
         return value  # type: ignore
@@ -3066,7 +3084,8 @@ class DateTime(ValueParser[datetime.datetime]):
         )
 
     def to_json_value(self, value: object, /) -> yuio.json_schema.JsonValue:
-        assert self.assert_type(value)
+        if not self.check_type(value):
+            raise self._type_error(value)
         return str(value)
 
 
@@ -3134,7 +3153,8 @@ class Date(ValueParser[datetime.date]):
         )
 
     def to_json_value(self, value: object, /) -> yuio.json_schema.JsonValue:
-        assert self.assert_type(value)
+        if not self.check_type(value):
+            raise self._type_error(value)
         return str(value)
 
 
@@ -3198,7 +3218,8 @@ class Time(ValueParser[datetime.time]):
         )
 
     def to_json_value(self, value: object, /) -> yuio.json_schema.JsonValue:
-        assert self.assert_type(value)
+        if not self.check_type(value):
+            raise self._type_error(value)
         return str(value)
 
 
@@ -3352,7 +3373,8 @@ class TimeDelta(ValueParser[datetime.timedelta]):
         )
 
     def to_json_value(self, value: object, /) -> yuio.json_schema.JsonValue:
-        assert self.assert_type(value)
+        if not self.check_type(value):
+            raise self._type_error(value)
         return str(value)
 
 
@@ -3379,7 +3401,8 @@ class Seconds(TimeDelta):
         return yuio.desc.Metavar("seconds")
 
     def describe_value(self, value: object) -> str:
-        assert self.assert_type(value)
+        if not self.check_type(value):
+            raise self._type_error(value)
         return str(value.total_seconds())
 
     def to_json_schema(
@@ -3388,7 +3411,8 @@ class Seconds(TimeDelta):
         return yuio.json_schema.Meta(yuio.json_schema.Number(), description="seconds")
 
     def to_json_value(self, value: object, /) -> yuio.json_schema.JsonValue:
-        assert self.assert_type(value)
+        if not self.check_type(value):
+            raise self._type_error(value)
         return value.total_seconds()
 
 
@@ -3456,7 +3480,8 @@ class Path(ValueParser[pathlib.Path]):
         return yuio.json_schema.String()
 
     def to_json_value(self, value: object, /) -> yuio.json_schema.JsonValue:
-        assert self.assert_type(value)
+        if not self.check_type(value):
+            raise self._type_error(value)
         return str(value)
 
 
@@ -3686,7 +3711,8 @@ class CollectionParser(
                 return {"type": "array", "items": self._inner.to_json_schema(ctx)}
 
             def to_json_value(self, value: object, /) -> yuio.json_schema.JsonValue:
-                assert self.assert_type(value)
+                if not self.check_type(value):
+                    raise self._type_error(value)
                 return [self._inner.to_json_value(item) for item in value[::2]]
 
     ::
@@ -3762,7 +3788,8 @@ class CollectionParser(
     def post_validate_with_ctx(
         self, ctx: ConfigParsingContext, value: object, /
     ) -> None:
-        assert self.assert_type(value)
+        if not self.check_type(value):
+            raise self._type_error(value)
         for i, item in enumerate(self._iter(value)):
             self._inner.post_validate_with_ctx(ctx.descend(item, i), item)
 
@@ -3775,7 +3802,8 @@ class CollectionParser(
         )
 
     def describe_value(self, value: object, /) -> str:
-        assert self.assert_type(value)
+        if not self.check_type(value):
+            raise self._type_error(value)
 
         return (self._delimiter or " ").join(
             self._inner.describe_value(item) for item in self._iter(value)
@@ -3872,7 +3900,8 @@ class List(CollectionParser[list[T], T], _t.Generic[T]):
         return yuio.json_schema.Array(self._inner.to_json_schema(ctx))
 
     def to_json_value(self, value: object, /) -> yuio.json_schema.JsonValue:
-        assert self.assert_type(value)
+        if not self.check_type(value):
+            raise self._type_error(value)
         return [self._inner.to_json_value(item) for item in value]
 
 
@@ -3935,7 +3964,8 @@ class Set(CollectionParser[set[T], T], _t.Generic[T]):
         )
 
     def to_json_value(self, value: object, /) -> yuio.json_schema.JsonValue:
-        assert self.assert_type(value)
+        if not self.check_type(value):
+            raise self._type_error(value)
         return [self._inner.to_json_value(item) for item in value]
 
 
@@ -3985,7 +4015,8 @@ class FrozenSet(CollectionParser[frozenset[T], T], _t.Generic[T]):
         )
 
     def to_json_value(self, value: object, /) -> yuio.json_schema.JsonValue:
-        assert self.assert_type(value)
+        if not self.check_type(value):
+            raise self._type_error(value)
         return [self._inner.to_json_value(item) for item in value]
 
 
@@ -4078,7 +4109,8 @@ class Dict(CollectionParser[dict[K, V], tuple[K, V]], _t.Generic[K, V]):
         return yuio.json_schema.Dict(key_schema, value_schema)
 
     def to_json_value(self, value: object, /) -> yuio.json_schema.JsonValue:
-        assert self.assert_type(value)
+        if not self.check_type(value):
+            raise self._type_error(value)
         items = _t.cast(
             list[tuple[yuio.json_schema.JsonValue, yuio.json_schema.JsonValue]],
             [self._inner.to_json_value(item) for item in value.items()],
@@ -4372,7 +4404,8 @@ class Tuple(
         )
 
     def describe_value(self, value: object, /) -> str:
-        assert self.assert_type(value)
+        if not self.check_type(value):
+            raise self._type_error(value)
 
         delimiter = self._delimiter or " "
         desc = [parser.describe_value(item) for parser, item in zip(self._inner, value)]
@@ -4421,13 +4454,15 @@ class Tuple(
         )
 
     def to_json_value(self, value: object, /) -> yuio.json_schema.JsonValue:
-        assert self.assert_type(value)
+        if not self.check_type(value):
+            raise self._type_error(value)
         return [parser.to_json_value(item) for parser, item in zip(self._inner, value)]
 
     def post_validate_with_ctx(
         self, ctx: ConfigParsingContext, value: object, /
     ) -> None:
-        assert self.assert_type(value)
+        if not self.check_type(value):
+            raise self._type_error(value)
         for i, (parser, item) in enumerate(zip(self._inner, value)):
             parser.post_validate_with_ctx(ctx.descend(item, i), item)
 
@@ -4477,7 +4512,8 @@ class _DictElementParser(Tuple[tuple[K, V]], _t.Generic[K, V]):
     def post_validate_with_ctx(
         self, ctx: ConfigParsingContext, value: object, /
     ) -> None:
-        assert self.assert_type(value)
+        if not self.check_type(value):
+            raise self._type_error(value)
         key, val = value
         self._inner[0].post_validate_with_ctx(
             ConfigParsingContext(

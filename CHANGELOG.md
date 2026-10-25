@@ -216,6 +216,9 @@ and run `poe lint` to replace:
   `task.channel.warning(...)`, etc.). Comes with new `task/log` theme entries
   (decoration and color).
 - ✨ Added `yuio.string.ColorizedString.splitlines()`.
+- 🔧 Parsers check the type of a value passed to `describe_value`,
+  `to_json_value`, and `post_validate` with a plain check instead of an
+  `assert`, so the `TypeError` is raised under `python -O` too.
 - 🔧 `str()` on a `yuio.string.Format`, `Wrap`, `Md`, `Hr`, and the other lazily
   formatted values no longer touches `yuio.io`. It renders with no colors and no
   wrapping, on any thread. To render for a destination, use

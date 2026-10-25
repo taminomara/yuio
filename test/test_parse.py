@@ -4,6 +4,8 @@ import math
 import os.path
 import pathlib
 import re
+import subprocess
+import sys
 from dataclasses import dataclass
 from decimal import Decimal
 from fractions import Fraction
@@ -3900,3 +3902,19 @@ class TestDictPostValidate:
             [(1, "key of element #%(key)r")],
         ]
         assert seen_val_paths == [[("a", None)], [("b", None)]]
+
+
+def test_describe_value_checks_the_type_under_optimized_python():
+    # `python -O` strips asserts, so the check can't live in one.
+    code = (
+        "import yuio.parse\n"
+        "try:\n"
+        "    yuio.parse.Int().describe_value('x')\n"
+        "except TypeError:\n"
+        "    print('raised')\n"
+    )
+    res = subprocess.run(
+        [sys.executable, "-O", "-c", code], capture_output=True, text=True
+    )
+    assert res.returncode == 0, res.stderr
+    assert res.stdout.strip() == "raised"

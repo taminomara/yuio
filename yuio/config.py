@@ -2659,13 +2659,15 @@ class ConfigParser(
         return self._inner.to_json_schema(ctx)
 
     def to_json_value(self, value: object, /) -> yuio.json_schema.JsonValue:
-        assert self.assert_type(value)
+        if not self.check_type(value):
+            raise self._type_error(value)
         return value.to_json_value()
 
     def post_validate_with_ctx(
         self, ctx: yuio.parse.ConfigParsingContext, value: object, /
     ) -> None:
-        assert self.assert_type(value)
+        if not self.check_type(value):
+            raise self._type_error(value)
         value.post_validate(ctx=ctx)
 
     def __repr__(self):
