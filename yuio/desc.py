@@ -50,6 +50,7 @@ __all__ = [
 ]
 
 _METAVAR_RE = re.compile(r"<[^<>]+>")
+_width = yuio.string.line_width
 _TEXT_PUNCT_RE = re.compile(r"((?:[{}()[\]\\;!&|]|\s)+)")
 
 
@@ -99,12 +100,10 @@ class Desc(abc.ABC):
     @abc.abstractmethod
     def truncate(self, width: int, /) -> Desc:
         """
-        Shorten this node so that its plain form fits into ``width`` characters.
+        Shorten this node so that its plain form fits into ``width`` columns.
 
-        Choices and tuples drop whole values, replacing them with ``…``; when
-        the first value alone is too wide, it is shortened too. A node that
-        fits is returned as is. When even the shortest form doesn't fit, it is
-        returned anyway.
+        Choices and tuples drop whole values, replacing them with ``…``.
+        A node that fits is returned as is.
 
         """
 
@@ -250,16 +249,16 @@ class Choice(Desc):
         return not self.items
 
     def truncate(self, width: int, /) -> Desc:
-        if len(str(self)) <= width:
+        if _width(str(self)) <= width:
             return self
         for n in range(len(self.items) - 1, 0, -1):
             res = Choice(self.items[:n] + ("…",))
-            if len(str(res)) <= width:
+            if _width(str(res)) <= width:
                 return res
         if self.items:
             first = self.items[0]
             first = Text(first) if isinstance(first, str) else first
-            first = _truncate_first(first, width - len("{|…}"))
+            first = _truncate_first(first, width - _width("{|…}"))
             if first is not None:
                 return Choice((first, "…"))
         return Choice(("…",))
@@ -296,9 +295,9 @@ class List(Desc):
         return res
 
     def truncate(self, width: int, /) -> Desc:
-        if len(str(self)) <= width:
+        if _width(str(self)) <= width:
             return self
-        return List(self.item.truncate(width - len(self._tail())), self.delimiter)
+        return List(self.item.truncate(width - _width(self._tail())), self.delimiter)
 
     def _tail(self) -> str:
         delimiter = self.delimiter if self.delimiter is not None else " "
@@ -338,14 +337,14 @@ class Tuple(Desc):
         return res
 
     def truncate(self, width: int, /) -> Desc:
-        if len(str(self)) <= width:
+        if _width(str(self)) <= width:
             return self
         for n in range(len(self.items) - 1, 0, -1):
             res = Tuple(self.items[:n] + (Text("…"),), self.delimiter)
-            if len(str(res)) <= width:
+            if _width(str(res)) <= width:
                 return res
         if self.items:
-            first = _truncate_first(self.items[0], width - len(self.delimiter) - 1)
+            first = _truncate_first(self.items[0], width - _width(self.delimiter) - 1)
             if first is not None:
                 return Tuple((first, Text("…")), self.delimiter)
         return Tuple((Text("…"),), self.delimiter)
@@ -355,13 +354,18 @@ def _truncate_first(node: Desc, width: int) -> Desc | None:
     # `None` when the node can't keep anything besides `…` within `width`.
     res = node.truncate(width)
     text = str(res)
-    if text == "…" or len(text) > width:
+    if text == "…" or _width(text) > width:
         return None
     return res
 
 
 def _truncate_text(node: Desc, width: int) -> Desc:
     text = str(node)
-    if len(text) <= width:
+    if _width(text) <= width:
         return node
-    return Text(text[: max(width - 1, 0)] + "…")
+    kept = ""
+    for c in text:
+        if _width(kept + c) > width - 1:
+            break
+        kept += c
+    return Text(kept + "…")

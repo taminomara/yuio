@@ -187,3 +187,11 @@ def test_truncate_shortens_a_first_value_too_wide_to_keep_whole():
     truncated = str(Choice((List(Choice(REGIONS), None), Metavar("str"))).truncate(50))
     assert truncated == "{{region-00|region-01|region-02|…}[ ...]|…}"
     assert len(truncated) <= 50
+
+
+def test_truncate_measures_display_width():
+    # Each CJK character takes two columns.
+    assert Text("日本語テキスト").truncate(7) == Text("日本語…")
+    truncated = Choice(("日本語", "English")).truncate(10)
+    assert truncated == Choice(("日本語", "…"))
+    assert yuio.string.line_width(str(truncated)) <= 10
