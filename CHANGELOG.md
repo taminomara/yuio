@@ -167,8 +167,9 @@ and run `poe lint` to replace:
   metavar appears, every empty fixed set shows as `{}`, a collection writes its
   item once as `<item>[<delim>...]`, and every secret shows as `<secret>`. A
   `yuio.parse.WithMeta` label replaces the listing at a plain prompt. The widget
-  help bar cuts a hint longer than 50 characters by whole values, and a long
-  hint at a plain prompt goes under the question, one value per line. Values
+  help bar cuts a hint longer than 50 characters by whole values, and a set of
+  values that doesn't fit at a plain prompt goes under the question, one value
+  per line, with the delimiter of a list named on the question line. Values
   never break across lines in help, and the `--help=all` alias line colors its
   value by node kind. A `WithMeta` label shaped like `{x|y}` inside a `Union` is
   no longer brace-stripped, so it renders as `{{x|y}|<str>}`. `Union` completer

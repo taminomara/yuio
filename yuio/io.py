@@ -1557,6 +1557,28 @@ def _describe_value(parser: yuio.parse.Parser[_t.Any], value: _t.Any) -> str:
         return str(value)
 
 
+def _hint_listing(
+    node: yuio.desc.Desc | None,
+) -> tuple[list[yuio.desc.Desc], str | None] | None:
+    # Values a plain prompt can list one per line: those of a choice, or of
+    # a list of choices with a note on its delimiter. `None` for anything else.
+    note = None
+    if isinstance(node, yuio.desc.List):
+        note = _delimiter_note(node.delimiter)
+        node = node.item
+    if not isinstance(node, yuio.desc.Choice):
+        return None
+    return [yuio.desc.Desc.of(item) for item in node.items], note
+
+
+def _delimiter_note(delimiter: str | None) -> str:
+    if delimiter is None or delimiter.isspace():
+        return "space-separated"
+    if delimiter == ",":
+        return "comma-separated"
+    return f'separated by "{delimiter}"'
+
+
 def _report_skipped_question(
     channel: MessageChannelBase,
     msg: str,
@@ -1878,8 +1900,9 @@ def _ask(
         one_line += colon
         one_line += yuio.string.Esc(" ")
         decoration, _ = channel._get_indent("question", ctx)
+        listing = _hint_listing(hint_node)
         if (
-            hint_node is None
+            listing is None
             or ctx.width is None
             or yuio.string.ColorizedString(decoration).width
             + yuio.string.line_width(str(one_line))
@@ -1887,15 +1910,21 @@ def _ask(
         ):
             prompt = one_line
         else:
-            with ctx.with_settings(multiline=True, width=ctx.width - 2):
-                hint = ctx.str(
-                    yuio.string.WithBaseColor(hint_node, base_color=base_color)
-                )
+            values, note = listing
+            question = prompt.copy()
+            if note:
+                question += " ("
+                question += note
+                question += ")"
+            question += colon
+            channel.info(question, tag="question")
             hint_block = yuio.string.ColorizedString()
-            for line in hint.wrap(ctx.width, indent="  "):
-                hint_block += line
+            for value in values:
+                hint_block += "  - "
+                hint_block += ctx.str(
+                    yuio.string.WithBaseColor(value, base_color=base_color)
+                )
                 hint_block += "\n"
-            channel.info(prompt + colon, tag="question")
             channel.raw(hint_block)
             prompt = default_marker
             if default_description:
@@ -2049,8 +2078,8 @@ class _Ask:
         inputs. If not given, the parser describes itself; such a hint is
         omitted when the parser's description is discardable. In the widget's
         help bar, it is cut at 50 characters by whole values. At a plain line
-        prompt, it goes under the question, one value per line, when it doesn't
-        fit. A string passed here is never truncated.
+        prompt, a set of values that doesn't fit goes under the question, one
+        value per line. A string passed here is never truncated.
     :param default_description:
         description of the `default_interactive` value.
     :returns:
