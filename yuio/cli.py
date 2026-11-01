@@ -1431,23 +1431,14 @@ class BoolOption(ParserOption[bool]):
                 if not _is_short(pos_flag):
                     primary_pos_flag = pos_flag
                     break
-            punct_color = ctx.get_color("hl/punct:sh-usage")
-            metavar_color = ctx.get_color("hl/metavar:sh-usage")
             res = _ColorizedString()
             res.start_no_wrap()
             res.append_color(flag_color)
             res.append_str(primary_pos_flag)
             res.end_no_wrap()
-            res.append_color(punct_color)
-            res.append_str("={")
-            res.append_color(metavar_color)
-            res.append_str("true")
-            res.append_color(punct_color)
-            res.append_str("|")
-            res.append_color(metavar_color)
-            res.append_str("false")
-            res.append_color(punct_color)
-            res.append_str("}")
+            res.append_color(ctx.get_color("hl/punct:sh-usage"))
+            res.append_str("=")
+            res.append_colorized_str(ctx.str(yuio.desc.Choice(("true", "false"))))
             aliases.append(res)
         return aliases
 

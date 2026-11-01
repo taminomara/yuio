@@ -432,6 +432,7 @@ import yuio.color
 import yuio.complete
 import yuio.config
 import yuio.dbg
+import yuio.desc
 import yuio.doc
 import yuio.io
 import yuio.parse
@@ -1710,26 +1711,15 @@ class _PreScannedOption(yuio.cli.Option[_t.Never]):
         | None
     ):
         # `nargs=0` hides the value in usage, so list accepted values as an alias.
-        flag_color = ctx.get_color("hl/flag:sh-usage")
-        punct_color = ctx.get_color("hl/punct:sh-usage")
-        metavar_color = ctx.get_color("hl/metavar:sh-usage")
         res = yuio.string.ColorizedString()
         res.start_no_wrap()
-        res.append_color(flag_color)
+        res.append_color(ctx.get_color("hl/flag:sh-usage"))
         res.append_str(self._FLAG)
         res.end_no_wrap()
-        res.append_color(punct_color)
-        res.append_str("={")
-        sep = False
-        for value, _ in self._PUBLIC_VALUES:
-            if sep:
-                res.append_color(punct_color)
-                res.append_str("|")
-            res.append_color(metavar_color)
-            res.append_str(value)
-            sep = True
-        res.append_color(punct_color)
-        res.append_str("}")
+        res.append_color(ctx.get_color("hl/punct:sh-usage"))
+        res.append_str("=")
+        values = yuio.desc.Choice(tuple(value for value, _ in self._PUBLIC_VALUES))
+        res.append_colorized_str(ctx.str(values))
         return [res]
 
     def get_completer(self) -> tuple[yuio.complete.Completer | None, bool]:
