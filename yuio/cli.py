@@ -828,11 +828,10 @@ class Option(abc.ABC, _t.Generic[T_cov]):
 
     """
 
-    metavar: str | yuio.desc.Desc = ""
+    metavar: yuio.desc.Desc = yuio.desc.Text("")
     """
     Option's meta variable, used for displaying help messages.
 
-    Strings are converted to description nodes with :meth:`yuio.desc.Desc.of`.
     When :attr:`~Option.nargs` is an integer, a :class:`yuio.desc.Tuple` names
     each argument; when it is ``"+"`` or ``"*"``, a :class:`yuio.desc.List`
     names the repeated one.
@@ -1177,7 +1176,7 @@ class Option(abc.ABC, _t.Generic[T_cov]):
 
         """
 
-        node = yuio.desc.Desc.of(self.metavar)
+        node = self.metavar
         if (
             isinstance(self.nargs, int)
             and self.nargs > 1
@@ -2081,7 +2080,7 @@ class CompletionOption(Option[_t.Never]):
             nargs=1,
             allow_no_args=True,
             required=False,
-            metavar="<shell>",
+            metavar=yuio.desc.Metavar("shell"),
             mutex_group=None,
             usage=usage,
             help=help,
@@ -2456,7 +2455,7 @@ class _SubCommandOption(ValueOption[str]):
             nargs=1,
             allow_no_args=not command.subcommand_required,
             required=False,
-            metavar=metavar,
+            metavar=yuio.desc.Desc.of(metavar),
             mutex_group=None,
             usage=True,
             help="",

@@ -1668,8 +1668,7 @@ class TestMetavarNodes:
     @pytest.mark.parametrize(
         ("metavar", "nargs", "n", "expected"),
         [
-            ("", 1, 0, yuio.desc.Metavar("argument")),
-            ("<n>", 1, 0, yuio.desc.Metavar("n")),
+            (yuio.desc.Metavar("n"), 1, 0, yuio.desc.Metavar("n")),
             (yuio.desc.Text(""), 1, 0, yuio.desc.Metavar("argument")),
             (AB, 2, 1, yuio.desc.Metavar("b")),
             (AB, 2, 5, yuio.desc.Metavar("b")),
@@ -1711,7 +1710,7 @@ class TestMetavarNodes:
 
     def test_a_string_metavar_renders_as_the_legacy_colorizer_did(self, ctx):
         opt = int_option()
-        opt.metavar = "<a> <b>"
+        opt.metavar = yuio.desc.Text("<a> <b>")
         parts = list(opt.format_metavar(ctx))
         assert yuio.string.NO_WRAP_START not in parts
         assert parts == [
