@@ -98,7 +98,7 @@ def test_choice_values_are_nowrap_and_punctuation_is_punct_colored(
 ):
     parts = list(ctx.str(Choice(("us-east", "eu-west"))))
     punct_color = ctx.get_color("hl/punct:sh-usage")
-    lit_color = ctx.get_color("hl/lit:sh-usage")
+    value_color = ctx.get_color("hl/value:sh-usage")
     for punct in "{|}":
         assert parts[parts.index(punct) - 1] == punct_color
     assert parts.count(NO_WRAP_START) == 2
@@ -106,7 +106,7 @@ def test_choice_values_are_nowrap_and_punctuation_is_punct_colored(
         i = parts.index(value)
         assert parts[i - 2 : i + 2] == [
             NO_WRAP_START,
-            lit_color,
+            value_color,
             value,
             NO_WRAP_END,
         ]
@@ -198,12 +198,12 @@ def test_truncate_measures_display_width():
 
 
 def test_delimiters_are_colored_as_literals(ctx: yuio.string.ReprContext):
-    lit_color = ctx.get_color("hl/lit:sh-usage")
+    value_color = ctx.get_color("hl/value:sh-usage")
     punct_color = ctx.get_color("hl/punct:sh-usage")
     parts = list(ctx.str(Tuple((Metavar("a"), Metavar("b")), ":")))
     assert punct_color not in parts
-    assert parts[parts.index(":") - 1] == lit_color
+    assert parts[parts.index(":") - 1] == value_color
     parts = list(ctx.str(List(Metavar("a"), ",")))
     assert parts[parts.index("[") - 1] == punct_color
-    assert parts[parts.index(",") - 1] == lit_color
+    assert parts[parts.index(",") - 1] == value_color
     assert parts[parts.index("...]") - 1] == punct_color

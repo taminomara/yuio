@@ -207,7 +207,7 @@ Color paths
     -   ``hl/prog``: program name in CLI usage and shell highlighting,
     -   ``hl/flag``: CLI flags,
     -   ``hl/metavar``: meta variables in CLI usage,
-    -   ``hl/lit:sh-usage``: literal values and delimiters in CLI usage.
+    -   ``hl/value:sh-usage``: literal values and delimiters in CLI usage.
 
 .. color-path:: `tb/heading`
                 `tb/message`
@@ -1658,7 +1658,7 @@ class DefaultTheme(BaseTheme):
         "hl/doctest_marker": "accent_color",
         "hl/doctest_marker/continue": "secondary_color",
         "hl/metavar:sh-usage": "bold",
-        "hl/lit:sh-usage": "normal",
+        "hl/value:sh-usage": "normal",
         "tb/heading": "bold error_color",
         "tb/message": "tb/heading",
         "tb/frame/usr/file/module": "accent_color",

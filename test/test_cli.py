@@ -1750,7 +1750,7 @@ class TestMetavarNodes:
     METAVAR_C = yuio.color.Color.FORE_RED
     PUNCT_C = yuio.color.Color.FORE_CYAN
     STR_C = yuio.color.Color.FORE_GREEN
-    LIT_C = yuio.color.Color.FORE_BLUE
+    VALUE_C = yuio.color.Color.FORE_BLUE
 
     @pytest.fixture
     def ctx(self) -> yuio.string.ReprContext:
@@ -1758,7 +1758,7 @@ class TestMetavarNodes:
         ctx.theme.set_color("hl/metavar:sh-usage", self.METAVAR_C)
         ctx.theme.set_color("hl/punct:sh-usage", self.PUNCT_C)
         ctx.theme.set_color("hl/str:sh-usage", self.STR_C)
-        ctx.theme.set_color("hl/lit:sh-usage", self.LIT_C)
+        ctx.theme.set_color("hl/value:sh-usage", self.VALUE_C)
         return ctx
 
     def test_a_string_metavar_renders_as_the_legacy_colorizer_did(self, ctx):
@@ -1796,7 +1796,7 @@ class TestMetavarNodes:
             yuio.string.NO_WRAP_END,
             self.PUNCT_C,
             "[",
-            self.LIT_C,
+            self.VALUE_C,
             ",",
             self.PUNCT_C,
             "...]",

@@ -219,7 +219,7 @@ and run `poe lint` to replace:
   `task.channel.warning(...)`, etc.). Comes with new `task/log` theme entries
   (decoration and color).
 - ✨ Added `yuio.string.ColorizedString.splitlines()`.
-- ✨ New theme color `hl/lit:sh-usage`, plain by default, for the values and
+- ✨ New theme color `hl/value:sh-usage`, plain by default, for the values and
   delimiters a user types verbatim in CLI usage, such as `fast` in `{fast|slow}`
   or the `:` in `<int>:<str>`. Placeholders like `<int>` stay `hl/metavar`, and
   the notation around them stays `hl/punct`.

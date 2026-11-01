@@ -65,7 +65,7 @@ def _append_literal(
     res: yuio.string.ColorizedString, ctx: yuio.string.ReprContext, s: str
 ):
     # Typed verbatim, unlike a placeholder or the notation around it.
-    res.append_color(ctx.get_color("hl/lit:sh-usage"))
+    res.append_color(ctx.get_color("hl/value:sh-usage"))
     res.append_str(s)
 
 
@@ -249,7 +249,7 @@ class Choice(Desc):
             if i > 0:
                 _append_punct(res, ctx, "|")
             if isinstance(item, str):
-                _append_value(res, ctx, item, "hl/lit:sh-usage")
+                _append_value(res, ctx, item, "hl/value:sh-usage")
             else:
                 res.append_colorized_str(ctx.str(item))
         if braces:
