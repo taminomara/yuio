@@ -1659,143 +1659,43 @@ class TestHelperFunctions:
     def test_quote(self, input, expected):
         assert yuio.cli._quote(input) == expected
 
-    @pytest.mark.parametrize(
-        ("desc", "nargs", "expected"),
-        [
-            (
-                yuio.desc.List(yuio.desc.Metavar("int"), None),
-                "+",
-                yuio.desc.Metavar("int"),
-            ),
-            (
-                yuio.desc.List(
-                    yuio.desc.Tuple(
-                        (yuio.desc.Metavar("str"), yuio.desc.Metavar("int")), ":"
-                    ),
-                    " ",
-                ),
-                "+",
-                yuio.desc.Tuple(
-                    (yuio.desc.Metavar("str"), yuio.desc.Metavar("int")), ":"
-                ),
-            ),
-            (
-                yuio.desc.Tuple(
-                    (yuio.desc.Metavar("int"), yuio.desc.Metavar("str")), " "
-                ),
-                2,
-                (yuio.desc.Metavar("int"), yuio.desc.Metavar("str")),
-            ),
-            (
-                yuio.desc.Text("desc"),
-                2,
-                yuio.desc.Text("desc"),
-            ),
-            (
-                yuio.desc.Metavar("secret", discardable=True),
-                "+",
-                yuio.desc.Metavar("secret", discardable=True),
-            ),
-            (
-                yuio.desc.Choice(
-                    (
-                        yuio.desc.List(yuio.desc.Metavar("int"), None),
-                        yuio.desc.Metavar("str"),
-                    )
-                ),
-                "+",
-                yuio.desc.Choice(
-                    (
-                        yuio.desc.List(yuio.desc.Metavar("int"), None),
-                        yuio.desc.Metavar("str"),
-                    )
-                ),
-            ),
-            (
-                yuio.desc.List(yuio.desc.Metavar("int"), None),
-                "*",
-                yuio.desc.Metavar("int"),
-            ),
-            (
-                yuio.desc.List(yuio.desc.Metavar("int"), None),
-                2,
-                yuio.desc.List(yuio.desc.Metavar("int"), None),
-            ),
-            (
-                yuio.desc.Tuple(
-                    (yuio.desc.Metavar("int"), yuio.desc.Metavar("str")), " "
-                ),
-                "+",
-                yuio.desc.Tuple(
-                    (yuio.desc.Metavar("int"), yuio.desc.Metavar("str")), " "
-                ),
-            ),
-            (
-                yuio.desc.List(yuio.desc.Metavar("int"), None),
-                "?",
-                yuio.desc.List(yuio.desc.Metavar("int"), None),
-            ),
-        ],
-    )
-    def test_element_metavars(self, desc, nargs, expected):
-        assert yuio.cli._element_metavars(desc, nargs) == expected
-
-    @pytest.mark.parametrize(
-        ("parser", "expected"),
-        [
-            (
-                yuio.parse.List(yuio.parse.Int()),
-                yuio.desc.Metavar("int", discardable=True),
-            ),
-            (
-                yuio.parse.Dict(yuio.parse.Str(), yuio.parse.Int()),
-                yuio.desc.Tuple(
-                    (
-                        yuio.desc.Metavar("str", discardable=True),
-                        yuio.desc.Metavar("int", discardable=True),
-                    ),
-                    ":",
-                ),
-            ),
-            (
-                yuio.parse.Tuple(yuio.parse.Int(), yuio.parse.Str()),
-                (
-                    yuio.desc.Metavar("int", discardable=True),
-                    yuio.desc.Metavar("str", discardable=True),
-                ),
-            ),
-            (
-                yuio.parse.WithMeta(
-                    yuio.parse.Tuple(yuio.parse.Int(), yuio.parse.Str()), desc="desc"
-                ),
-                yuio.desc.Text("desc"),
-            ),
-        ],
-    )
-    def test_element_metavars_of_parsers(self, parser, expected):
-        assert (
-            yuio.cli._element_metavars(parser.describe(), parser.get_nargs())
-            == expected
-        )
-
 
 class TestMetavarNodes:
+    AB = yuio.desc.Tuple((yuio.desc.Metavar("a"), yuio.desc.Metavar("b")), " ")
+    INTS = yuio.desc.List(yuio.desc.Metavar("int"), None)
+    INTS_OR_STR = yuio.desc.Choice((INTS, yuio.desc.Metavar("str")))
+
     @pytest.mark.parametrize(
-        ("metavar", "n", "expected"),
+        ("metavar", "nargs", "n", "expected"),
         [
-            ("", 0, yuio.desc.Metavar("argument")),
-            ((), 0, yuio.desc.Metavar("argument")),
-            (("", "<x>"), 1, yuio.desc.Metavar("x")),
-            (("", "<x>"), 0, yuio.desc.Text("")),
-            ("<n>", 0, yuio.desc.Metavar("n")),
-            (yuio.desc.Text(""), 0, yuio.desc.Text("")),
-            (("<a>", "<b>"), 5, yuio.desc.Metavar("b")),
+            ("", 1, 0, yuio.desc.Metavar("argument")),
+            ("<n>", 1, 0, yuio.desc.Metavar("n")),
+            (yuio.desc.Text(""), 1, 0, yuio.desc.Metavar("argument")),
+            (AB, 2, 1, yuio.desc.Metavar("b")),
+            (AB, 2, 5, yuio.desc.Metavar("b")),
+            (AB, "+", 0, AB),
+            (AB, 1, 0, AB),
+            (yuio.desc.Tuple((), " "), 2, 0, yuio.desc.Metavar("argument")),
+            (INTS, "+", 0, yuio.desc.Metavar("int")),
+            (INTS, "*", 0, yuio.desc.Metavar("int")),
+            (INTS, 2, 0, INTS),
+            (INTS_OR_STR, "+", 0, INTS_OR_STR),
         ],
     )
-    def test_nth_metavar_wraps_and_clamps(self, metavar, n, expected):
+    def test_nth_metavar_unpacks_by_nargs(self, metavar, nargs, n, expected):
         opt = int_option()
         opt.metavar = metavar
+        opt.nargs = nargs
         assert opt.nth_metavar(n) == expected
+
+    def test_tuple_parser_names_each_argument(self):
+        opt = yuio.cli.ParseManyOption(
+            flags=["--pair"],
+            dest="pair",
+            parser=yuio.parse.Tuple(yuio.parse.Int(), yuio.parse.Str()),
+        )
+        assert opt.nth_metavar(0) == yuio.desc.Metavar("int", discardable=True)
+        assert opt.nth_metavar(1) == yuio.desc.Metavar("str", discardable=True)
 
     METAVAR_C = yuio.color.Color.FORE_RED
     PUNCT_C = yuio.color.Color.FORE_CYAN

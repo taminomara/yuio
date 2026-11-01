@@ -1656,7 +1656,6 @@ class _PreScannedOption(yuio.cli.Option[_t.Never]):
             nargs=0,
             allow_no_args=True,
             required=False,
-            metavar=(),
             mutex_group=None,
             usage=yuio.COLLAPSE,
             help=self._HELP,

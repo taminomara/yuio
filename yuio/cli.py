@@ -828,14 +828,14 @@ class Option(abc.ABC, _t.Generic[T_cov]):
 
     """
 
-    metavar: str | yuio.desc.Desc | tuple[str | yuio.desc.Desc, ...]
+    metavar: str | yuio.desc.Desc = ""
     """
     Option's meta variable, used for displaying help messages.
 
     Strings are converted to description nodes with :meth:`yuio.desc.Desc.of`.
-    If :attr:`~Option.nargs` is an integer, this can be a tuple of metavars,
-    one for each argument. If :attr:`~Option.nargs` is zero, this can be an empty
-    tuple.
+    When :attr:`~Option.nargs` is an integer, a :class:`yuio.desc.Tuple` names
+    each argument; when it is ``"+"`` or ``"*"``, a :class:`yuio.desc.List`
+    names the repeated one.
 
     """
 
@@ -1177,13 +1177,19 @@ class Option(abc.ABC, _t.Generic[T_cov]):
 
         """
 
-        if not self.metavar:
+        node = yuio.desc.Desc.of(self.metavar)
+        if (
+            isinstance(self.nargs, int)
+            and self.nargs > 1
+            and isinstance(node, yuio.desc.Tuple)
+            and node.items
+        ):
+            node = node.items[min(n, len(node.items) - 1)]
+        elif self.nargs in ("+", "*") and isinstance(node, yuio.desc.List):
+            node = node.item
+        if not str(node):
             return yuio.desc.Metavar("argument")
-        if isinstance(self.metavar, tuple):
-            metavar = self.metavar[min(n, len(self.metavar) - 1)]
-        else:
-            metavar = self.metavar
-        return yuio.desc.Desc.of(metavar)
+        return node
 
 
 @dataclass(eq=False, kw_only=True)
@@ -1339,7 +1345,6 @@ class BoolOption(ParserOption[bool]):
             nargs=0,
             allow_no_args=True,
             required=required,
-            metavar=(),
             mutex_group=mutex_group,
             usage=usage,
             help=help,
@@ -1579,7 +1584,7 @@ class ParseManyOption(ParserOption[T], _t.Generic[T]):
             nargs=nargs,
             allow_no_args=allow_no_args,
             required=required,
-            metavar=_element_metavars(parser.describe(), nargs),
+            metavar=parser.describe(),
             mutex_group=mutex_group,
             usage=usage,
             help=help,
@@ -1685,6 +1690,11 @@ class CollectOption(ParserOption[T], _t.Generic[T]):
                 "that limits length of its collection"
             )
 
+        # Each occurrence takes one element of the collection.
+        metavar = parser.describe()
+        if isinstance(metavar, yuio.desc.List):
+            metavar = metavar.item
+
         super().__init__(
             flags=flags,
             allow_inline_arg=True,
@@ -1692,7 +1702,7 @@ class CollectOption(ParserOption[T], _t.Generic[T]):
             nargs=1,
             allow_no_args=False,
             required=required,
-            metavar=_element_metavars(parser.describe(), nargs),
+            metavar=metavar,
             mutex_group=mutex_group,
             usage=usage,
             help=help,
@@ -1766,7 +1776,6 @@ class StoreConstOption(ValueOption[T], _t.Generic[T]):
             nargs=0,
             allow_no_args=True,
             required=required,
-            metavar=(),
             mutex_group=mutex_group,
             usage=usage,
             help=help,
@@ -1942,7 +1951,6 @@ class VersionOption(Option[_t.Never]):
             nargs=0,
             allow_no_args=True,
             required=False,
-            metavar=(),
             mutex_group=None,
             usage=usage,
             help=help,
@@ -2009,7 +2017,6 @@ class BugReportOption(Option[_t.Never]):
             nargs=0,
             allow_no_args=True,
             required=False,
-            metavar=(),
             mutex_group=None,
             usage=usage,
             help=help,
@@ -2152,7 +2159,7 @@ class CompletionOption(Option[_t.Never]):
             serializer.add_option(
                 flags=option.flags,
                 nargs=option.nargs,
-                metavar=option.metavar,
+                metavar=_completion_metavars(option),
                 help=help,
                 completer=completer,
                 is_many=is_many,
@@ -2184,7 +2191,7 @@ class CompletionOption(Option[_t.Never]):
             serializer.add_option(
                 flags=flags,
                 nargs=nargs,
-                metavar=option.metavar,
+                metavar=_completion_metavars(option),
                 help=help,
                 completer=completer,
                 is_many=is_many,
@@ -2232,7 +2239,6 @@ class HelpOption(Option[_t.Never]):
             nargs=0,
             allow_no_args=True,
             required=False,
-            metavar=(),
             mutex_group=None,
             usage=usage,
             help=help,
@@ -3069,7 +3075,7 @@ def _check_nargs(opt: _BoundOption, flag: Flag | None, args: list[Argument]):
                 if opt.flags is yuio.POSITIONAL:
                     raise ArgumentError(
                         "Missing required positional <c msg/text:code/sh-usage hl/flag:sh-usage>%s</c>",
-                        str(opt.nth_metavar(0)),
+                        opt.nth_metavar(0),
                         flag=flag,
                         option=opt.wrapped,
                     )
@@ -3086,7 +3092,7 @@ def _check_nargs(opt: _BoundOption, flag: Flag | None, args: list[Argument]):
                     "Missing required positional%s %s",
                     s,
                     yuio.string.JoinStr(
-                        [str(opt.nth_metavar(i)) for i in range(len(args), n)],
+                        [opt.nth_metavar(i) for i in range(len(args), n)],
                         color="msg/text:code/sh-usage hl/flag:sh-usage",
                     ),
                     flag=flag,
@@ -3300,15 +3306,9 @@ class _HelpFormatter:
             self.nodes.append(arg_group)
 
 
-def _element_metavars(
-    desc: yuio.desc.Desc, nargs: str | int
-) -> yuio.desc.Desc | tuple[yuio.desc.Desc, ...]:
-    if isinstance(nargs, int):
-        if isinstance(desc, yuio.desc.Tuple):
-            return desc.items
-    elif nargs in ("+", "*") and isinstance(desc, yuio.desc.List):
-        return desc.item
-    return desc
+def _completion_metavars(option: Option[_t.Any]) -> list[str]:
+    n = option.nargs if isinstance(option.nargs, int) else 1
+    return [str(option.nth_metavar(i)) for i in range(n)]
 
 
 _ARGS_COLUMN_WIDTH = 26
