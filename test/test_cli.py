@@ -1661,17 +1661,17 @@ class TestHelperFunctions:
 
 
 class TestMetavarNodes:
-    AB = yuio.desc.Tuple((yuio.desc.Metavar("a"), yuio.desc.Metavar("b")), " ")
-    INTS = yuio.desc.List(yuio.desc.Metavar("int"), None)
+    AB = yuio.desc.Tuple((yuio.desc.Metavar("<a>"), yuio.desc.Metavar("<b>")), " ")
+    INTS = yuio.desc.List(yuio.desc.Metavar("<int>"), None)
 
     @pytest.mark.parametrize(
         ("metavar", "n", "expected"),
         [
-            (yuio.desc.Metavar("n"), 0, yuio.desc.Metavar("n")),
-            (yuio.desc.Text(""), 0, yuio.desc.Metavar("argument")),
-            ((), 0, yuio.desc.Metavar("argument")),
-            (AB.items, 1, yuio.desc.Metavar("b")),
-            (AB.items, 5, yuio.desc.Metavar("b")),
+            (yuio.desc.Metavar("<n>"), 0, yuio.desc.Metavar("<n>")),
+            (yuio.desc.Text(""), 0, yuio.desc.Metavar("<argument>")),
+            ((), 0, yuio.desc.Metavar("<argument>")),
+            (AB.items, 1, yuio.desc.Metavar("<b>")),
+            (AB.items, 5, yuio.desc.Metavar("<b>")),
             (AB, 1, AB),
             (INTS, 0, INTS),
         ],
@@ -1684,14 +1684,14 @@ class TestMetavarNodes:
     @pytest.mark.parametrize(
         ("desc", "nargs", "expected"),
         [
-            (INTS, "+", yuio.desc.Metavar("int")),
-            (INTS, "*", yuio.desc.Metavar("int")),
-            (INTS, 1, (yuio.desc.Metavar("int"),)),
-            (INTS, 3, (yuio.desc.Metavar("int"),) * 3),
+            (INTS, "+", yuio.desc.Metavar("<int>")),
+            (INTS, "*", yuio.desc.Metavar("<int>")),
+            (INTS, 1, (yuio.desc.Metavar("<int>"),)),
+            (INTS, 3, (yuio.desc.Metavar("<int>"),) * 3),
             (yuio.desc.List(AB, None), 2, (AB, AB)),
             (AB, 2, AB.items),
             (AB, "+", AB),
-            (yuio.desc.Metavar("secret"), "+", yuio.desc.Metavar("secret")),
+            (yuio.desc.Metavar("<secret>"), "+", yuio.desc.Metavar("<secret>")),
             (yuio.desc.Text("desc"), 2, yuio.desc.Text("desc")),
         ],
     )
@@ -1744,8 +1744,8 @@ class TestMetavarNodes:
             dest="pair",
             parser=yuio.parse.Tuple(yuio.parse.Int(), yuio.parse.Str()),
         )
-        assert opt.nth_metavar(0) == yuio.desc.Metavar("int", discardable=True)
-        assert opt.nth_metavar(1) == yuio.desc.Metavar("str", discardable=True)
+        assert opt.nth_metavar(0) == yuio.desc.Metavar("<int>", discardable=True)
+        assert opt.nth_metavar(1) == yuio.desc.Metavar("<str>", discardable=True)
 
     METAVAR_C = yuio.color.Color.FORE_RED
     PUNCT_C = yuio.color.Color.FORE_CYAN
@@ -1761,20 +1761,17 @@ class TestMetavarNodes:
         ctx.theme.set_color("hl/value:sh-usage", self.VALUE_C)
         return ctx
 
-    def test_a_string_metavar_renders_as_the_legacy_colorizer_did(self, ctx):
+    def test_a_free_form_metavar_renders_as_one_value_token(self, ctx):
         opt = int_option()
-        opt.metavar = yuio.desc.Text("<a> <b>")
+        opt.metavar = yuio.desc.Desc.of("<a> <b>")
         parts = list(opt.format_metavar(ctx))
-        assert yuio.string.NO_WRAP_START not in parts
         assert parts == [
             self.PUNCT_C,
             " ",
-            self.METAVAR_C,
-            "<a>",
-            self.PUNCT_C,
-            " ",
-            self.METAVAR_C,
-            "<b>",
+            yuio.string.NO_WRAP_START,
+            self.VALUE_C,
+            "<a> <b>",
+            yuio.string.NO_WRAP_END,
         ]
 
     def test_help_all_alias_renders_the_value_as_a_colorized_node(self, ctx):
@@ -1818,14 +1815,14 @@ class TestMetavarNodes:
         [
             (
                 yuio.parse.List(yuio.parse.Int()),
-                yuio.desc.Metavar("int", discardable=True),
+                yuio.desc.Metavar("<int>", discardable=True),
             ),
             (
                 yuio.parse.Dict(yuio.parse.Str(), yuio.parse.Int()),
                 yuio.desc.Tuple(
                     (
-                        yuio.desc.Metavar("str", discardable=True),
-                        yuio.desc.Metavar("int", discardable=True),
+                        yuio.desc.Metavar("<str>", discardable=True),
+                        yuio.desc.Metavar("<int>", discardable=True),
                     ),
                     ":",
                 ),

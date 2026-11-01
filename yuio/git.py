@@ -1411,7 +1411,8 @@ T = _t.TypeVar("T")
 
 class _RefParserImpl(yuio.parse.Str, _t.Generic[T]):
     def describe(self) -> yuio.desc.Desc:
-        return yuio.desc.Metavar(self.__class__.__name__.removesuffix("Parser").lower())
+        name = self.__class__.__name__.removesuffix("Parser").lower()
+        return yuio.desc.Metavar(f"<{name}>")
 
 
 class RefParser(_RefParserImpl[Ref]):

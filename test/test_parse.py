@@ -3202,7 +3202,7 @@ class TestSecret:
     def test_describe_hides_the_inner_parser(self):
         assert yuio.parse.Secret(
             yuio.parse.OneOf(yuio.parse.Str(), ["a", "b"])
-        ).describe() == yuio.desc.Metavar("secret", discardable=True)
+        ).describe() == yuio.desc.Metavar("<secret>", discardable=True)
         assert (
             str(yuio.parse.List(yuio.parse.Secret(yuio.parse.Str())).describe())
             == "<secret>[ ...]"
@@ -3302,15 +3302,15 @@ class TestSecret:
 
 
 def test_value_parser_default_is_a_discardable_metavar():
-    assert yuio.parse.Str().describe() == yuio.desc.Metavar("str", discardable=True)
+    assert yuio.parse.Str().describe() == yuio.desc.Metavar("<str>", discardable=True)
     assert yuio.parse.Int().describe().is_discardable()
 
 
 def test_custom_metavars_are_not_discardable():
-    assert yuio.parse.Seconds().describe() == yuio.desc.Metavar("seconds")
+    assert yuio.parse.Seconds().describe() == yuio.desc.Metavar("<seconds>")
     assert yuio.parse.WithMeta(
         yuio.parse.Str(), desc="<commit>"
-    ).describe() == yuio.desc.Metavar("commit")
+    ).describe() == yuio.desc.Metavar("<commit>")
     assert yuio.parse.WithMeta(
         yuio.parse.Str(), desc="HH:MM:SS"
     ).describe() == yuio.desc.Text("HH:MM:SS")
@@ -3319,7 +3319,7 @@ def test_custom_metavars_are_not_discardable():
 def test_an_empty_label_forwards_to_the_inner_parser():
     assert yuio.parse.WithMeta(
         yuio.parse.Int(), desc=""
-    ).describe() == yuio.desc.Metavar("int", discardable=True)
+    ).describe() == yuio.desc.Metavar("<int>", discardable=True)
 
 
 def test_short_one_of_is_a_choice():

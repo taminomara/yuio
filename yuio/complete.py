@@ -1409,7 +1409,7 @@ class _ProgramSerializer:
             self._add_option(
                 ["c"],
                 1,
-                yuio.desc.Metavar("subcommand"),
+                yuio.desc.Metavar("<subcommand>"),
                 "Subcommand.",
                 _OptionSerializer.ChoiceWithDesc(
                     [

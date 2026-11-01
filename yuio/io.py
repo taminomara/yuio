@@ -1568,7 +1568,7 @@ def _hint_listing(
         node = node.item
     if not isinstance(node, yuio.desc.Choice):
         return None
-    return [yuio.desc.Desc.of(item) for item in node.items], note
+    return list(node.items), note
 
 
 def _delimiter_note(delimiter: str | None) -> str:

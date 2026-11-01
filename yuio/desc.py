@@ -29,6 +29,14 @@ to :class:`str` gives its plain single-line form, such as ``{a|b|<int>}``.
 .. autoclass:: Tuple
     :members:
 
+.. autofunction:: Concat
+
+.. autoclass:: Optional
+    :members:
+
+.. autoclass:: Ellipsis
+    :members:
+
 """
 
 from __future__ import annotations
@@ -36,22 +44,25 @@ from __future__ import annotations
 import abc
 import dataclasses
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass
 
 import yuio.string
 
 __all__ = [
     "Choice",
+    "Concat",
     "Desc",
+    "Ellipsis",
     "List",
     "Metavar",
+    "Optional",
     "Text",
     "Tuple",
 ]
 
 _METAVAR_RE = re.compile(r"<[^<>]+>")
 _width = yuio.string.line_width
-_TEXT_PUNCT_RE = re.compile(r"((?:[{}()[\]\\;!&|]|\s)+)")
 
 
 def _append_punct(
@@ -61,15 +72,14 @@ def _append_punct(
     res.append_str(s)
 
 
-def _append_literal(
+def _append_value(
     res: yuio.string.ColorizedString, ctx: yuio.string.ReprContext, s: str
 ):
-    # Typed verbatim, unlike a placeholder or the notation around it.
     res.append_color(ctx.get_color("hl/value:sh-usage"))
     res.append_str(s)
 
 
-def _append_value(
+def _append_token(
     res: yuio.string.ColorizedString,
     ctx: yuio.string.ReprContext,
     s: str,
@@ -113,8 +123,8 @@ class Desc(abc.ABC):
         """
         Shorten this node so that its plain form fits into ``width`` columns.
 
-        Choices and tuples drop whole values, replacing them with ``…``.
-        A node that fits is returned as is.
+        Choices and tuples drop whole values, replacing them with
+        an :class:`Ellipsis`. A node that fits is returned as is.
 
         """
 
@@ -133,20 +143,20 @@ class Desc(abc.ABC):
         if isinstance(value, Desc):
             return value
         if _METAVAR_RE.fullmatch(value):
-            return Metavar(value[1:-1])
+            return Metavar(value)
         return Text(value)
 
 
 @dataclass(frozen=True, slots=True)
 class Metavar(Desc):
     """
-    A placeholder for a value, rendered as ``<name>``.
+    Text that stands in for a value, such as ``<int>`` or ``HH``.
 
     """
 
     name: str
     """
-    Placeholder name, without angle brackets.
+    Placeholder text, rendered as is.
 
     """
 
@@ -158,26 +168,26 @@ class Metavar(Desc):
     """
 
     def __str__(self) -> str:
-        return f"<{self.name}>"
+        return self.name
 
     def __colorized_str__(
         self, ctx: yuio.string.ReprContext, /
     ) -> yuio.string.ColorizedString:
         res = yuio.string.ColorizedString()
-        _append_value(res, ctx, str(self), "hl/metavar:sh-usage")
+        _append_token(res, ctx, self.name, "hl/metavar:sh-usage")
         return res
 
     def is_discardable(self) -> bool:
         return self.discardable
 
     def truncate(self, width: int, /) -> Desc:
-        return _truncate_text(self, width)
+        return _truncate_token(self, width)
 
 
 @dataclass(frozen=True, slots=True)
 class Text(Desc):
     """
-    Free-form text, rendered as is.
+    Text the user types as written, such as a literal value or a delimiter.
 
     """
 
@@ -193,65 +203,65 @@ class Text(Desc):
     def __colorized_str__(
         self, ctx: yuio.string.ReprContext, /
     ) -> yuio.string.ColorizedString:
-        punct_color = ctx.get_color("hl/punct:sh-usage")
-        metavar_color = ctx.get_color("hl/metavar:sh-usage")
-
         res = yuio.string.ColorizedString()
-        is_punctuation = False
-        for part in _TEXT_PUNCT_RE.split(self.text):
-            res.append_color(punct_color if is_punctuation else metavar_color)
-            res.append_str(part)
-            is_punctuation = not is_punctuation
+        _append_token(res, ctx, self.text, "hl/value:sh-usage")
         return res
 
     def truncate(self, width: int, /) -> Desc:
-        return _truncate_text(self, width)
+        return _truncate_token(self, width)
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, slots=True, init=False)
 class Choice(Desc):
     """
+    Choice(items: Iterable[str | Desc], /)
+
     One of several alternatives, rendered as ``{a|b}``.
 
-    Nested choices are flattened into this one.
+    Strings become :class:`Text` nodes, nested choices are flattened
+    into this one.
 
     """
 
-    items: tuple[str | Desc, ...]
+    items: tuple[Desc, ...]
     """
-    Alternatives. Strings are literal values.
+    Alternatives.
 
     """
 
-    def __post_init__(self):
-        items: list[str | Desc] = []
-        for item in self.items:
-            if isinstance(item, Choice):
-                # Nested choices are already flat.
-                items.extend(item.items)
+    def __init__(self, items: Iterable[str | Desc], /):
+        flat: list[Desc] = []
+        for item in items:
+            if isinstance(item, str):
+                flat.append(Text(item))
+            elif isinstance(item, Choice):
+                flat.extend(item.items)
             else:
-                items.append(item)
-        object.__setattr__(self, "items", tuple(items))
+                flat.append(item)
+        object.__setattr__(self, "items", tuple(flat))
 
     def __str__(self) -> str:
-        if len(self.items) == 1:
-            return str(self.items[0])
-        return "{" + "|".join(map(str, self.items)) + "}"
+        return self._plain(braces=len(self.items) != 1)
 
     def __colorized_str__(
         self, ctx: yuio.string.ReprContext, /
     ) -> yuio.string.ColorizedString:
+        return self._render(ctx, braces=len(self.items) != 1)
+
+    def _plain(self, *, braces: bool) -> str:
+        body = "|".join(map(str, self.items))
+        return "{" + body + "}" if braces else body
+
+    def _render(
+        self, ctx: yuio.string.ReprContext, *, braces: bool
+    ) -> yuio.string.ColorizedString:
         res = yuio.string.ColorizedString()
-        braces = len(self.items) != 1
         if braces:
             _append_punct(res, ctx, "{")
         for i, item in enumerate(self.items):
             if i > 0:
                 _append_punct(res, ctx, "|")
-            if isinstance(item, str):
-                _append_value(res, ctx, item, "hl/value:sh-usage")
-            else:
-                res.append_colorized_str(ctx.str(item))
+            res.append_colorized_str(ctx.str(item))
         if braces:
             _append_punct(res, ctx, "}")
         return res
@@ -263,16 +273,14 @@ class Choice(Desc):
         if _width(str(self)) <= width:
             return self
         for n in range(len(self.items) - 1, 0, -1):
-            res = Choice(self.items[:n] + ("…",))
+            res = Choice(self.items[:n] + (Ellipsis(),))
             if _width(str(res)) <= width:
                 return res
         if self.items:
-            first = self.items[0]
-            first = Text(first) if isinstance(first, str) else first
-            first = _truncate_first(first, width - _width("{|…}"))
+            first = _truncate_first(self.items[0], width - _width("{|…}"))
             if first is not None:
-                return Choice((first, "…"))
-        return Choice(("…",))
+                return Choice((first, Ellipsis()))
+        return Choice((Ellipsis(),))
 
 
 @dataclass(frozen=True, slots=True)
@@ -303,7 +311,7 @@ class List(Desc):
         res = yuio.string.ColorizedString()
         res.append_colorized_str(ctx.str(self.item))
         _append_punct(res, ctx, "[")
-        _append_literal(res, ctx, self.delimiter if self.delimiter is not None else " ")
+        _append_value(res, ctx, self.delimiter if self.delimiter is not None else " ")
         _append_punct(res, ctx, "...]")
         return res
 
@@ -345,7 +353,7 @@ class Tuple(Desc):
         res = yuio.string.ColorizedString()
         for i, item in enumerate(self.items):
             if i > 0:
-                _append_literal(res, ctx, self.delimiter)
+                _append_value(res, ctx, self.delimiter)
             res.append_colorized_str(ctx.str(item))
         return res
 
@@ -353,14 +361,84 @@ class Tuple(Desc):
         if _width(str(self)) <= width:
             return self
         for n in range(len(self.items) - 1, 0, -1):
-            res = Tuple(self.items[:n] + (Text("…"),), self.delimiter)
+            res = Tuple(self.items[:n] + (Ellipsis(),), self.delimiter)
             if _width(str(res)) <= width:
                 return res
         if self.items:
             first = _truncate_first(self.items[0], width - _width(self.delimiter) - 1)
             if first is not None:
-                return Tuple((first, Text("…")), self.delimiter)
-        return Tuple((Text("…"),), self.delimiter)
+                return Tuple((first, Ellipsis()), self.delimiter)
+        return Tuple((Ellipsis(),), self.delimiter)
+
+
+def Concat(items: tuple[Desc, ...], /) -> Tuple:  # noqa: N802
+    """
+    Items written one after another: a :class:`Tuple` with an empty delimiter.
+
+    """
+
+    return Tuple(items, "")
+
+
+@dataclass(frozen=True, slots=True)
+class Optional(Desc):
+    """
+    A part that can be left out, rendered as ``[item]``.
+
+    """
+
+    item: Desc
+    """
+    Description of the optional part.
+
+    """
+
+    def __str__(self) -> str:
+        # The brackets already group a choice, so it needs no braces.
+        if isinstance(self.item, Choice):
+            return "[" + self.item._plain(braces=False) + "]"
+        return f"[{self.item}]"
+
+    def __colorized_str__(
+        self, ctx: yuio.string.ReprContext, /
+    ) -> yuio.string.ColorizedString:
+        res = yuio.string.ColorizedString()
+        _append_punct(res, ctx, "[")
+        if isinstance(self.item, Choice):
+            res.append_colorized_str(self.item._render(ctx, braces=False))
+        else:
+            res.append_colorized_str(ctx.str(self.item))
+        _append_punct(res, ctx, "]")
+        return res
+
+    def is_discardable(self) -> bool:
+        return self.item.is_discardable()
+
+    def truncate(self, width: int, /) -> Desc:
+        if _width(str(self)) <= width:
+            return self
+        return Optional(self.item.truncate(width - 2))
+
+
+@dataclass(frozen=True, slots=True)
+class Ellipsis(Desc):
+    """
+    Marks values dropped by :meth:`Desc.truncate`, rendered as ``…``.
+
+    """
+
+    def __str__(self) -> str:
+        return "…"
+
+    def __colorized_str__(
+        self, ctx: yuio.string.ReprContext, /
+    ) -> yuio.string.ColorizedString:
+        res = yuio.string.ColorizedString()
+        _append_punct(res, ctx, "…")
+        return res
+
+    def truncate(self, width: int, /) -> Desc:
+        return self
 
 
 def _truncate_first(node: Desc, width: int) -> Desc | None:
@@ -372,7 +450,7 @@ def _truncate_first(node: Desc, width: int) -> Desc | None:
     return res
 
 
-def _truncate_text(node: Desc, width: int) -> Desc:
+def _truncate_token(node: Metavar | Text, width: int) -> Desc:
     text = str(node)
     if _width(text) <= width:
         return node
@@ -381,4 +459,7 @@ def _truncate_text(node: Desc, width: int) -> Desc:
         if _width(kept + c) > width - 1:
             break
         kept += c
-    return Text(kept + "…")
+    if not kept:
+        return Ellipsis()
+    head = Metavar(kept) if isinstance(node, Metavar) else Text(kept)
+    return Concat((head, Ellipsis()))

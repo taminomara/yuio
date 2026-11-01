@@ -2,34 +2,68 @@ import pytest
 
 import yuio.string
 from yuio.color import Color
-from yuio.desc import Choice, Desc, List, Metavar, Text, Tuple
+from yuio.desc import (
+    Choice,
+    Concat,
+    Desc,
+    Ellipsis,
+    List,
+    Metavar,
+    Optional,
+    Text,
+    Tuple,
+)
 from yuio.string import NO_WRAP_END, NO_WRAP_START
 
 _PLAIN_CASES = [
-    (Metavar("int", discardable=True), "<int>", True),
-    (Metavar("commit"), "<commit>", False),
+    (Metavar("<int>", discardable=True), "<int>", True),
+    (Metavar("<commit>"), "<commit>", False),
+    (Metavar("HH"), "HH", False),
     (Text("a region"), "a region", False),
     (Text(""), "", False),
     (Choice(()), "{}", True),
     (Choice(("a",)), "a", False),
     (Choice(("a", "b")), "{a|b}", False),
     (
-        Choice((Metavar("int"), "a", "b", Metavar("str"))),
+        Choice((Metavar("<int>"), "a", "b", Metavar("<str>"))),
         "{<int>|a|b|<str>}",
         False,
     ),
-    (Choice((Choice(("a", "b")), Metavar("str"))), "{a|b|<str>}", False),
-    (Choice((Choice(()), Metavar("str"))), "<str>", False),
+    (Choice((Choice(("a", "b")), Metavar("<str>"))), "{a|b|<str>}", False),
+    (Choice((Choice(()), Metavar("<str>"))), "<str>", False),
     (
-        Choice((List(Choice(("a", "b")), None), Metavar("str"))),
+        Choice((List(Choice(("a", "b")), None), Metavar("<str>"))),
         "{{a|b}[ ...]|<str>}",
         False,
     ),
     (Choice(("a|b", "us east")), "{a|b|us east}", False),
     (List(Choice(("a", "b", "c")), ","), "{a|b|c}[,...]", False),
-    (List(Metavar("int"), None), "<int>[ ...]", False),
-    (Tuple((Metavar("int"), Metavar("str")), " "), "<int> <str>", False),
-    (Tuple((Metavar("int"),), " "), "<int>", False),
+    (List(Metavar("<int>"), None), "<int>[ ...]", False),
+    (Tuple((Metavar("<int>"), Metavar("<str>")), " "), "<int> <str>", False),
+    (Tuple((Metavar("<int>"),), " "), "<int>", False),
+    (Concat((Metavar("HH"), Text(":"), Metavar("MM"))), "HH:MM", False),
+    (Optional(Metavar("<int>")), "[<int>]", False),
+    (Optional(Metavar("<int>", discardable=True)), "[<int>]", True),
+    (Optional(Choice(("+", "-"))), "[+|-]", False),
+    (Optional(Choice(("+",))), "[+]", False),
+    (Ellipsis(), "…", False),
+    (
+        Concat(
+            (
+                Tuple((Metavar("YYYY"), Metavar("MM"), Metavar("DD")), "-"),
+                Optional(
+                    Concat(
+                        (
+                            Text(" "),
+                            Tuple((Metavar("HH"), Metavar("MM"), Metavar("SS")), ":"),
+                        )
+                    )
+                ),
+            )
+        ),
+        "YYYY-MM-DD[ HH:MM:SS]",
+        False,
+    ),
 ]
 
 
@@ -39,20 +73,25 @@ def test_plain_form_and_discardable(node: Desc, plain: str, discardable: bool):
     assert node.is_discardable() is discardable
 
 
-def test_nested_choice_flattens_at_construction():
-    assert Choice((Choice(("a", "b")), Metavar("str"))) == Choice(
-        ("a", "b", Metavar("str"))
+def test_choice_normalizes_items_at_construction():
+    assert Choice(("a", "b")) == Choice((Text("a"), Text("b")))
+    assert Choice((Choice(("a", "b")), Metavar("<str>"))) == Choice(
+        (Text("a"), Text("b"), Metavar("<str>"))
     )
-    assert Choice((Metavar("int"), Choice((Choice(("a",)), "b")))) == Choice(
-        (Metavar("int"), "a", "b")
+    assert Choice((Metavar("<int>"), Choice((Choice(("a",)), "b")))) == Choice(
+        (Metavar("<int>"), Text("a"), Text("b"))
     )
+
+
+def test_concat_is_a_tuple_without_a_delimiter():
+    assert Concat((Text("a"), Text("b"))) == Tuple((Text("a"), Text("b")), "")
 
 
 @pytest.mark.parametrize(
     ("value", "expected"),
     [
-        ("<shell>", Metavar("shell")),
-        ("<*.toml>", Metavar("*.toml")),
+        ("<shell>", Metavar("<shell>")),
+        ("<*.toml>", Metavar("<*.toml>")),
         ("a region", Text("a region")),
         ("", Text("")),
         ("<a> <b>", Text("<a> <b>")),
@@ -66,7 +105,7 @@ def test_of_parses_metavar_spelling(value: str, expected: Desc):
 
 
 def test_of_returns_a_node_as_is():
-    node = Metavar("int", discardable=True)
+    node = Metavar("<int>", discardable=True)
     assert Desc.of(node) is node
 
 
@@ -75,6 +114,7 @@ def ctx() -> yuio.string.ReprContext:
     ctx = yuio.string.ReprContext.make_dummy()
     ctx.theme.set_color("hl/metavar:sh-usage", Color.FORE_RED)
     ctx.theme.set_color("hl/punct:sh-usage", Color.FORE_CYAN)
+    ctx.theme.set_color("hl/value:sh-usage", Color.FORE_BLUE)
     return ctx
 
 
@@ -88,9 +128,19 @@ def test_colorized_text_equals_plain(node: Desc, ctx: yuio.string.ReprContext):
 
 
 def test_metavar_is_one_nowrap_token_in_metavar_color(ctx: yuio.string.ReprContext):
-    parts = list(ctx.str(Metavar("int")))
+    parts = list(ctx.str(Metavar("<int>")))
     assert parts.index(NO_WRAP_START) < parts.index("<int>") < parts.index(NO_WRAP_END)
     assert parts[parts.index("<int>") - 1] == ctx.get_color("hl/metavar:sh-usage")
+
+
+def test_text_is_one_nowrap_token_in_value_color(ctx: yuio.string.ReprContext):
+    parts = list(ctx.str(Text("a region")))
+    assert parts == [
+        NO_WRAP_START,
+        ctx.get_color("hl/value:sh-usage"),
+        "a region",
+        NO_WRAP_END,
+    ]
 
 
 def test_choice_values_are_nowrap_and_punctuation_is_punct_colored(
@@ -112,16 +162,30 @@ def test_choice_values_are_nowrap_and_punctuation_is_punct_colored(
         ]
 
 
-def test_text_keeps_the_legacy_split_and_wraps_freely(ctx: yuio.string.ReprContext):
-    parts = list(ctx.str(Text("YYYY-MM-DD[ HH:MM:SS]")))
-    assert NO_WRAP_START not in parts
-    assert "[ " in parts
-    assert parts[parts.index("[ ") - 1] == ctx.get_color("hl/punct:sh-usage")
-
-
 def test_a_wrapped_choice_breaks_only_at_bars(ctx: yuio.string.ReprContext):
     lines = ctx.str(Choice(("us-west-2", "us-east-1", "eu-west-1"))).wrap(14)
     assert [str(line) for line in lines] == ["{us-west-2|", "us-east-1|", "eu-west-1}"]
+
+
+def test_delimiters_are_colored_as_values(ctx: yuio.string.ReprContext):
+    value_color = ctx.get_color("hl/value:sh-usage")
+    punct_color = ctx.get_color("hl/punct:sh-usage")
+    parts = list(ctx.str(Tuple((Metavar("<a>"), Metavar("<b>")), ":")))
+    assert punct_color not in parts
+    assert parts[parts.index(":") - 1] == value_color
+    parts = list(ctx.str(List(Metavar("<a>"), ",")))
+    assert parts[parts.index("[") - 1] == punct_color
+    assert parts[parts.index(",") - 1] == value_color
+    assert parts[parts.index("...]") - 1] == punct_color
+
+
+def test_optional_brackets_and_ellipsis_are_punctuation(ctx: yuio.string.ReprContext):
+    punct_color = ctx.get_color("hl/punct:sh-usage")
+    parts = list(ctx.str(Optional(Metavar("<int>"))))
+    assert parts[parts.index("[") - 1] == punct_color
+    assert parts[parts.index("]") - 1] == punct_color
+    parts = list(ctx.str(Ellipsis()))
+    assert parts == [punct_color, "…"]
 
 
 REGIONS = tuple(f"region-{i:02}" for i in range(10))
@@ -130,42 +194,52 @@ REGIONS = tuple(f"region-{i:02}" for i in range(10))
 @pytest.mark.parametrize(
     ("node", "width", "expected"),
     [
-        (Metavar("int"), 5, Metavar("int")),
-        (Metavar("region-00"), 8, Text("<region…")),
-        (Metavar("region-00"), 0, Text("…")),
-        (Text("YYYY-MM-DD[ HH:MM:SS]"), 12, Text("YYYY-MM-DD[…")),
+        (Metavar("<int>"), 5, Metavar("<int>")),
+        (Metavar("<region-00>"), 8, Concat((Metavar("<region"), Ellipsis()))),
+        (Metavar("<region-00>"), 0, Ellipsis()),
+        (Text("a region"), 5, Concat((Text("a re"), Ellipsis()))),
         (Choice(("a", "b")), 5, Choice(("a", "b"))),
-        (Choice(("a", "bb")), 5, Choice(("a", "…"))),
-        (Choice(("a", "b")), 4, Choice(("…",))),
-        (Choice(("a", "b")), 2, Choice(("…",))),
-        (Choice(("a", "b")), 0, Choice(("…",))),
+        (Choice(("a", "bb")), 5, Choice(("a", Ellipsis()))),
+        (Choice(("a", "b")), 4, Choice((Ellipsis(),))),
+        (Choice(("a", "b")), 2, Choice((Ellipsis(),))),
+        (Choice(("a", "b")), 0, Choice((Ellipsis(),))),
         (
-            Choice((Metavar("region"), "b")),
+            Choice((Metavar("<region>"), "b")),
             8,
-            Choice((Text("<re…"), "…")),
+            Choice((Concat((Metavar("<re"), Ellipsis())), Ellipsis())),
         ),
-        (Choice(("region", "b")), 7, Choice((Text("re…"), "…"))),
         (
-            Tuple((Metavar("region"), Metavar("str")), " "),
+            Choice(("region", "b")),
             7,
-            Tuple((Text("<reg…"), Text("…")), " "),
+            Choice((Concat((Text("re"), Ellipsis())), Ellipsis())),
+        ),
+        (
+            Tuple((Metavar("<region>"), Metavar("<str>")), " "),
+            7,
+            Tuple((Concat((Metavar("<reg"), Ellipsis())), Ellipsis()), " "),
         ),
         (
             List(Choice(REGIONS), None),
             50,
-            List(Choice(REGIONS[:4] + ("…",)), None),
+            List(Choice(REGIONS[:4] + (Ellipsis(),)), None),
         ),
-        (List(Metavar("int"), ","), 6, List(Text("…"), ",")),
+        (List(Metavar("<int>"), ","), 6, List(Ellipsis(), ",")),
         (
-            Tuple((Metavar("int"), Metavar("str"), Metavar("bool")), " "),
+            Tuple((Metavar("<int>"), Metavar("<str>"), Metavar("<bool>")), " "),
             12,
-            Tuple((Metavar("int"), Text("…")), " "),
+            Tuple((Metavar("<int>"), Ellipsis()), " "),
         ),
         (
-            Tuple((Metavar("int"), Metavar("str")), " "),
+            Tuple((Metavar("<int>"), Metavar("<str>")), " "),
             3,
-            Tuple((Text("…"),), " "),
+            Tuple((Ellipsis(),), " "),
         ),
+        (
+            Optional(Metavar("<region>")),
+            6,
+            Optional(Concat((Metavar("<re"), Ellipsis()))),
+        ),
+        (Ellipsis(), 0, Ellipsis()),
     ],
 )
 def test_truncate(node: Desc, width: int, expected: Desc):
@@ -184,26 +258,16 @@ def test_truncated_list_renders_the_worked_example():
 
 
 def test_truncate_shortens_a_first_value_too_wide_to_keep_whole():
-    truncated = str(Choice((List(Choice(REGIONS), None), Metavar("str"))).truncate(50))
+    truncated = str(
+        Choice((List(Choice(REGIONS), None), Metavar("<str>"))).truncate(50)
+    )
     assert truncated == "{{region-00|region-01|region-02|…}[ ...]|…}"
     assert len(truncated) <= 50
 
 
 def test_truncate_measures_display_width():
     # Each CJK character takes two columns.
-    assert Text("日本語テキスト").truncate(7) == Text("日本語…")
+    assert Text("日本語テキスト").truncate(7) == Concat((Text("日本語"), Ellipsis()))
     truncated = Choice(("日本語", "English")).truncate(10)
-    assert truncated == Choice(("日本語", "…"))
+    assert truncated == Choice(("日本語", Ellipsis()))
     assert yuio.string.line_width(str(truncated)) <= 10
-
-
-def test_delimiters_are_colored_as_literals(ctx: yuio.string.ReprContext):
-    value_color = ctx.get_color("hl/value:sh-usage")
-    punct_color = ctx.get_color("hl/punct:sh-usage")
-    parts = list(ctx.str(Tuple((Metavar("a"), Metavar("b")), ":")))
-    assert punct_color not in parts
-    assert parts[parts.index(":") - 1] == value_color
-    parts = list(ctx.str(List(Metavar("a"), ",")))
-    assert parts[parts.index("[") - 1] == punct_color
-    assert parts[parts.index(",") - 1] == value_color
-    assert parts[parts.index("...]") - 1] == punct_color

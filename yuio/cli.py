@@ -1175,12 +1175,12 @@ class Option(abc.ABC, _t.Generic[T_cov]):
 
         if isinstance(self.metavar, tuple):
             if not self.metavar:
-                return yuio.desc.Metavar("argument")
+                return yuio.desc.Metavar("<argument>")
             node = self.metavar[min(n, len(self.metavar) - 1)]
         else:
             node = self.metavar
         if not str(node):
-            return yuio.desc.Metavar("argument")
+            return yuio.desc.Metavar("<argument>")
         return node
 
 
@@ -2063,7 +2063,7 @@ class CompletionOption(Option[_t.Never]):
             nargs=1,
             allow_no_args=True,
             required=False,
-            metavar=yuio.desc.Metavar("shell"),
+            metavar=yuio.desc.Metavar("<shell>"),
             mutex_group=None,
             usage=usage,
             help=help,

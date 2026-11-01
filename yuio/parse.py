@@ -1392,7 +1392,7 @@ class ValueParser(Parser[T], PartialParser, _t.Generic[T]):
 
     def describe(self) -> yuio.desc.Desc:
         return yuio.desc.Metavar(
-            _to_dash_case(self.__class__.__name__), discardable=True
+            f"<{_to_dash_case(self.__class__.__name__)}>", discardable=True
         )
 
     def describe_value(self, value: object, /) -> str:
@@ -3375,7 +3375,7 @@ class Seconds(TimeDelta):
         return datetime.timedelta(seconds=seconds)
 
     def describe(self) -> yuio.desc.Desc:
-        return yuio.desc.Metavar("seconds")
+        return yuio.desc.Metavar("<seconds>")
 
     def describe_value(self, value: object) -> str:
         if not self.check_type(value):
@@ -3433,7 +3433,7 @@ class Path(ValueParser[pathlib.Path]):
     def describe(self) -> yuio.desc.Desc:
         if self._extensions is not None:
             return yuio.desc.Choice(
-                tuple(yuio.desc.Metavar(f"*{e}") for e in self._extensions)
+                tuple(yuio.desc.Metavar(f"<*{e}>") for e in self._extensions)
             )
         else:
             return super().describe()
@@ -3619,7 +3619,7 @@ class Secret(Map[SecretValue[T], T], _t.Generic[T]):
         return None
 
     def describe(self) -> yuio.desc.Desc:
-        return yuio.desc.Metavar("secret", discardable=True)
+        return yuio.desc.Metavar("<secret>", discardable=True)
 
     def widget(
         self,
