@@ -349,9 +349,8 @@ class Argument:
         return str(self.metavar)
 
     def __colorized_str__(self, ctx: yuio.string.ReprContext) -> _ColorizedString:
-        return _ColorizedString(
-            ctx.get_color("msg/text:code/sh-usage hl/flag:sh-usage"),
-            str(self.metavar),
+        return ctx.str(self.metavar).with_base_color(
+            ctx.get_color("msg/text:code/sh-usage")
         )
 
 
@@ -541,7 +540,7 @@ class ArgumentError(yuio.PrettyException, ValueError):
         if argument and str(argument.metavar):
             if sep:
                 msg.append(", ")
-            msg.append("in <c msg/text:code/sh-usage hl/flag:sh-usage>%s</c>")
+            msg.append("in <c msg/text:code/sh-usage>%s</c>")
             args.append(argument.metavar)
 
         if self.path:
@@ -3068,7 +3067,7 @@ def _check_nargs(opt: _BoundOption, flag: Flag | None, args: list[Argument]):
             if not args:
                 if opt.flags is yuio.POSITIONAL:
                     raise ArgumentError(
-                        "Missing required positional <c msg/text:code/sh-usage hl/flag:sh-usage>%s</c>",
+                        "Missing required positional <c msg/text:code/sh-usage>%s</c>",
                         opt.nth_metavar(0),
                         flag=flag,
                         option=opt.wrapped,
@@ -3087,7 +3086,7 @@ def _check_nargs(opt: _BoundOption, flag: Flag | None, args: list[Argument]):
                     s,
                     yuio.string.JoinStr(
                         [opt.nth_metavar(i) for i in range(len(args), n)],
-                        color="msg/text:code/sh-usage hl/flag:sh-usage",
+                        color="msg/text:code/sh-usage",
                     ),
                     flag=flag,
                     option=opt.wrapped,
