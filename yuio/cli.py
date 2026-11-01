@@ -2151,7 +2151,7 @@ class CompletionOption(Option[_t.Never]):
             serializer.add_option(
                 flags=option.flags,
                 nargs=option.nargs,
-                metavar=_completion_metavars(option),
+                metavar=option.metavar,
                 help=help,
                 completer=completer,
                 is_many=is_many,
@@ -2183,7 +2183,7 @@ class CompletionOption(Option[_t.Never]):
             serializer.add_option(
                 flags=flags,
                 nargs=nargs,
-                metavar=_completion_metavars(option),
+                metavar=option.metavar,
                 help=help,
                 completer=completer,
                 is_many=is_many,
@@ -3310,11 +3310,6 @@ def _element_metavars(
     elif isinstance(desc, yuio.desc.Tuple) and isinstance(nargs, int):
         return desc.items
     return desc
-
-
-def _completion_metavars(option: Option[_t.Any]) -> list[str]:
-    n = option.nargs if isinstance(option.nargs, int) else 1
-    return [str(option.nth_metavar(i)) for i in range(n)]
 
 
 _ARGS_COLUMN_WIDTH = 26

@@ -84,6 +84,7 @@ import sys
 from dataclasses import dataclass
 
 import yuio
+import yuio.desc
 import yuio.string
 from yuio.util import commonprefix as _commonprefix
 
@@ -1157,7 +1158,7 @@ class _OptionSerializer(_CustomCompleterRegistrar):
         flags: list[str],
         path: str,
         nargs: str | int,
-        metavar: list[str],
+        metavar: yuio.desc.Desc | tuple[yuio.desc.Desc, ...],
         help: str | yuio.Disabled,
     ):
         super().__init__()
@@ -1165,7 +1166,7 @@ class _OptionSerializer(_CustomCompleterRegistrar):
         self._flags = flags
         self._path = path
         self._nargs = nargs
-        self._metavar = metavar
+        self._metavar = metavar if isinstance(metavar, tuple) else (metavar,)
         self._help: str | yuio.Disabled = help
 
     def dump(self, model: _OptionSerializer.Model):
@@ -1182,7 +1183,7 @@ class _OptionSerializer(_CustomCompleterRegistrar):
                 re.sub(
                     r"[\\ ]",
                     lambda s: "\\S" if s.group() == " " else "\\L",
-                    m,
+                    str(m),
                 )
                 or ""
                 for m in self._metavar
@@ -1367,7 +1368,7 @@ class _ProgramSerializer:
         self,
         flags: list[str] | yuio.Positional,
         nargs: str | int,
-        metavar: list[str],
+        metavar: yuio.desc.Desc | tuple[yuio.desc.Desc, ...],
         help: str | yuio.Disabled,
         completer: Completer | None,
         is_many: bool,
@@ -1385,7 +1386,7 @@ class _ProgramSerializer:
         self,
         flags: list[str],
         nargs: str | int,
-        metavar: list[str],
+        metavar: yuio.desc.Desc | tuple[yuio.desc.Desc, ...],
         help: str | yuio.Disabled,
         model: _OptionSerializer.Model,
     ):
@@ -1408,7 +1409,7 @@ class _ProgramSerializer:
             self._add_option(
                 ["c"],
                 1,
-                ["<subcommand>"],
+                yuio.desc.Metavar("subcommand"),
                 "Subcommand.",
                 _OptionSerializer.ChoiceWithDesc(
                     [
