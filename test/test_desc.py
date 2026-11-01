@@ -195,3 +195,14 @@ def test_truncate_measures_display_width():
     truncated = Choice(("日本語", "English")).truncate(10)
     assert truncated == Choice(("日本語", "…"))
     assert yuio.string.line_width(str(truncated)) <= 10
+
+
+def test_delimiters_are_colored_as_values(ctx: yuio.string.ReprContext):
+    metavar_color = ctx.get_color("hl/metavar:sh-usage")
+    punct_color = ctx.get_color("hl/punct:sh-usage")
+    # Consecutive parts of one color share it, so the tuple has no punct color.
+    assert punct_color not in ctx.str(Tuple((Metavar("a"), Metavar("b")), ":"))
+    parts = list(ctx.str(List(Metavar("a"), ",")))
+    assert parts[parts.index("[") - 1] == punct_color
+    assert parts[parts.index(",") - 1] == metavar_color
+    assert parts[parts.index("...]") - 1] == punct_color

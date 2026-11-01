@@ -1793,7 +1793,11 @@ class TestMetavarNodes:
             "<int>",
             yuio.string.NO_WRAP_END,
             self.PUNCT_C,
-            "[,...]",
+            "[",
+            self.METAVAR_C,
+            ",",
+            self.PUNCT_C,
+            "...]",
             self.STR_C,
             "'",
         ]

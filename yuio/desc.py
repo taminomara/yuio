@@ -61,6 +61,14 @@ def _append_punct(
     res.append_str(s)
 
 
+def _append_delimiter(
+    res: yuio.string.ColorizedString, ctx: yuio.string.ReprContext, s: str
+):
+    # A delimiter is typed by the user, unlike the notation around it.
+    res.append_color(ctx.get_color("hl/metavar:sh-usage"))
+    res.append_str(s)
+
+
 def _append_value(
     res: yuio.string.ColorizedString, ctx: yuio.string.ReprContext, s: str
 ):
@@ -291,7 +299,11 @@ class List(Desc):
     ) -> yuio.string.ColorizedString:
         res = yuio.string.ColorizedString()
         res.append_colorized_str(ctx.str(self.item))
-        _append_punct(res, ctx, self._tail())
+        _append_punct(res, ctx, "[")
+        _append_delimiter(
+            res, ctx, self.delimiter if self.delimiter is not None else " "
+        )
+        _append_punct(res, ctx, "...]")
         return res
 
     def truncate(self, width: int, /) -> Desc:
@@ -332,7 +344,7 @@ class Tuple(Desc):
         res = yuio.string.ColorizedString()
         for i, item in enumerate(self.items):
             if i > 0:
-                _append_punct(res, ctx, self.delimiter)
+                _append_delimiter(res, ctx, self.delimiter)
             res.append_colorized_str(ctx.str(item))
         return res
 
