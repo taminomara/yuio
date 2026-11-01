@@ -294,7 +294,7 @@ def stop(
     /,
     *,
     #: Timeout before force-killing.
-    timeout: yuio.ty.NonNegSeconds | yuio.ty.NonNegTimeDelta = yuio.config.field(
+    timeout: yuio.ty.NonNegTimeDelta | yuio.ty.NonNegSeconds = yuio.config.field(
         default=datetime.timedelta(seconds=10), flags=["-t", "--timeout"]
     ),
 ):

@@ -221,6 +221,8 @@ class C(Config):
 
 These are not necessarily bad things, but current API is a bit confusing.
 
+Also, config validation needs to be able to access parsing/error context.
+
 ### FEATURE-A13: allow customising keys which contain fields when reading a config from a file
 
 E.g.:
@@ -255,4 +257,24 @@ register_type_hint_conversion_for(
     # Foo,  # Or Foo[T], or Foo[Any]?
     ...
 )
+```
+
+### FEATURE-A16:
+
+`yuio.ty.Dir` expects an existing dir, but consumers often need non-existent one. Make Dir accept both, add Existing and NonExistent variants.
+
+### FEATURE-A17:
+
+Parsing error/context with both path and position set. When parsing a string within a config file, e.g.:
+
+```yaml
+key:
+  subkey: 'value:value'
+```
+
+```txt
+Error at config.yaml, in key.subkey:
+  value:value
+        ~~~~~
+  Expected int or something, found 'value'
 ```

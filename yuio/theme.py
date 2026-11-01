@@ -207,7 +207,7 @@ Color paths
     -   ``hl/prog``: program name in CLI usage and shell highlighting,
     -   ``hl/flag``: CLI flags,
     -   ``hl/metavar``: meta variables in CLI usage,
-    -   ``hl/value:sh-usage``: literal values and delimiters in CLI usage.
+    -   ``hl/value``: literal values and delimiters in CLI usage.
 
 .. color-path:: `tb/heading`
                 `tb/message`
