@@ -50,18 +50,26 @@ _PLAIN_CASES = [
     (
         Concat(
             (
-                Tuple((Metavar("YYYY"), Metavar("MM"), Metavar("DD")), "-"),
+                Concat(
+                    (
+                        Metavar("YYYY"),
+                        Text("-"),
+                        Metavar("MM"),
+                        Text("-"),
+                        Metavar("DD"),
+                    )
+                ),
                 Optional(
                     Concat(
                         (
                             Text(" "),
-                            Tuple((Metavar("HH"), Metavar("MM"), Metavar("SS")), ":"),
+                            Concat((Metavar("HH"), Text(":"), Metavar("MM"))),
                         )
                     )
                 ),
             )
         ),
-        "YYYY-MM-DD[ HH:MM:SS]",
+        "YYYY-MM-DD[ HH:MM]",
         False,
     ),
 ]
@@ -83,10 +91,9 @@ def test_choice_normalizes_items_at_construction():
     )
 
 
-def test_concat_is_an_atomic_tuple_without_a_delimiter():
-    assert Concat((Text("a"), Text("b"))) == Tuple(
-        (Text("a"), Text("b")), "", atomic=True
-    )
+def test_concat_is_not_a_tuple():
+    assert Concat((Text("a"), Text("b"))) != Tuple((Text("a"), Text("b")), "")
+    assert not isinstance(Concat(()), Tuple)
 
 
 @pytest.mark.parametrize(
@@ -221,14 +228,9 @@ REGIONS = tuple(f"region-{i:02}" for i in range(10))
             Tuple((Concat((Metavar("<reg"), Ellipsis())),), " "),
         ),
         (
-            Tuple((Metavar("<int>"), Metavar("<str>")), " ", atomic=True),
-            11,
-            Tuple((Metavar("<int>"), Metavar("<str>")), " ", atomic=True),
-        ),
-        (
-            Tuple((Metavar("<int>"), Metavar("<str>")), " ", atomic=True),
-            10,
-            Ellipsis(),
+            Concat((Metavar("HH"), Text(":"), Metavar("MM"))),
+            5,
+            Concat((Metavar("HH"), Text(":"), Metavar("MM"))),
         ),
         (Concat((Metavar("HH"), Text(":"), Metavar("MM"))), 4, Ellipsis()),
         (Concat((Metavar("<reg"), Ellipsis())), 3, Ellipsis()),

@@ -1663,6 +1663,9 @@ class TestHelperFunctions:
 class TestMetavarNodes:
     AB = yuio.desc.Tuple((yuio.desc.Metavar("<a>"), yuio.desc.Metavar("<b>")), " ")
     INTS = yuio.desc.List(yuio.desc.Metavar("<int>"), None)
+    HHMM = yuio.desc.Concat(
+        (yuio.desc.Metavar("<hh>"), yuio.desc.Text(":"), yuio.desc.Metavar("<mm>"))
+    )
 
     @pytest.mark.parametrize(
         ("metavar", "n", "expected"),
@@ -1693,6 +1696,8 @@ class TestMetavarNodes:
             (AB, "+", AB),
             (yuio.desc.Metavar("<secret>"), "+", yuio.desc.Metavar("<secret>")),
             (yuio.desc.Text("desc"), 2, yuio.desc.Text("desc")),
+            (HHMM, 2, HHMM),
+            (HHMM, "+", HHMM),
         ],
     )
     def test_element_metavars(self, desc, nargs, expected):

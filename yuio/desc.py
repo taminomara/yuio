@@ -29,7 +29,8 @@ to :class:`str` gives its plain single-line form, such as ``{a|b|<int>}``.
 .. autoclass:: Tuple
     :members:
 
-.. autofunction:: Concat
+.. autoclass:: Concat
+    :members:
 
 .. autoclass:: Optional
     :members:
@@ -124,7 +125,8 @@ class Desc(abc.ABC):
         Shorten this node so that its plain form fits into ``width`` columns.
 
         Choices and tuples drop whole values, replacing them with
-        an :class:`Ellipsis`. A node that fits is returned as is.
+        an :class:`Ellipsis`; a :class:`Concat` is kept whole or replaced
+        with an :class:`Ellipsis`. A node that fits is returned as is.
 
         """
 
@@ -344,14 +346,6 @@ class Tuple(Desc):
 
     """
 
-    atomic: bool = dataclasses.field(default=False, kw_only=True)
-    """
-    Whether the items only make sense together. Such a tuple is never cut
-    piecewise: :meth:`~Desc.truncate` keeps it whole or replaces it with
-    an :class:`Ellipsis`.
-
-    """
-
     def __str__(self) -> str:
         return self.delimiter.join(map(str, self.items))
 
@@ -368,8 +362,6 @@ class Tuple(Desc):
     def truncate(self, width: int, /) -> Desc:
         if _width(str(self)) <= width:
             return self
-        if self.atomic:
-            return Ellipsis()
         for n in range(len(self.items) - 1, 0, -1):
             res = Tuple(self.items[:n] + (Ellipsis(),), self.delimiter)
             if _width(str(res)) <= width:
@@ -384,14 +376,37 @@ class Tuple(Desc):
         return Tuple((Ellipsis(),), self.delimiter)
 
 
-def Concat(items: tuple[Desc, ...], /) -> Tuple:  # noqa: N802
+@dataclass(frozen=True, slots=True)
+class Concat(Desc):
     """
-    Items written one after another: an :attr:`atomic <Tuple.atomic>`
-    :class:`Tuple` with an empty delimiter.
+    Parts of a single value written one after another, such as ``HH:MM:SS``.
+
+    Unlike a :class:`Tuple`, the parts never stand for separate arguments,
+    and truncation keeps them whole or drops them all.
 
     """
 
-    return Tuple(items, "", atomic=True)
+    items: tuple[Desc, ...]
+    """
+    Parts of the value.
+
+    """
+
+    def __str__(self) -> str:
+        return "".join(map(str, self.items))
+
+    def __colorized_str__(
+        self, ctx: yuio.string.ReprContext, /
+    ) -> yuio.string.ColorizedString:
+        res = yuio.string.ColorizedString()
+        for item in self.items:
+            res.append_colorized_str(ctx.str(item))
+        return res
+
+    def truncate(self, width: int, /) -> Desc:
+        if _width(str(self)) <= width:
+            return self
+        return Ellipsis()
 
 
 @dataclass(frozen=True, slots=True)

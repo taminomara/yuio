@@ -2994,15 +2994,23 @@ class Json(WrappingParser[T, Parser[T]], ValueParser[T], _t.Generic[T]):
             return super().__repr__()
 
 
-_DATE_DESC = yuio.desc.Tuple(
-    (yuio.desc.Metavar("YYYY"), yuio.desc.Metavar("MM"), yuio.desc.Metavar("DD")),
-    "-",
-    atomic=True,
+_DATE_DESC = yuio.desc.Concat(
+    (
+        yuio.desc.Metavar("YYYY"),
+        yuio.desc.Text("-"),
+        yuio.desc.Metavar("MM"),
+        yuio.desc.Text("-"),
+        yuio.desc.Metavar("DD"),
+    )
 )
-_TIME_DESC = yuio.desc.Tuple(
-    (yuio.desc.Metavar("HH"), yuio.desc.Metavar("MM"), yuio.desc.Metavar("SS")),
-    ":",
-    atomic=True,
+_TIME_DESC = yuio.desc.Concat(
+    (
+        yuio.desc.Metavar("HH"),
+        yuio.desc.Text(":"),
+        yuio.desc.Metavar("MM"),
+        yuio.desc.Text(":"),
+        yuio.desc.Metavar("SS"),
+    )
 )
 
 
