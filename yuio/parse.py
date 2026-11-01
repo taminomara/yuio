@@ -2994,6 +2994,14 @@ class Json(WrappingParser[T, Parser[T]], ValueParser[T], _t.Generic[T]):
             return super().__repr__()
 
 
+_DATE_DESC = yuio.desc.Tuple(
+    (yuio.desc.Metavar("YYYY"), yuio.desc.Metavar("MM"), yuio.desc.Metavar("DD")), "-"
+)
+_TIME_DESC = yuio.desc.Tuple(
+    (yuio.desc.Metavar("HH"), yuio.desc.Metavar("MM"), yuio.desc.Metavar("SS")), ":"
+)
+
+
 class DateTime(ValueParser[datetime.datetime]):
     """
     Parse a datetime in ISO ('YYYY-MM-DD HH:MM:SS') format.
@@ -3029,7 +3037,12 @@ class DateTime(ValueParser[datetime.datetime]):
             ) from None
 
     def describe(self) -> yuio.desc.Desc:
-        return yuio.desc.Text("YYYY-MM-DD[ HH:MM:SS]")
+        return yuio.desc.Concat(
+            (
+                _DATE_DESC,
+                yuio.desc.Optional(yuio.desc.Concat((yuio.desc.Text(" "), _TIME_DESC))),
+            )
+        )
 
     def to_json_schema(
         self, ctx: yuio.json_schema.JsonSchemaContext, /
@@ -3103,7 +3116,7 @@ class Date(ValueParser[datetime.date]):
             ) from None
 
     def describe(self) -> yuio.desc.Desc:
-        return yuio.desc.Text("YYYY-MM-DD")
+        return _DATE_DESC
 
     def to_json_schema(
         self, ctx: yuio.json_schema.JsonSchemaContext, /
@@ -3172,7 +3185,7 @@ class Time(ValueParser[datetime.time]):
             ) from None
 
     def describe(self) -> yuio.desc.Desc:
-        return yuio.desc.Text("HH:MM:SS")
+        return _TIME_DESC
 
     def to_json_schema(
         self, ctx: yuio.json_schema.JsonSchemaContext, /
@@ -3320,7 +3333,9 @@ class TimeDelta(ValueParser[datetime.timedelta]):
         return timedelta
 
     def describe(self) -> yuio.desc.Desc:
-        return yuio.desc.Text("[+|-]HH:MM:SS")
+        return yuio.desc.Concat(
+            (yuio.desc.Optional(yuio.desc.Choice(("+", "-"))), _TIME_DESC)
+        )
 
     def to_json_schema(
         self, ctx: yuio.json_schema.JsonSchemaContext, /

@@ -219,6 +219,11 @@ and run `poe lint` to replace:
   `task.channel.warning(...)`, etc.). Comes with new `task/log` theme entries
   (decoration and color).
 - ✨ Added `yuio.string.ColorizedString.splitlines()`.
+- ✨ `yuio.desc` gained `Concat`, `Optional`, and `Ellipsis` nodes, and the date
+  and time parsers describe themselves with them, so `YYYY-MM-DD[ HH:MM:SS]`
+  renders its placeholders, delimiters, and brackets in their own colors.
+  `yuio.desc.Metavar` renders its name as given, so spell the angle brackets:
+  `Metavar("<int>")`; `yuio.desc.Text` is plain input the user types as written.
 - ✨ New theme color `hl/value:sh-usage`, plain by default, for the values and
   delimiters a user types verbatim in CLI usage, such as `fast` in `{fast|slow}`
   or the `:` in `<int>:<str>`. Placeholders like `<int>` stay `hl/metavar`, and
