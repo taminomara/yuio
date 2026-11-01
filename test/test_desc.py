@@ -83,8 +83,10 @@ def test_choice_normalizes_items_at_construction():
     )
 
 
-def test_concat_is_a_tuple_without_a_delimiter():
-    assert Concat((Text("a"), Text("b"))) == Tuple((Text("a"), Text("b")), "")
+def test_concat_is_an_atomic_tuple_without_a_delimiter():
+    assert Concat((Text("a"), Text("b"))) == Tuple(
+        (Text("a"), Text("b")), "", atomic=True
+    )
 
 
 @pytest.mark.parametrize(
@@ -216,8 +218,20 @@ REGIONS = tuple(f"region-{i:02}" for i in range(10))
         (
             Tuple((Metavar("<region>"), Metavar("<str>")), " "),
             7,
-            Tuple((Concat((Metavar("<reg"), Ellipsis())), Ellipsis()), " "),
+            Tuple((Concat((Metavar("<reg"), Ellipsis())),), " "),
         ),
+        (
+            Tuple((Metavar("<int>"), Metavar("<str>")), " ", atomic=True),
+            11,
+            Tuple((Metavar("<int>"), Metavar("<str>")), " ", atomic=True),
+        ),
+        (
+            Tuple((Metavar("<int>"), Metavar("<str>")), " ", atomic=True),
+            10,
+            Ellipsis(),
+        ),
+        (Concat((Metavar("HH"), Text(":"), Metavar("MM"))), 4, Ellipsis()),
+        (Concat((Metavar("<reg"), Ellipsis())), 3, Ellipsis()),
         (
             List(Choice(REGIONS), None),
             50,

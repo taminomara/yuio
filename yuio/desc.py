@@ -344,6 +344,14 @@ class Tuple(Desc):
 
     """
 
+    atomic: bool = dataclasses.field(default=False, kw_only=True)
+    """
+    Whether the items only make sense together. Such a tuple is never cut
+    piecewise: :meth:`~Desc.truncate` keeps it whole or replaces it with
+    an :class:`Ellipsis`.
+
+    """
+
     def __str__(self) -> str:
         return self.delimiter.join(map(str, self.items))
 
@@ -360,12 +368,17 @@ class Tuple(Desc):
     def truncate(self, width: int, /) -> Desc:
         if _width(str(self)) <= width:
             return self
+        if self.atomic:
+            return Ellipsis()
         for n in range(len(self.items) - 1, 0, -1):
             res = Tuple(self.items[:n] + (Ellipsis(),), self.delimiter)
             if _width(str(res)) <= width:
                 return res
         if self.items:
             first = _truncate_first(self.items[0], width - _width(self.delimiter) - 1)
+            if first is not None and str(first).endswith("…"):
+                # The cut item already says the rest is gone.
+                return Tuple((first,), self.delimiter)
             if first is not None:
                 return Tuple((first, Ellipsis()), self.delimiter)
         return Tuple((Ellipsis(),), self.delimiter)
@@ -373,11 +386,12 @@ class Tuple(Desc):
 
 def Concat(items: tuple[Desc, ...], /) -> Tuple:  # noqa: N802
     """
-    Items written one after another: a :class:`Tuple` with an empty delimiter.
+    Items written one after another: an :attr:`atomic <Tuple.atomic>`
+    :class:`Tuple` with an empty delimiter.
 
     """
 
-    return Tuple(items, "")
+    return Tuple(items, "", atomic=True)
 
 
 @dataclass(frozen=True, slots=True)
