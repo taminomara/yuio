@@ -333,7 +333,7 @@ class Argument:
 
     """
 
-    metavar: str
+    metavar: yuio.desc.Desc
     """
     Meta variable for this argument.
 
@@ -346,12 +346,12 @@ class Argument:
     """
 
     def __str__(self) -> str:
-        return self.metavar
+        return str(self.metavar)
 
     def __colorized_str__(self, ctx: yuio.string.ReprContext) -> _ColorizedString:
         return _ColorizedString(
             ctx.get_color("msg/text:code/sh-usage hl/flag:sh-usage"),
-            self.metavar,
+            str(self.metavar),
         )
 
 
@@ -538,7 +538,7 @@ class ArgumentError(yuio.PrettyException, ValueError):
         else:
             argument = self.arguments
 
-        if argument and argument.metavar:
+        if argument and str(argument.metavar):
             if sep:
                 msg.append(", ")
             msg.append("in <c msg/text:code/sh-usage hl/flag:sh-usage>%s</c>")
@@ -2884,7 +2884,7 @@ class CliParser(_t.Generic[NamespaceT]):
             arg,
             index=self._current_index,
             pos=pos,
-            metavar=str(opt.nth_metavar(0)),
+            metavar=opt.nth_metavar(0),
             flag=flag,
         )
 
@@ -2900,7 +2900,7 @@ class CliParser(_t.Generic[NamespaceT]):
                     arg,
                     index=self._current_index,
                     pos=0,
-                    metavar=str(opt.nth_metavar(len(self._current_flag_args))),
+                    metavar=opt.nth_metavar(len(self._current_flag_args)),
                     flag=flag,
                 )
             )
@@ -2914,7 +2914,11 @@ class CliParser(_t.Generic[NamespaceT]):
                     "Unexpected positional argument <c msg/text:code/sh-usage hl/flag:sh-usage>%r</c>",
                     arg,
                     arguments=Argument(
-                        arg, index=self._current_index, pos=0, metavar="", flag=None
+                        arg,
+                        index=self._current_index,
+                        pos=0,
+                        metavar=yuio.desc.Text(""),
+                        flag=None,
                     ),
                 )
             current_positional = self._positionals[self._current_positional]
@@ -2923,10 +2927,8 @@ class CliParser(_t.Generic[NamespaceT]):
                     arg,
                     index=self._current_index,
                     pos=0,
-                    metavar=str(
-                        current_positional.nth_metavar(
-                            len(self._current_positional_args)
-                        )
+                    metavar=current_positional.nth_metavar(
+                        len(self._current_positional_args)
                     ),
                     flag=None,
                 )
