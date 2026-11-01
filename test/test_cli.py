@@ -1665,24 +1665,38 @@ class TestMetavarNodes:
     INTS = yuio.desc.List(yuio.desc.Metavar("int"), None)
 
     @pytest.mark.parametrize(
-        ("metavar", "nargs", "n", "expected"),
+        ("metavar", "n", "expected"),
         [
-            (yuio.desc.Metavar("n"), 1, 0, yuio.desc.Metavar("n")),
-            (yuio.desc.Text(""), 1, 0, yuio.desc.Metavar("argument")),
-            (AB, 2, 1, yuio.desc.Metavar("b")),
-            (AB, 2, 5, yuio.desc.Metavar("b")),
-            (AB, "+", 0, AB),
-            (AB, 1, 0, AB),
-            (yuio.desc.Tuple((), " "), 2, 0, yuio.desc.Metavar("argument")),
-            (INTS, "+", 0, INTS),
-            (INTS, 2, 0, INTS),
+            (yuio.desc.Metavar("n"), 0, yuio.desc.Metavar("n")),
+            (yuio.desc.Text(""), 0, yuio.desc.Metavar("argument")),
+            ((), 0, yuio.desc.Metavar("argument")),
+            (AB.items, 1, yuio.desc.Metavar("b")),
+            (AB.items, 5, yuio.desc.Metavar("b")),
+            (AB, 1, AB),
+            (INTS, 0, INTS),
         ],
     )
-    def test_nth_metavar_unpacks_by_nargs(self, metavar, nargs, n, expected):
+    def test_nth_metavar_indexes_and_clamps(self, metavar, n, expected):
         opt = int_option()
         opt.metavar = metavar
-        opt.nargs = nargs
         assert opt.nth_metavar(n) == expected
+
+    @pytest.mark.parametrize(
+        ("desc", "nargs", "expected"),
+        [
+            (INTS, "+", yuio.desc.Metavar("int")),
+            (INTS, "*", yuio.desc.Metavar("int")),
+            (INTS, 1, (yuio.desc.Metavar("int"),)),
+            (INTS, 3, (yuio.desc.Metavar("int"),) * 3),
+            (yuio.desc.List(AB, None), 2, (AB, AB)),
+            (AB, 2, AB.items),
+            (AB, "+", AB),
+            (yuio.desc.Metavar("secret"), "+", yuio.desc.Metavar("secret")),
+            (yuio.desc.Text("desc"), 2, yuio.desc.Text("desc")),
+        ],
+    )
+    def test_element_metavars(self, desc, nargs, expected):
+        assert yuio.cli._element_metavars(desc, nargs) == expected
 
     @pytest.mark.parametrize(
         ("parser", "expected"),

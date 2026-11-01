@@ -828,12 +828,11 @@ class Option(abc.ABC, _t.Generic[T_cov]):
 
     """
 
-    metavar: yuio.desc.Desc = yuio.desc.Text("")
+    metavar: yuio.desc.Desc | tuple[yuio.desc.Desc, ...] = ()
     """
     Option's meta variable, used for displaying help messages.
 
-    When :attr:`~Option.nargs` is an integer above one, a :class:`yuio.desc.Tuple`
-    names each argument.
+    A tuple names each argument of an option with integer :attr:`~Option.nargs`.
 
     """
 
@@ -1175,14 +1174,12 @@ class Option(abc.ABC, _t.Generic[T_cov]):
 
         """
 
-        node = self.metavar
-        if (
-            isinstance(self.nargs, int)
-            and self.nargs > 1
-            and isinstance(node, yuio.desc.Tuple)
-            and node.items
-        ):
-            node = node.items[min(n, len(node.items) - 1)]
+        if isinstance(self.metavar, tuple):
+            if not self.metavar:
+                return yuio.desc.Metavar("argument")
+            node = self.metavar[min(n, len(self.metavar) - 1)]
+        else:
+            node = self.metavar
         if not str(node):
             return yuio.desc.Metavar("argument")
         return node
@@ -1573,12 +1570,7 @@ class ParseManyOption(ParserOption[T], _t.Generic[T]):
             nargs = "+"
             allow_no_args = True
 
-        metavar = parser.describe()
-        if isinstance(metavar, yuio.desc.List):
-            # Each argument is one element of the collection.
-            metavar = metavar.item
-            if isinstance(nargs, int) and nargs > 1:
-                metavar = yuio.desc.Tuple((metavar,) * nargs, " ")
+        metavar = _element_metavars(parser.describe(), nargs)
 
         super().__init__(
             flags=flags,
@@ -1693,10 +1685,7 @@ class CollectOption(ParserOption[T], _t.Generic[T]):
                 "that limits length of its collection"
             )
 
-        # Each occurrence takes one element of the collection.
-        metavar = parser.describe()
-        if isinstance(metavar, yuio.desc.List):
-            metavar = metavar.item
+        metavar = _element_metavars(parser.describe(), 1)
 
         super().__init__(
             flags=flags,
@@ -3307,6 +3296,20 @@ class _HelpFormatter:
             if n_inherited > 0:
                 arg_group.items.append(_InheritedOpts(n_inherited=n_inherited))
             self.nodes.append(arg_group)
+
+
+def _element_metavars(
+    desc: yuio.desc.Desc, nargs: str | int
+) -> yuio.desc.Desc | tuple[yuio.desc.Desc, ...]:
+    # Metavars for an option that takes the parsed collection one element
+    # per argument: a list repeats its item, a tuple names each position.
+    if isinstance(desc, yuio.desc.List):
+        desc = desc.item
+        if isinstance(nargs, int):
+            return (desc,) * nargs
+    elif isinstance(desc, yuio.desc.Tuple) and isinstance(nargs, int):
+        return desc.items
+    return desc
 
 
 def _completion_metavars(option: Option[_t.Any]) -> list[str]:
