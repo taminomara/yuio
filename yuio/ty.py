@@ -293,9 +293,11 @@ Time delta.
 """
 
 _TD_ZERO = datetime.timedelta()
+# A non-negative delta has no sign, so it reads like a time of day.
+_TIME_DESC = yuio.parse.Time().describe()
 
 PosTimeDelta: _t.TypeAlias = _t.Annotated[
-    TimeDelta, yuio.parse.Gt(_TD_ZERO), yuio.parse.WithMeta(desc="HH:MM:SS")
+    TimeDelta, yuio.parse.Gt(_TD_ZERO), yuio.parse.WithMeta(desc=_TIME_DESC)
 ]
 """
 Positive time delta.
@@ -303,7 +305,7 @@ Positive time delta.
 """
 
 NonNegTimeDelta: _t.TypeAlias = _t.Annotated[
-    TimeDelta, yuio.parse.Ge(_TD_ZERO), yuio.parse.WithMeta(desc="HH:MM:SS")
+    TimeDelta, yuio.parse.Ge(_TD_ZERO), yuio.parse.WithMeta(desc=_TIME_DESC)
 ]
 """
 Non-negative time delta.

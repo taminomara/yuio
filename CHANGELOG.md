@@ -224,6 +224,8 @@ and run `poe lint` to replace:
   renders its placeholders, delimiters, and brackets in their own colors.
   `yuio.desc.Metavar` renders its name as given, so spell the angle brackets:
   `Metavar("<int>")`; `yuio.desc.Text` is plain input the user types as written.
+  `yuio.parse.WithMeta` accepts a node as its `desc`, and `yuio.ty.PosTimeDelta`
+  and `NonNegTimeDelta` describe themselves with the time parser's tree.
 - ✨ New theme color `hl/value:sh-usage`, plain by default, for the values and
   delimiters a user types verbatim in CLI usage, such as `fast` in `{fast|slow}`
   or the `:` in `<int>:<str>`. Placeholders like `<int>` stay `hl/metavar`, and

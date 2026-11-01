@@ -2995,10 +2995,14 @@ class Json(WrappingParser[T, Parser[T]], ValueParser[T], _t.Generic[T]):
 
 
 _DATE_DESC = yuio.desc.Tuple(
-    (yuio.desc.Metavar("YYYY"), yuio.desc.Metavar("MM"), yuio.desc.Metavar("DD")), "-"
+    (yuio.desc.Metavar("YYYY"), yuio.desc.Metavar("MM"), yuio.desc.Metavar("DD")),
+    "-",
+    atomic=True,
 )
 _TIME_DESC = yuio.desc.Tuple(
-    (yuio.desc.Metavar("HH"), yuio.desc.Metavar("MM"), yuio.desc.Metavar("SS")), ":"
+    (yuio.desc.Metavar("HH"), yuio.desc.Metavar("MM"), yuio.desc.Metavar("SS")),
+    ":",
+    atomic=True,
 )
 
 
@@ -5545,7 +5549,7 @@ class OneOf(ValidatingParser[T], _t.Generic[T]):
 
 
 class WithMeta(MappingParser[T, T], _t.Generic[T]):
-    """WithMeta(inner: Parser[T], /, *, desc: str, completer: yuio.complete.Completer | None | ~yuio.MISSING = MISSING)
+    """WithMeta(inner: Parser[T], /, *, desc: str | yuio.desc.Desc, completer: yuio.complete.Completer | None | ~yuio.MISSING = MISSING)
 
     Overrides inline help messages and other meta information of a wrapped parser.
 
@@ -5554,8 +5558,8 @@ class WithMeta(MappingParser[T, T], _t.Generic[T]):
     :param inner:
         inner parser.
     :param desc:
-        description override. This short string will be used in CLI, widgets, and
-        completers to describe expected value. It replaces the inner description
+        description override, a string or a :mod:`yuio.desc` node. It will be
+        used in CLI, widgets, and completers to describe expected value. It replaces the inner description
         everywhere, including a plain prompt over a fixed set of values; to show
         the values there, name them in `desc` or pass ``input_description=``.
         A selection widget still lists its options because it builds them
@@ -5573,7 +5577,7 @@ class WithMeta(MappingParser[T, T], _t.Generic[T]):
             inner: Parser[T],
             /,
             *,
-            desc: str | None = None,
+            desc: str | yuio.desc.Desc | None = None,
             completer: yuio.complete.Completer | yuio.Missing | None = yuio.MISSING,
         ) -> MappingParser[T, T]: ...
 
@@ -5582,7 +5586,7 @@ class WithMeta(MappingParser[T, T], _t.Generic[T]):
             cls,
             /,
             *,
-            desc: str | None = None,
+            desc: str | yuio.desc.Desc | None = None,
             completer: yuio.complete.Completer | yuio.Missing | None = yuio.MISSING,
         ) -> PartialParser: ...
 
@@ -5591,7 +5595,7 @@ class WithMeta(MappingParser[T, T], _t.Generic[T]):
     def __init__(
         self,
         *args,
-        desc: str | None = None,
+        desc: str | yuio.desc.Desc | None = None,
         completer: yuio.complete.Completer | yuio.Missing | None = yuio.MISSING,
     ):
         inner: Parser[T] | None

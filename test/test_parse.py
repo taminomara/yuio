@@ -3316,6 +3316,35 @@ def test_custom_metavars_are_not_discardable():
     ).describe() == yuio.desc.Text("HH:MM:SS")
 
 
+def test_with_meta_accepts_a_node():
+    node = yuio.desc.Choice(("a", "b"))
+    assert yuio.parse.WithMeta(yuio.parse.Str(), desc=node).describe() is node
+
+
+def test_unsigned_time_deltas_describe_as_a_time_of_day():
+    import yuio.ty
+
+    for hint in (yuio.ty.PosTimeDelta, yuio.ty.NonNegTimeDelta):
+        desc = yuio.parse.from_type_hint(hint).describe()
+        assert desc == yuio.parse.Time().describe()
+        assert str(desc) == "HH:MM:SS"
+
+
+@pytest.mark.parametrize(
+    "parser",
+    [
+        yuio.parse.Date(),
+        yuio.parse.Time(),
+        yuio.parse.DateTime(),
+        yuio.parse.TimeDelta(),
+    ],
+)
+def test_date_patterns_are_kept_whole_or_dropped(parser: yuio.parse.Parser[object]):
+    desc = parser.describe()
+    assert desc.truncate(len(str(desc))) is desc
+    assert desc.truncate(len(str(desc)) - 1) == yuio.desc.Ellipsis()
+
+
 def test_an_empty_label_forwards_to_the_inner_parser():
     assert yuio.parse.WithMeta(
         yuio.parse.Int(), desc=""
