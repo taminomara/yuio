@@ -294,7 +294,7 @@ Time delta.
 
 _TD_ZERO = datetime.timedelta()
 # A non-negative delta has no sign, so it reads like a time of day.
-_TIME_DESC = yuio.parse.Time().describe()
+_TIME_DESC = yuio.parse._TIME_DESC
 
 PosTimeDelta: _t.TypeAlias = _t.Annotated[
     TimeDelta, yuio.parse.Gt(_TD_ZERO), yuio.parse.WithMeta(desc=_TIME_DESC)
