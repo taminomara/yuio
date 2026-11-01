@@ -832,9 +832,8 @@ class Option(abc.ABC, _t.Generic[T_cov]):
     """
     Option's meta variable, used for displaying help messages.
 
-    When :attr:`~Option.nargs` is an integer, a :class:`yuio.desc.Tuple` names
-    each argument; when it is ``"+"`` or ``"*"``, a :class:`yuio.desc.List`
-    names the repeated one.
+    When :attr:`~Option.nargs` is an integer above one, a :class:`yuio.desc.Tuple`
+    names each argument.
 
     """
 
@@ -1184,8 +1183,6 @@ class Option(abc.ABC, _t.Generic[T_cov]):
             and node.items
         ):
             node = node.items[min(n, len(node.items) - 1)]
-        elif self.nargs in ("+", "*") and isinstance(node, yuio.desc.List):
-            node = node.item
         if not str(node):
             return yuio.desc.Metavar("argument")
         return node
@@ -1576,6 +1573,13 @@ class ParseManyOption(ParserOption[T], _t.Generic[T]):
             nargs = "+"
             allow_no_args = True
 
+        metavar = parser.describe()
+        if isinstance(metavar, yuio.desc.List):
+            # Each argument is one element of the collection.
+            metavar = metavar.item
+            if isinstance(nargs, int) and nargs > 1:
+                metavar = yuio.desc.Tuple((metavar,) * nargs, " ")
+
         super().__init__(
             flags=flags,
             allow_inline_arg=True,
@@ -1583,7 +1587,7 @@ class ParseManyOption(ParserOption[T], _t.Generic[T]):
             nargs=nargs,
             allow_no_args=allow_no_args,
             required=required,
-            metavar=parser.describe(),
+            metavar=metavar,
             mutex_group=mutex_group,
             usage=usage,
             help=help,

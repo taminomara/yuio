@@ -219,6 +219,9 @@ and run `poe lint` to replace:
   `task.channel.warning(...)`, etc.). Comes with new `task/log` theme entries
   (decoration and color).
 - ✨ Added `yuio.string.ColorizedString.splitlines()`.
+- 🔧 A list bound to a fixed length, such as
+  `LenBound(List(Int()), lower_inclusive=3, upper_inclusive=3)`, shows
+  `<int> <int> <int>` in help instead of three copies of `<int>[ ...]`.
 - 🔧 Parsers check the type of a value passed to `describe_value`,
   `to_json_value`, and `post_validate` with a plain check instead of an
   `assert`, so the `TypeError` is raised under `python -O` too.

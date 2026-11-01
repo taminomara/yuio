@@ -1663,7 +1663,6 @@ class TestHelperFunctions:
 class TestMetavarNodes:
     AB = yuio.desc.Tuple((yuio.desc.Metavar("a"), yuio.desc.Metavar("b")), " ")
     INTS = yuio.desc.List(yuio.desc.Metavar("int"), None)
-    INTS_OR_STR = yuio.desc.Choice((INTS, yuio.desc.Metavar("str")))
 
     @pytest.mark.parametrize(
         ("metavar", "nargs", "n", "expected"),
@@ -1675,10 +1674,8 @@ class TestMetavarNodes:
             (AB, "+", 0, AB),
             (AB, 1, 0, AB),
             (yuio.desc.Tuple((), " "), 2, 0, yuio.desc.Metavar("argument")),
-            (INTS, "+", 0, yuio.desc.Metavar("int")),
-            (INTS, "*", 0, yuio.desc.Metavar("int")),
+            (INTS, "+", 0, INTS),
             (INTS, 2, 0, INTS),
-            (INTS_OR_STR, "+", 0, INTS_OR_STR),
         ],
     )
     def test_nth_metavar_unpacks_by_nargs(self, metavar, nargs, n, expected):
@@ -1686,6 +1683,46 @@ class TestMetavarNodes:
         opt.metavar = metavar
         opt.nargs = nargs
         assert opt.nth_metavar(n) == expected
+
+    @pytest.mark.parametrize(
+        ("parser", "expected"),
+        [
+            (yuio.parse.List(yuio.parse.Int()), " [<int> ...]"),
+            (
+                yuio.parse.LenBound(
+                    yuio.parse.List(yuio.parse.Int()),
+                    lower_inclusive=3,
+                    upper_inclusive=3,
+                ),
+                " <int> <int> <int>",
+            ),
+            (
+                yuio.parse.LenBound(
+                    yuio.parse.List(yuio.parse.Int()),
+                    lower_inclusive=1,
+                    upper_inclusive=1,
+                ),
+                " <int>",
+            ),
+            (
+                yuio.parse.LenBound(
+                    yuio.parse.List(
+                        yuio.parse.Tuple(
+                            yuio.parse.Int(), yuio.parse.Str(), delimiter=":"
+                        )
+                    ),
+                    lower_inclusive=2,
+                    upper_inclusive=2,
+                ),
+                " <int>:<str> <int>:<str>",
+            ),
+            (yuio.parse.Tuple(yuio.parse.Int(), yuio.parse.Str()), " <int> <str>"),
+        ],
+    )
+    def test_many_valued_option_names_its_arguments(self, parser, expected):
+        opt = yuio.cli.ParseManyOption(flags=["--x"], dest="x", parser=parser)
+        ctx = yuio.string.ReprContext.make_dummy()
+        assert str(opt.format_metavar(ctx)) == expected
 
     def test_tuple_parser_names_each_argument(self):
         opt = yuio.cli.ParseManyOption(
