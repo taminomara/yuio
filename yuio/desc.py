@@ -61,18 +61,21 @@ def _append_punct(
     res.append_str(s)
 
 
-def _append_delimiter(
+def _append_literal(
     res: yuio.string.ColorizedString, ctx: yuio.string.ReprContext, s: str
 ):
-    # A delimiter is typed by the user, unlike the notation around it.
-    res.append_color(ctx.get_color("hl/metavar:sh-usage"))
+    # Typed verbatim, unlike a placeholder or the notation around it.
+    res.append_color(ctx.get_color("hl/lit:sh-usage"))
     res.append_str(s)
 
 
 def _append_value(
-    res: yuio.string.ColorizedString, ctx: yuio.string.ReprContext, s: str
+    res: yuio.string.ColorizedString,
+    ctx: yuio.string.ReprContext,
+    s: str,
+    color: str,
 ):
-    res.append_color(ctx.get_color("hl/metavar:sh-usage"))
+    res.append_color(ctx.get_color(color))
     res.start_no_wrap()
     res.append_str(s)
     res.end_no_wrap()
@@ -161,7 +164,7 @@ class Metavar(Desc):
         self, ctx: yuio.string.ReprContext, /
     ) -> yuio.string.ColorizedString:
         res = yuio.string.ColorizedString()
-        _append_value(res, ctx, str(self))
+        _append_value(res, ctx, str(self), "hl/metavar:sh-usage")
         return res
 
     def is_discardable(self) -> bool:
@@ -246,7 +249,7 @@ class Choice(Desc):
             if i > 0:
                 _append_punct(res, ctx, "|")
             if isinstance(item, str):
-                _append_value(res, ctx, item)
+                _append_value(res, ctx, item, "hl/lit:sh-usage")
             else:
                 res.append_colorized_str(ctx.str(item))
         if braces:
@@ -300,9 +303,7 @@ class List(Desc):
         res = yuio.string.ColorizedString()
         res.append_colorized_str(ctx.str(self.item))
         _append_punct(res, ctx, "[")
-        _append_delimiter(
-            res, ctx, self.delimiter if self.delimiter is not None else " "
-        )
+        _append_literal(res, ctx, self.delimiter if self.delimiter is not None else " ")
         _append_punct(res, ctx, "...]")
         return res
 
@@ -344,7 +345,7 @@ class Tuple(Desc):
         res = yuio.string.ColorizedString()
         for i, item in enumerate(self.items):
             if i > 0:
-                _append_delimiter(res, ctx, self.delimiter)
+                _append_literal(res, ctx, self.delimiter)
             res.append_colorized_str(ctx.str(item))
         return res
 
