@@ -3534,7 +3534,8 @@ class _IntLeaf(yuio.parse.ValueParser[int]):
         return value  # type: ignore[return-value]
 
     def post_validate_with_ctx(self, ctx, value, /):
-        assert self.assert_type(value)
+        if not self.check_type(value):
+            raise self._type_error(value)
 
 
 class _StrLeaf(yuio.parse.ValueParser[str]):
@@ -3558,7 +3559,8 @@ class _StrLeaf(yuio.parse.ValueParser[str]):
         return value  # type: ignore[return-value]
 
     def post_validate_with_ctx(self, ctx, value, /):
-        assert self.assert_type(value)
+        if not self.check_type(value):
+            raise self._type_error(value)
 
 
 class TestApplyPostValidate:
@@ -3645,7 +3647,8 @@ class TestUnionPostValidate:
                 return value  # type: ignore[return-value]
 
             def post_validate_with_ctx(self, ctx, value, /):
-                assert self.assert_type(value)
+                if not self.check_type(value):
+                    raise self._type_error(value)
                 seen.append(("int", value))
 
         class CaptureStr(yuio.parse.ValueParser[str]):
@@ -3667,7 +3670,8 @@ class TestUnionPostValidate:
                 return value  # type: ignore[return-value]
 
             def post_validate_with_ctx(self, ctx, value, /):
-                assert self.assert_type(value)
+                if not self.check_type(value):
+                    raise self._type_error(value)
                 seen.append(("str", value))
 
         parser = yuio.parse.Union(CaptureInt(), CaptureStr())

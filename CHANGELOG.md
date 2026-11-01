@@ -174,8 +174,11 @@ and run `poe lint` to replace:
   value by node kind. A `WithMeta` label shaped like `{x|y}` inside a `Union` is
   no longer brace-stripped, so it renders as `{{x|y}|<str>}`. `Union` completer
   group labels for type-derived members now read like `<path>` where they were
-  empty. `yuio.cli.Option.metavar` now accepts a `yuio.desc` node as well as a
-  string.
+  empty. `yuio.cli.Option.metavar` is one string or `yuio.desc` node, never a
+  tuple: a `yuio.desc.Tuple` names the arguments of an option with integer
+  `nargs`, and a `yuio.desc.List` names the repeated one of `"+"` or `"*"`.
+- 💥 `yuio.parse.Parser.assert_type` is removed. Check a value with
+  `yuio.parse.Parser.check_type` and raise `TypeError` when it doesn't match.
 - 💥 Log records printed by `yuio.io.Handler` go through `yuio.io.stderr`, so a
   `SuspendOutput` pause holds them only when stderr is the terminal.
 - 💥 The terminal section of a `--bug-report` dump lists the color level of each

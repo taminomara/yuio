@@ -255,8 +255,6 @@ However, you can still use them in case you need to.
 
     .. automethod:: check_type
 
-    .. automethod:: assert_type
-
     .. automethod:: describe
 
     .. automethod:: describe_value
@@ -1025,7 +1023,7 @@ class Parser(PartialParser, _t.Generic[T_co]):
 
         :param value:
             a parsed value previously produced by this parser (or compatible
-            with this parser's type, per :meth:`~Parser.assert_type`).
+            with this parser's type, per :meth:`~Parser.check_type`).
         :raises:
             :class:`ParsingError`.
         :example:
@@ -1109,29 +1107,6 @@ class Parser(PartialParser, _t.Generic[T_co]):
 
         raise NotImplementedError()
 
-    def assert_type(self, value: object, /) -> _t.TypeGuard[T_co]:
-        """
-        Call :meth:`~Parser.check_type` and raise a :class:`TypeError`
-        if it returns :data:`False`.
-
-        This method always returns :data:`True` or throws an error, but type checkers
-        don't know this. ``assert parser.assert_type(value)`` narrows the type
-        of `value`, but ``python -O`` strips the assert; a check that must
-        always run is ``if not parser.check_type(value): raise TypeError(...)``.
-
-        :param value:
-            value that needs a type check.
-        :returns:
-            always returns :data:`True`.
-        :raises:
-            :class:`TypeError`.
-
-        """
-
-        if not self.check_type(value):
-            raise self._type_error(value)
-        return True
-
     def _type_error(self, value: object, /) -> TypeError:
         return TypeError(
             f"parser {self} can't handle value of type {_tx.type_repr(type(value))}"
@@ -1163,7 +1138,8 @@ class Parser(PartialParser, _t.Generic[T_co]):
 
         Note that, since parser's type parameter is covariant, this function is not
         guaranteed to receive a value of the same type that this parser produces.
-        Call :meth:`~Parser.assert_type` to check for this case.
+        Check it with :meth:`~Parser.check_type` and raise :class:`TypeError`
+        if it doesn't match.
 
         :param value:
             value that needs a description.
@@ -1284,7 +1260,8 @@ class Parser(PartialParser, _t.Generic[T_co]):
 
         Note that, since parser's type parameter is covariant, this function is not
         guaranteed to receive a value of the same type that this parser produces.
-        Call :meth:`~Parser.assert_type` to check for this case.
+        Check it with :meth:`~Parser.check_type` and raise :class:`TypeError`
+        if it doesn't match.
 
         :returns:
             a value converted to JSON-serializable representation.
