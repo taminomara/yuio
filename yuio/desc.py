@@ -112,8 +112,8 @@ class Listing:
 
     body: yuio.string.ColorizedString
     """
-    Lines printed under the question, each a dash, a space, the value, and
-    a newline; the prompt indents them.
+    Lines printed under the question, one per value, each a dash, a space
+    and the value; the prompt indents them.
 
     """
 
@@ -352,10 +352,9 @@ class Choice(Desc):
 
     def listing(self, ctx: yuio.string.ReprContext, /) -> Listing | None:
         body = yuio.string.ColorizedString()
-        for item in self.items:
-            body.append_str("- ")
+        for i, item in enumerate(self.items):
+            body.append_str("\n- " if i else "- ")
             body.append_colorized_str(ctx.str(item))
-            body.append_str("\n")
         return Listing(None, body)
 
     def truncate(self, ctx: yuio.string.ReprContext, width: int, /) -> Desc:

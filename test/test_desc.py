@@ -110,12 +110,12 @@ def test_listing_renders_a_set_of_values_one_per_line(ctx: yuio.string.ReprConte
     listing = Choice(("a", "b")).listing(ctx)
     assert listing is not None
     assert listing.note is None
-    assert str(listing.body) == "- a\n- b\n"
+    assert str(listing.body) == "- a\n- b"
 
     listing = List(Choice(("a", "b")), ",").listing(ctx)
     assert listing is not None
     assert listing.note == "comma-separated"
-    assert str(listing.body) == "- a\n- b\n"
+    assert str(listing.body) == "- a\n- b"
 
     assert List(Choice(("a",)), None).listing(ctx).note == "space-separated"
     assert List(Choice(("a",)), ";").listing(ctx).note == 'separated by ";"'
@@ -125,7 +125,7 @@ def test_listing_renders_a_set_of_values_one_per_line(ctx: yuio.string.ReprConte
     nested = List(List(Choice(("a", "b")), None), ",").listing(ctx)
     assert nested is not None
     assert nested.note == "comma-separated, each space-separated"
-    assert str(nested.body) == "- a\n- b\n"
+    assert str(nested.body) == "- a\n- b"
 
 
 def test_grouped_rendering_drops_the_braces_of_a_choice(ctx: yuio.string.ReprContext):

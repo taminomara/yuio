@@ -1734,8 +1734,7 @@ class Widget(abc.ABC, _t.Generic[T_co]):
         for title, actions in self.__prepared_groups.items():
             wrapped_actions: list[tuple[list[str], list[_ColorizedString], int]] = []
             for keys, _, msg, key_width in actions:
-                lines = _render_help_msg(msg, ctx).wrap(ctx.width)
-                wrapped_actions.append((keys, lines, key_width))
+                wrapped_actions.append((keys, _wrap_help_msg(msg, ctx), key_width))
             self.__wrapped_groups.append((title, wrapped_actions))
 
         return rc.height, rc.height
@@ -1818,7 +1817,10 @@ class Widget(abc.ABC, _t.Generic[T_co]):
                 node = title.truncate(ctx, room - key_width - bool(key_width) - 3)
                 if node.is_ellipsis():
                     continue
-                title = _render_help_msg(node, ctx, "menu/text/help_info:help")
+                # The node's own colors are too loud for the bar.
+                title = _ColorizedString(
+                    [ctx.get_color("menu/text/help_info:help"), str(ctx.str(node))]
+                )
             self.__colorized_inline_help.append((keys, title, key_width))
 
         return 1, 1
@@ -2080,9 +2082,24 @@ def _render_help_msg(
         return yuio.string.colorize(
             msg, default_color=default_color or _Color.NONE, ctx=ctx
         )
-    if default_color is None:
-        return ctx.str(msg)
-    return ctx.str(msg).with_base_color(ctx.get_color(default_color))
+    return ctx.str(msg).with_base_color(ctx.to_color(default_color))
+
+
+def _wrap_help_msg(
+    msg: HelpMsg, ctx: yuio.string.ReprContext
+) -> list[_ColorizedString]:
+    # Lines of a help menu entry; a node with a listing shows it.
+    listing = msg.listing(ctx) if isinstance(msg, yuio.desc.Desc) else None
+    if listing is None:
+        return _render_help_msg(msg, ctx).wrap(ctx.width)
+    lines: list[_ColorizedString] = []
+    if listing.note:
+        lines += _ColorizedString(f"({listing.note})").wrap(ctx.width)
+    for item in listing.body.splitlines():
+        lines += item.wrap(
+            ctx.width, continuation_indent="  ", break_long_nowrap_words=True
+        )
+    return lines
 
 
 @dataclass(frozen=True, slots=True)

@@ -1780,8 +1780,6 @@ class _QuestionBlock:
                 if listing.note:
                     lines.append(self._note_line(continuation_indent, listing.note))
                 for item in listing.body.with_base_color(self.color).splitlines():
-                    if not item.width:
-                        continue
                     line = yuio.string.ColorizedString(continuation_indent)
                     line += item
                     lines.append(line)

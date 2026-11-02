@@ -13,6 +13,7 @@ import yuio.theme
 import yuio.widget
 
 from .conftest import RcCompare, WidgetChecker
+from .conftest import TestTheme as _TestTheme
 
 from typing import TYPE_CHECKING
 
@@ -4582,6 +4583,15 @@ class TestVerticalLayout:
         assert isinstance(widget, yuio.widget.VerticalLayout)
 
 
+class _BrightNodeTheme(_TestTheme):
+    # Colors a node's values, so the help bar's own color has to win over them.
+    colors = {
+        **_TestTheme.colors,
+        "hl/value:sh-usage": "green",
+        "menu/text/help_info:help": "cyan",
+    }
+
+
 class _HelpWithNode(yuio.widget.Widget[None]):
     # Help data carrying a description node next to a string action.
     def __init__(self, node: yuio.desc.Desc):
@@ -4630,6 +4640,17 @@ class TestHelpWithDescNodes:
         widget_checker.expect_widget_to_continue()
         widget_checker.check(_HelpWithNode(node))
 
+    @pytest.mark.parametrize("width", [40], indirect=True)
+    def test_a_node_in_the_help_bar_takes_the_bar_color_only(
+        self, node, widget_checker: WidgetChecker[_HelpWithNode]
+    ):
+        widget_checker.expect_screen(
+            ["{alpha|bravo|…} • tab next • f1 help".ljust(40)],
+            colors=["c" * 15 + " " * 25],
+        )
+        widget_checker.expect_widget_to_continue()
+        widget_checker.check(_HelpWithNode(node), theme=_BrightNodeTheme())
+
     @pytest.mark.parametrize("width", [20], indirect=True)
     def test_a_node_that_cannot_fit_is_dropped(
         self, node, widget_checker: WidgetChecker[_HelpWithNode]
@@ -4647,16 +4668,36 @@ class TestHelpWithDescNodes:
             [
                 "Input Format".ljust(60),
                 " " * 60,
-                "            {alpha|bravo|charlie|delta|echo|foxtrot}".ljust(60),
-                " " * 60,
-                " " * 60,
-                "Actions".ljust(60),
-                " " * 60,
+                "            - alpha".ljust(60),
+                "            - bravo".ljust(60),
+                "            - charlie".ljust(60),
+                "            - delta".ljust(60),
+                "            - echo".ljust(60),
                 ":".ljust(60),
             ]
         )
         widget_checker.expect_widget_to_continue()
         widget_checker.check(_HelpWithNode(node))
+
+    @pytest.mark.parametrize("width", [60], indirect=True)
+    def test_the_help_menu_lists_a_choice_one_value_per_line(
+        self, node, widget_checker: WidgetChecker[_HelpWithNode]
+    ):
+        widget_checker.key(yuio.widget.Key.F1)
+        widget_checker.expect_screen(
+            [
+                "Input Format".ljust(60),
+                " " * 60,
+                "            (comma-separated)".ljust(60),
+                "            - alpha".ljust(60),
+                "            - bravo".ljust(60),
+                "            - charlie".ljust(60),
+                "            - delta".ljust(60),
+                ":".ljust(60),
+            ]
+        )
+        widget_checker.expect_widget_to_continue()
+        widget_checker.check(_HelpWithNode(yuio.desc.List(node, ",")))
 
     @pytest.mark.parametrize("width", [60], indirect=True)
     def test_help_menu_search_matches_the_node_text(
@@ -4668,11 +4709,11 @@ class TestHelpWithDescNodes:
             [
                 "Input Format".ljust(60),
                 " " * 60,
-                "            {alpha|bravo|charlie|delta|echo|foxtrot}".ljust(60),
-                " " * 60,
-                " " * 60,
-                " " * 60,
-                " " * 60,
+                "            - alpha".ljust(60),
+                "            - bravo".ljust(60),
+                "            - charlie".ljust(60),
+                "            - delta".ljust(60),
+                "            - echo".ljust(60),
                 "/ charlie".ljust(60),
             ]
         )
