@@ -1493,7 +1493,7 @@ class ParseOneOption(ParserOption[T], _t.Generic[T]):
             nargs=1,
             allow_no_args=default is not yuio.MISSING and flags is yuio.POSITIONAL,
             required=required,
-            metavar=parser.describe(),
+            metavar=yuio.desc.Desc.of(parser.describe()),
             mutex_group=mutex_group,
             usage=usage,
             help=help,
@@ -1560,7 +1560,7 @@ class ParseManyOption(ParserOption[T], _t.Generic[T]):
             nargs = "+"
             allow_no_args = True
 
-        metavar = _element_metavar(parser.describe(), nargs)
+        metavar = _element_metavar(yuio.desc.Desc.of(parser.describe()), nargs)
 
         super().__init__(
             flags=flags,
@@ -1623,7 +1623,9 @@ class ParseManyOption(ParserOption[T], _t.Generic[T]):
                 res.append_str("=")
                 res.append_color(ctx.get_color("hl/str:sh-usage"))
                 res.append_str("'")
-                res.append_colorized_str(_format_metavar(self.parser.describe(), ctx))
+                res.append_colorized_str(
+                    _format_metavar(yuio.desc.Desc.of(self.parser.describe()), ctx)
+                )
                 res.append_color(ctx.get_color("hl/str:sh-usage"))
                 res.append_str("'")
                 comment = (
@@ -1675,7 +1677,7 @@ class CollectOption(ParserOption[T], _t.Generic[T]):
                 "that limits length of its collection"
             )
 
-        metavar = parser.describe().element()
+        metavar = yuio.desc.Desc.of(parser.describe()).element()
 
         super().__init__(
             flags=flags,

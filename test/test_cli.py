@@ -1744,6 +1744,23 @@ class TestMetavarNodes:
         ctx.theme.set_color("hl/value:sh-usage", self.VALUE_C)
         return ctx
 
+    def test_a_string_description_from_an_old_parser_still_renders(self, ctx):
+        class OldStr(yuio.parse.Str):
+            def describe(self):  # type: ignore[override]
+                return "<thing>"
+
+        class OldList(yuio.parse.List[str]):
+            def describe(self):  # type: ignore[override]
+                return "<things>"
+
+        one = yuio.cli.ParseOneOption(flags=["--x"], dest="x", parser=OldStr())
+        assert str(one.format_metavar(ctx)) == " <thing>"
+        many = yuio.cli.ParseManyOption(
+            flags=["--xs"], dest="xs", parser=OldList(yuio.parse.Str())
+        )
+        assert str(many.format_metavar(ctx)) == " [<things> ...]"
+        assert many.format_alias_flags(ctx, all=True)
+
     def test_argument_errors_name_the_metavar(self):
         with pytest.raises(yuio.cli.ArgumentError) as excinfo:
             parse_args([int_option(yuio.POSITIONAL, required=True)], [])
