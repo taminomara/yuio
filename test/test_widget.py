@@ -610,6 +610,23 @@ class TestRenderContext:
 
 
 class TestLine:
+    def test_decoration_goes_before_the_text(
+        self, widget_checker: WidgetChecker[yuio.widget.Line]
+    ):
+        widget_checker.expect_screen(
+            ["> Text 1 2 3 4 5 6 7"],
+            colors=["mm" + " " * 18],
+        )
+        widget_checker.expect_widget_to_continue()
+
+        widget_checker.check(
+            yuio.widget.Line(
+                "Text 1 2 3 4 5 6 7 8 9 0",
+                decoration_path="menu/question/decoration",
+                decoration_color_path="menu/decoration:question",
+            )
+        )
+
     def test_simple(self, widget_checker: WidgetChecker[yuio.widget.Line]):
         widget_checker.expect_screen(
             [
@@ -669,6 +686,26 @@ class TestLine:
 
 
 class TestText:
+    def test_decoration_indents_the_wrapped_lines(
+        self, widget_checker: WidgetChecker[yuio.widget.Text]
+    ):
+        widget_checker.expect_screen(
+            [
+                "> Text 1 2 3 4 5 6 7",
+                "  8 9 0             ",
+            ],
+            colors=["mm" + " " * 18, " " * 20],
+        )
+        widget_checker.expect_widget_to_continue()
+
+        widget_checker.check(
+            yuio.widget.Text(
+                "Text 1 2 3 4 5 6 7 8 9 0",
+                decoration_path="menu/question/decoration",
+                decoration_color_path="menu/decoration:question",
+            )
+        )
+
     def test_simple(self, widget_checker: WidgetChecker[yuio.widget.Text]):
         widget_checker.expect_screen(
             [

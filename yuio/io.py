@@ -1785,6 +1785,17 @@ class _QuestionBlock:
                     lines.append(line)
         return lines, False
 
+    def __colorized_str__(
+        self, ctx: yuio.string.ReprContext
+    ) -> yuio.string.ColorizedString:
+        # The widget form: it adds the decoration and indents the lines itself.
+        res = yuio.string.ColorizedString()
+        for i, line in enumerate(self.render(ctx, ctx.width, "", "")[0]):
+            if i:
+                res.append_str("\n")
+            res.append_colorized_str(line)
+        return res
+
     def _hint_str(self, ctx: yuio.string.ReprContext) -> yuio.string.ColorizedString:
         assert self.hint is not None
         return ctx.str(self.hint).with_base_color(self.color)
@@ -1801,58 +1812,20 @@ class _QuestionBlock:
         return line
 
 
-class _LinesWidget(yuio.widget.Widget[_t.Never]):
-    # Pre-wrapped lines, re-rendered when the width changes.
-    def __init__(
-        self,
-        render: _t.Callable[
-            [yuio.widget.RenderContext], list[yuio.string.ColorizedString]
-        ],
-    ):
-        self._render = render
-        self._lines: list[yuio.string.ColorizedString] = []
-        self._width = -1
-
-    def layout(self, rc: yuio.widget.RenderContext, /) -> tuple[int, int]:
-        if self._width != rc.width:
-            self._lines = self._render(rc)
-            self._width = rc.width
-        return len(self._lines), len(self._lines)
-
-    def draw(self, rc: yuio.widget.RenderContext, /):
-        rc.write_text(self._lines)
+def _question_widget(block: _QuestionBlock) -> yuio.widget.Text:
+    return yuio.widget.Text(
+        block,
+        decoration_path="menu/question/decoration",
+        decoration_color_path="menu/decoration:question",
+    )
 
 
-def _question_widget(block: _QuestionBlock) -> _LinesWidget:
-    def render(rc: yuio.widget.RenderContext) -> list[yuio.string.ColorizedString]:
-        ctx = rc.make_repr_context()
-        decoration = rc.get_msg_decoration("menu/question/decoration")
-        indent = yuio.string.ColorizedString(
-            [ctx.get_color("menu/decoration:question"), decoration]
-        )
-        continuation_indent = " " * yuio.string.line_width(decoration)
-        return block.render(ctx, rc.width, indent, continuation_indent)[0]
-
-    return _LinesWidget(render)
-
-
-def _error_widget(error: Exception) -> _LinesWidget:
-    def render(rc: yuio.widget.RenderContext) -> list[yuio.string.ColorizedString]:
-        ctx = rc.make_repr_context()
-        decoration = rc.get_msg_decoration("menu/question/decoration_error")
-        return yuio.string.colorize(
-            "<c menu/decoration:question/error>%s</c>%s",
-            yuio.string.Esc(decoration),
-            error,
-            default_color="menu/text:question/error",
-            ctx=ctx,
-        ).wrap(
-            rc.width,
-            continuation_indent=" " * yuio.string.line_width(decoration),
-            break_long_nowrap_words=True,
-        )
-
-    return _LinesWidget(render)
+def _error_widget(error: Exception) -> yuio.widget.Text:
+    return yuio.widget.Text(
+        yuio.string.WithBaseColor(error, base_color="menu/text:question/error"),
+        decoration_path="menu/question/decoration_error",
+        decoration_color_path="menu/decoration:question/error",
+    )
 
 
 class _AskWidget(yuio.widget.Widget[T], _t.Generic[T]):
@@ -1860,7 +1833,7 @@ class _AskWidget(yuio.widget.Widget[T], _t.Generic[T]):
 
     def __init__(self, block: _QuestionBlock, widget: yuio.widget.Widget[T]):
         self._question = _question_widget(block)
-        self._error: _LinesWidget | None = None
+        self._error: yuio.widget.Text | None = None
         self._inner = widget
 
     def event(self, e: yuio.widget.KeyboardEvent, /) -> yuio.widget.Result[T] | None:

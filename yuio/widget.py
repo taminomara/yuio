@@ -2600,15 +2600,27 @@ class Line(Widget[_t.Never]):
     """
     A widget that prints a single line of text.
 
+    :param text:
+        text to print.
+    :param decoration_path:
+        path that will be used to look up decoration printed before the text.
+    :param decoration_color_path:
+        color path of the decoration.
+
     """
 
     def __init__(
         self,
         text: yuio.string.Colorable,
         /,
+        *,
+        decoration_path: str | None = None,
+        decoration_color_path: str = "menu/decoration",
     ):
         self.__text = text
         self.__colorized_text = None
+        self.__decoration_path = decoration_path
+        self.__decoration_color_path = decoration_color_path
 
     @property
     def text(self) -> yuio.string.Colorable:
@@ -2628,8 +2640,16 @@ class Line(Widget[_t.Never]):
         return 1, 1
 
     def draw(self, rc: RenderContext, /):
+        decoration = ""
+        if self.__decoration_path:
+            decoration = rc.get_msg_decoration(self.__decoration_path)
+        if decoration:
+            rc.set_color_path(self.__decoration_color_path)
+            rc.write(decoration)
+
         if self.__colorized_text is None:
-            self.__colorized_text = rc.make_repr_context().str(self.__text)
+            ctx = rc.make_repr_context(width=rc.width - _line_width(decoration))
+            self.__colorized_text = ctx.str(self.__text)
 
         rc.write(self.__colorized_text)
 
@@ -2638,16 +2658,30 @@ class Text(Widget[_t.Never]):
     """
     A widget that prints wrapped text.
 
+    :param text:
+        text to print.
+    :param decoration_path:
+        path that will be used to look up decoration printed before the text.
+        Wrapped lines are indented by its width.
+    :param decoration_color_path:
+        color path of the decoration.
+
     """
 
     def __init__(
         self,
         text: yuio.string.Colorable,
         /,
+        *,
+        decoration_path: str | None = None,
+        decoration_color_path: str = "menu/decoration",
     ):
         self.__text = text
         self.__wrapped_text: list[_ColorizedString] | None = None
         self.__wrapped_text_width: int = 0
+        self.__decoration_path = decoration_path
+        self.__decoration_color_path = decoration_color_path
+        self.__decoration = ""
 
     @property
     def text(self) -> yuio.string.Colorable:
@@ -2666,9 +2700,13 @@ class Text(Widget[_t.Never]):
 
     def layout(self, rc: RenderContext, /) -> tuple[int, int]:
         if self.__wrapped_text is None or self.__wrapped_text_width != rc.width:
-            colorized_text = rc.make_repr_context().str(self.__text)
+            self.__decoration = ""
+            if self.__decoration_path:
+                self.__decoration = rc.get_msg_decoration(self.__decoration_path)
+            width = rc.width - _line_width(self.__decoration)
+            colorized_text = rc.make_repr_context(width=width).str(self.__text)
             self.__wrapped_text = colorized_text.wrap(
-                rc.width,
+                width,
                 break_long_nowrap_words=True,
             )
             self.__wrapped_text_width = rc.width
@@ -2677,6 +2715,9 @@ class Text(Widget[_t.Never]):
 
     def draw(self, rc: RenderContext, /):
         assert self.__wrapped_text is not None
+        if self.__decoration:
+            rc.set_color_path(self.__decoration_color_path)
+            rc.write(self.__decoration)
         rc.write_text(self.__wrapped_text)
 
 

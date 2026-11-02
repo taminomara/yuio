@@ -278,3 +278,12 @@ Error at config.yaml, in key.subkey:
         ~~~~~
   Expected int or something, found 'value'
 ```
+
+### SMELL-A18: widget color paths are chosen by the caller or dropped outright
+
+Two places work around the theme's path model instead of using it; both want a re-evaluation of how color paths compose before they get a real fix.
+
+- **Location:** `yuio/widget.py:1820` — the inline help bar renders a `yuio.desc.Desc` node as plain text under `menu/text/help_info:help`. The node's own `hl/value:sh-usage` and `hl/punct:sh-usage` colors are the full-strength highlighting colors, far too loud for a muted one-line bar, and there is no way to ask for "this node, but in the bar's palette". The `F1` menu keeps the node's colors.
+- **Location:** `yuio/widget.py:2618` and `yuio/widget.py:2677` — `Line` and `Text` take `decoration_color_path` because the widget cannot derive the decoration's color from `decoration_path`; `yuio/io.py:1815` and `yuio/io.py:1823` pass `menu/decoration:question` and `menu/decoration:question/error` by hand. `Input` instead hardcodes `menu/decoration:input` at `yuio/widget.py:3392`, so the two widgets disagree on who picks the color.
+- **Expected:** a theme-level answer, such as a context that re-roots `hl/*` paths under the bar's base, or a decoration-to-color mapping, so neither the stripping nor the second parameter is needed.
+- **Impact:** none for the defaults; a theme that styles `hl/value` or `menu/decoration` differently from the question's decoration has to know these two spots exist.

@@ -190,9 +190,9 @@ and run `poe lint` to replace:
 - 💥 `yuio.parse.Parser.widget` receives the input description as a `yuio.desc`
   node instead of a string. The widget's help bar cuts it to the room left
   beside its other entries and shows it in the bar's own color; the `F1` menu
-  shows it whole, listing a choice one value per line.
-  `yuio.widget.WidgetHelp` messages accept nodes. A list or an optional whose
-  item collapsed to an ellipsis counts as an ellipsis and is dropped.
+  shows it whole, listing a choice one value per line. `yuio.widget.WidgetHelp`
+  messages accept nodes. A list or an optional whose item collapsed to an
+  ellipsis counts as an ellipsis and is dropped.
 - 💥 `yuio.desc.Desc.truncate` takes the repr context first, so it measures what
   the context renders. A placeholder or literal that doesn't fit becomes an
   `Ellipsis` instead of being cut mid-word, and `Ellipsis` renders the theme's
@@ -268,6 +268,9 @@ and run `poe lint` to replace:
   `menu/text:question`, `menu/text/details:question`, `menu/text:question/error`
   and `msg/text/details:question`, plus the `regular` style that cancels
   inherited font styles. `wait_for_user` is decorated in a widget too.
+- ✨ `yuio.widget.Text` and `yuio.widget.Line` take `decoration_path` and
+  `decoration_color_path`: the decoration goes before the text and wrapped
+  lines are indented by its width.
 - 🔧 A list bound to a fixed length, such as
   `LenBound(List(Int()), lower_inclusive=3, upper_inclusive=3)`, shows
   `<int> <int> <int>` in help instead of three copies of `<int>[ ...]`.
