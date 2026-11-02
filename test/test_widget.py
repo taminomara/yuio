@@ -6,6 +6,7 @@ import pytest
 
 import yuio.color
 import yuio.complete
+import yuio.desc
 import yuio.string
 import yuio.term
 import yuio.theme
@@ -4579,3 +4580,101 @@ class TestVerticalLayout:
             .build()
         )
         assert isinstance(widget, yuio.widget.VerticalLayout)
+
+
+class _HelpWithNode(yuio.widget.Widget[None]):
+    # Help data carrying a description node next to a string action.
+    def __init__(self, node: yuio.desc.Desc):
+        self._node = node
+
+    def layout(self, rc: yuio.widget.RenderContext, /) -> tuple[int, int]:
+        return 0, 0
+
+    def draw(self, rc: yuio.widget.RenderContext, /):
+        pass
+
+    @yuio.widget.bind(yuio.widget.Key.TAB, show_in_inline_help=True)
+    @yuio.widget.help(msg="next")
+    def tab(self):
+        pass
+
+    @property
+    def help_data(self) -> yuio.widget.WidgetHelp:
+        return super().help_data.with_action(
+            group="Input Format", msg=self._node, prepend=True, prepend_group=True
+        )
+
+
+class TestHelpWithDescNodes:
+    @pytest.fixture
+    def node(self) -> yuio.desc.Desc:
+        return yuio.desc.Choice(
+            ("alpha", "bravo", "charlie", "delta", "echo", "foxtrot")
+        )
+
+    @pytest.fixture
+    def width(self, request: pytest.FixtureRequest) -> int:
+        return getattr(request, "param", 40)
+
+    @pytest.fixture
+    def height(self) -> int:
+        return 8
+
+    @pytest.mark.parametrize("width", [40], indirect=True)
+    def test_a_node_in_the_help_bar_is_cut_to_the_room_left(
+        self, node, widget_checker: WidgetChecker[_HelpWithNode]
+    ):
+        # 40 columns, minus 7 for `f1 help`, minus 11 for `tab next` and its
+        # separator, minus 3 for the node's own separator: 19 for the node.
+        widget_checker.expect_screen(["{alpha|bravo|…} • tab next • f1 help".ljust(40)])
+        widget_checker.expect_widget_to_continue()
+        widget_checker.check(_HelpWithNode(node))
+
+    @pytest.mark.parametrize("width", [20], indirect=True)
+    def test_a_node_that_cannot_fit_is_dropped(
+        self, node, widget_checker: WidgetChecker[_HelpWithNode]
+    ):
+        widget_checker.expect_screen(["tab next • f1 help  "])
+        widget_checker.expect_widget_to_continue()
+        widget_checker.check(_HelpWithNode(node))
+
+    @pytest.mark.parametrize("width", [60], indirect=True)
+    def test_the_help_menu_shows_the_node_whole(
+        self, node, widget_checker: WidgetChecker[_HelpWithNode]
+    ):
+        widget_checker.key(yuio.widget.Key.F1)
+        widget_checker.expect_screen(
+            [
+                "Input Format".ljust(60),
+                " " * 60,
+                "            {alpha|bravo|charlie|delta|echo|foxtrot}".ljust(60),
+                " " * 60,
+                " " * 60,
+                "Actions".ljust(60),
+                " " * 60,
+                ":".ljust(60),
+            ]
+        )
+        widget_checker.expect_widget_to_continue()
+        widget_checker.check(_HelpWithNode(node))
+
+    @pytest.mark.parametrize("width", [60], indirect=True)
+    def test_help_menu_search_matches_the_node_text(
+        self, node, widget_checker: WidgetChecker[_HelpWithNode]
+    ):
+        widget_checker.key(yuio.widget.Key.F1)
+        widget_checker.text("/charlie")
+        widget_checker.expect_screen(
+            [
+                "Input Format".ljust(60),
+                " " * 60,
+                "            {alpha|bravo|charlie|delta|echo|foxtrot}".ljust(60),
+                " " * 60,
+                " " * 60,
+                " " * 60,
+                " " * 60,
+                "/ charlie".ljust(60),
+            ]
+        )
+        widget_checker.expect_widget_to_continue()
+        widget_checker.check(_HelpWithNode(node))

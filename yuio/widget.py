@@ -146,6 +146,7 @@ from dataclasses import dataclass
 
 import yuio.color
 import yuio.complete
+import yuio.desc
 import yuio.string
 import yuio.term
 from yuio.color import Color as _Color
@@ -1612,8 +1613,8 @@ class Widget(abc.ABC, _t.Generic[T_co]):
         return WidgetHelp(inline_help, groups)
 
     __last_help_data: WidgetHelp | None = None
-    __prepared_inline_help: list[tuple[list[str], str, str, int]]
-    __prepared_groups: dict[str, list[tuple[list[str], str, str, int]]]
+    __prepared_inline_help: list[tuple[list[str], HelpMsg, HelpMsg, int]]
+    __prepared_groups: dict[str, list[tuple[list[str], HelpMsg, HelpMsg, int]]]
     __has_help: bool = True
     __width: int = 0
     __height: int = 0
@@ -1727,7 +1728,7 @@ class Widget(abc.ABC, _t.Generic[T_co]):
         for title, actions in self.__prepared_groups.items():
             wrapped_actions: list[tuple[list[str], list[_ColorizedString], int]] = []
             for keys, _, msg, key_width in actions:
-                lines = yuio.string.colorize(msg, ctx=ctx).wrap(ctx.width)
+                lines = _render_help_msg(msg, ctx).wrap(ctx.width)
                 wrapped_actions.append((keys, lines, key_width))
             self.__wrapped_groups.append((title, wrapped_actions))
 
@@ -1789,18 +1790,30 @@ class Widget(abc.ABC, _t.Generic[T_co]):
         if not self.__has_help:
             return 0, 0
 
-        self.__colorized_inline_help = []
+        ctx = rc.make_repr_context()
+        # Strings keep their width; a description node gets what is left
+        # after them and the `f1 help` entry, and goes when nothing is left.
+        room = rc.width - _line_width(rc.get_msg_decoration("menu/help/key/f1")) - 5
+        rendered: list[tuple[list[str], _ColorizedString | yuio.desc.Desc, int]] = []
         for keys, title, _, key_width in self.__prepared_inline_help:
-            if keys:
-                title_color = "menu/text/help_msg:help"
+            if isinstance(title, str):
+                title_color = (
+                    "menu/text/help_msg:help" if keys else "menu/text/help_info:help"
+                )
+                colorized = _render_help_msg(title, ctx, title_color)
+                room -= key_width + bool(key_width) + colorized.width + 3
+                rendered.append((keys, colorized, key_width))
             else:
-                title_color = "menu/text/help_info:help"
-            colorized_title = yuio.string.colorize(
-                title,
-                default_color=title_color,
-                ctx=rc.make_repr_context(),
-            )
-            self.__colorized_inline_help.append((keys, colorized_title, key_width))
+                rendered.append((keys, title, key_width))
+
+        self.__colorized_inline_help = []
+        for keys, title, key_width in rendered:
+            if isinstance(title, yuio.desc.Desc):
+                node = title.truncate(ctx, room - key_width - bool(key_width) - 3)
+                if node.is_ellipsis():
+                    continue
+                title = _render_help_msg(node, ctx, "menu/text/help_info:help")
+            self.__colorized_inline_help.append((keys, title, key_width))
 
         return 1, 1
 
@@ -1843,7 +1856,7 @@ class Widget(abc.ABC, _t.Generic[T_co]):
 
     def __prepare_inline_help(
         self, data: WidgetHelp, rc: RenderContext
-    ) -> list[tuple[list[str], str, str, int]]:
+    ) -> list[tuple[list[str], HelpMsg, HelpMsg, int]]:
         return [
             prepared_action
             for action in data.inline_help
@@ -1853,7 +1866,7 @@ class Widget(abc.ABC, _t.Generic[T_co]):
 
     def __prepare_groups(
         self, data: WidgetHelp, rc: RenderContext
-    ) -> dict[str, list[tuple[list[str], str, str, int]]]:
+    ) -> dict[str, list[tuple[list[str], HelpMsg, HelpMsg, int]]]:
         help_data = (
             data.with_action(
                 rc.get_msg_decoration("menu/help/key/f1"),
@@ -1934,7 +1947,7 @@ class Widget(abc.ABC, _t.Generic[T_co]):
 
     def __prepare_action(
         self, action: Action, rc: RenderContext
-    ) -> tuple[list[str], str, str, int] | None:
+    ) -> tuple[list[str], HelpMsg, HelpMsg, int] | None:
         if isinstance(action, tuple):
             action_keys, msg = action
             prepared_keys = self.__prepare_keys(action_keys, rc)
@@ -1944,10 +1957,12 @@ class Widget(abc.ABC, _t.Generic[T_co]):
 
         if self.__help_menu_search:
             pattern = self.__help_menu_search_widget.text
-            if not any(pattern in key for key in prepared_keys) and pattern not in msg:
+            if not any(pattern in key for key in prepared_keys) and pattern not in str(
+                msg
+            ):
                 return None
 
-        title = msg.split("\n\n", maxsplit=1)[0]
+        title = msg.split("\n\n", maxsplit=1)[0] if isinstance(msg, str) else msg
         return prepared_keys, title, msg, _line_width("/".join(prepared_keys))
 
     def __prepare_keys(self, action_keys: ActionKeys, rc: RenderContext) -> list[str]:
@@ -2052,11 +2067,23 @@ def bind(
     return _Binding(e, show_in_inline_help, show_in_detailed_help)
 
 
+def _render_help_msg(
+    msg: HelpMsg, ctx: yuio.string.ReprContext, default_color: str | None = None
+) -> _ColorizedString:
+    if isinstance(msg, str):
+        return yuio.string.colorize(
+            msg, default_color=default_color or _Color.NONE, ctx=ctx
+        )
+    if default_color is None:
+        return ctx.str(msg)
+    return ctx.str(msg).with_base_color(ctx.get_color(default_color))
+
+
 @dataclass(frozen=True, slots=True)
 class _Help:
     group: str = "Actions"
-    inline_msg: str | None = None
-    long_msg: str | None = None
+    inline_msg: HelpMsg | None = None
+    long_msg: HelpMsg | None = None
 
     def __call__(self, fn: T, /) -> T:
         h = dataclasses.replace(
@@ -2080,9 +2107,9 @@ class _Help:
 def help(
     *,
     group: str = "Actions",
-    inline_msg: str | None = None,
-    long_msg: str | None = None,
-    msg: str | None = None,
+    inline_msg: HelpMsg | None = None,
+    long_msg: HelpMsg | None = None,
+    msg: HelpMsg | None = None,
 ) -> _Help:
     """
     Set options for how this callback should be displayed.
@@ -2148,7 +2175,14 @@ A list of keys associated with an action.
 """
 
 
-Action: _t.TypeAlias = str | tuple[ActionKeys, str]
+HelpMsg: _t.TypeAlias = str | yuio.desc.Desc
+"""
+A help message: a string with color tags, or a description node that renders
+through the theme.
+
+"""
+
+Action: _t.TypeAlias = HelpMsg | tuple[ActionKeys, HelpMsg]
 """
 An action itself, i.e. a set of hotkeys and a description for them.
 
@@ -2186,9 +2220,9 @@ class WidgetHelp:
         self,
         *bindings: _Binding | ActionKey,
         group: str = "Actions",
-        msg: str | None = None,
-        inline_msg: str | None = None,
-        long_msg: str | None = None,
+        msg: HelpMsg | None = None,
+        inline_msg: HelpMsg | None = None,
+        long_msg: HelpMsg | None = None,
         prepend: bool = False,
         prepend_group: bool = False,
     ) -> WidgetHelp:
@@ -2275,11 +2309,11 @@ class WidgetHelp:
         self,
         *bindings: _Binding | ActionKey,
         group: str,
-        inline_msg: str | None,
-        long_msg: str | None,
+        inline_msg: HelpMsg | None,
+        long_msg: HelpMsg | None,
         prepend: bool,
         prepend_group: bool,
-        msg: str | None,
+        msg: HelpMsg | None,
     ) -> WidgetHelp:
         settings = help(
             group=group,
