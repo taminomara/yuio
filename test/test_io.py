@@ -5512,6 +5512,20 @@ class TestPlainPromptChoices:
 
         assert ostream.getvalue() == "> Pick the deployment region\n  now ({a|b}): "
 
+    @pytest.mark.parametrize("width", [30], indirect=True)
+    def test_a_retry_shows_the_whole_wrapped_question_again(
+        self, answers: io.StringIO, ostream: io.StringIO
+    ):
+        answers.write("x\na\n")
+        answers.seek(0)
+
+        yuio.io.ask(
+            "Pick the deployment region now", parser=yuio.parse.Literal("a", "b")
+        )
+
+        prompt = "> Pick the deployment region\n  now ({a|b}): "
+        assert ostream.getvalue().count(prompt) == 2
+
     def test_an_explicit_newline_in_the_question_keeps_the_indents(
         self, answers: io.StringIO, ostream: io.StringIO
     ):

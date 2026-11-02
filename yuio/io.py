@@ -2021,7 +2021,13 @@ def _ask(
         indent, continuation_indent = channel._get_indent("question", ctx)
         lines, compact = block.render(ctx, ctx.width, indent, continuation_indent)
         if compact:
-            *head, prompt = lines
+            # The whole question is the prompt, so a retry shows all of it.
+            head = []
+            prompt = yuio.string.ColorizedString()
+            for i, line in enumerate(lines):
+                if i:
+                    prompt += "\n"
+                prompt += line
             prompt += yuio.string.Esc(" ")
         else:
             head = lines
