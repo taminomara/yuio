@@ -206,7 +206,7 @@ Colors:
 | `menu/decoration:question/error`| `msg/decoration:error` | the error decoration in a widget       |
 | `menu/text:question`            | `msg/text:question`    | question text in a widget              |
 | `menu/text/details:question`    | `secondary_color`      | details in a widget                    |
-| `menu/text/error:question`      | `msg/text:error`       | the error line in a widget             |
+| `menu/text:question/error`      | `msg/text:error`       | the error line in a widget             |
 | `msg/text/details:question`     | `secondary_color`      | details on a plain line prompt         |
 
 The plain line prompt keeps `msg/decoration:question` and `msg/text:question` through the channel tag. The theme

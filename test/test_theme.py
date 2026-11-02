@@ -356,6 +356,44 @@ class TestDecorations:
         assert theme.get_msg_decoration("unknown", is_unicode=True) == ""
         assert theme.get_msg_decoration("unknown", is_unicode=False) == ""
 
+    def test_question_widget_paths_have_defaults(self, theme):
+        assert (
+            theme.get_msg_decoration("menu/question/decoration", is_unicode=True)
+            == "> "
+        )
+        assert (
+            theme.get_msg_decoration("menu/question/decoration", is_unicode=False)
+            == "> "
+        )
+        assert (
+            theme.get_msg_decoration("menu/question/decoration_error", is_unicode=True)
+            == "▲ "
+        )
+        assert (
+            theme.get_msg_decoration("menu/question/decoration_error", is_unicode=False)
+            == "! "
+        )
+        # The test theme copies the default decorations, not the default colors.
+        theme = yuio.theme.DefaultTheme()
+        assert theme.get_color("menu/text:question") == theme.get_color(
+            "msg/text:question"
+        )
+        assert theme.get_color("menu/decoration:question") == theme.get_color(
+            "msg/decoration:question"
+        )
+        assert theme.get_color("menu/decoration:question/error") == theme.get_color(
+            "msg/decoration:error"
+        )
+        # Details and errors sit under the bold question but render regular.
+        assert theme.get_color("menu/text:question").bold
+        error = theme.get_color("menu/text:question/error")
+        assert error.fore == theme.get_color("msg/text:error").fore
+        assert error.bold is False
+        for path in ("msg/text/details:question", "menu/text/details:question"):
+            details = theme.get_color(path)
+            assert details.fore == theme.get_color("secondary_color").fore
+            assert details.bold is False
+
     def test_decoration_overrides(self):
         class A(yuio.theme.Theme):
             msg_decorations_unicode = {

@@ -82,6 +82,7 @@ Color paths
     -   ``italic``, ``i``: font style,
     -   ``underline``, ``u``: font style,
     -   ``inverse``: swap foreground and background colors,
+    -   ``regular``: no font style; cancels styles inherited from a parent path,
     -   ``normal``: normal foreground,
     -   ``muted``: muted foreground (see :attr:`~yuio.color.Color.FORE_NORMAL_DIM`),
     -   ``red``: foreground,
@@ -158,6 +159,8 @@ Color paths
 
     -   ``msg/text:info`` and all other tags from ``msg/decoration``,
     -   ``msg/text:paragraph``: plain text in markdown,
+    -   ``msg/text/details:question``: details under a question
+        from :func:`yuio.io.ask`,
     -   :samp:`msg/text:code/{syntax}`: plain text in highlighted code blocks.
 
 .. color-path:: `task/...:{status}`
@@ -290,6 +293,16 @@ Color paths
     -   ``char_device``: character device (in file completion),
     -   ``original``: original completion item before spelling correction,
     -   ``corrected``: completion item that was found after spelling correction.
+
+.. color-path:: question widget
+
+    Colors for the question that :func:`yuio.io.ask` shows above its widget:
+
+    -   ``menu/decoration:question``: decoration before the question,
+    -   ``menu/text:question``: question text,
+    -   ``menu/text/details:question``: details under the question,
+    -   ``menu/decoration:question/error``: decoration before an input error,
+    -   ``menu/text:question/error``: text of an input error.
 
 .. color-path:: full screen help menu
 
@@ -490,6 +503,13 @@ Decorations
 
     -   ``menu/input/decoration``: decoration before an input box,
     -   ``menu/input/decoration_search``: decoration before a search input box.
+
+.. decoration-path:: question widget
+
+    Decorations for the question that :func:`yuio.io.ask` shows above its widget:
+
+    -   ``menu/question/decoration``: decoration before the question,
+    -   ``menu/question/decoration_error``: decoration before an input error.
 
 .. decoration-path:: choice and multiselect widget
 
@@ -1329,6 +1349,7 @@ class BaseTheme(Theme):
         "underline": yuio.color.Color.STYLE_UNDERLINE,
         "u": "underline",
         "inverse": yuio.color.Color.STYLE_INVERSE,
+        "regular": yuio.color.Color.STYLE_NORMAL,
         #
         # Foreground
         # ----------
@@ -1404,6 +1425,8 @@ class DefaultTheme(BaseTheme):
         "menu/choice/decoration/selected_item": "* ",
         "menu/input/decoration_search": "/ ",
         "menu/input/decoration": "> ",
+        "menu/question/decoration": "> ",
+        "menu/question/decoration_error": "! ",
         "menu/help/key/alt": "M-",
         "menu/help/key/ctrl": "C-",
         "menu/help/key/shift": "S-",
@@ -1478,6 +1501,8 @@ class DefaultTheme(BaseTheme):
         "menuselection_separator": " → ",
         "menu/input/decoration": "> ",
         "menu/input/decoration_search": "/ ",
+        "menu/question/decoration": "> ",
+        "menu/question/decoration_error": "▲ ",
         "menu/choice/decoration/active_item": "> ",
         "menu/choice/decoration/selected_item": "◉ ",
         "menu/choice/decoration/deselected_item": "○ ",
@@ -1544,6 +1569,7 @@ class DefaultTheme(BaseTheme):
         "msg/text:heading/section": "green",
         "msg/text:heading/note": "green",
         "msg/text:question": "heading_color",
+        "msg/text/details:question": "regular secondary_color",
         "msg/text:error": "error_color",
         "msg/text:error/note": "green",
         "msg/text:warning": "warning_color",
@@ -1677,6 +1703,9 @@ class DefaultTheme(BaseTheme):
         # ----------------
         "menu/text": "primary_color",
         "menu/text/heading": "menu/text heading_color",
+        "menu/text:question": "msg/text:question",
+        "menu/text/details:question": "regular secondary_color",
+        "menu/text:question/error": "regular msg/text:error",
         "menu/text/help_info:help": "low_priority_color_a",
         "menu/text/help_msg:help": "low_priority_color_b",
         "menu/text/help_key:help": "low_priority_color_a",
@@ -1713,6 +1742,8 @@ class DefaultTheme(BaseTheme):
         "menu/text/placeholder": "secondary_color",
         "menu/decoration": "accent_color",
         "menu/decoration/comment": "secondary_color",
+        "menu/decoration:question": "msg/decoration:question",
+        "menu/decoration:question/error": "msg/decoration:error",
         "menu/decoration:choice/normal": "menu/text",
         "menu/decoration:choice/normal/selected": "accent_color_2 bold",
         "menu/decoration:choice/active/selected": "bold",

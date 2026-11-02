@@ -36,7 +36,7 @@
 - Test: `test/test_theme.py`
 
 **Interfaces:**
-- Produces: decoration paths `menu/question/decoration` (`> ` in both tables) and `menu/question/decoration_error` (`▲ ` unicode, `! ` ascii); color paths `menu/decoration:question` → `msg/decoration:question`, `menu/decoration:question/error` → `msg/decoration:error`, `menu/text:question` → `msg/text:question`, `menu/text/details:question` → `secondary_color`, `menu/text/error:question` → `msg/text:error`, `msg/text/details:question` → `secondary_color`.
+- Produces: decoration paths `menu/question/decoration` (`> ` in both tables) and `menu/question/decoration_error` (`▲ ` unicode, `! ` ascii); color paths `menu/decoration:question` → `msg/decoration:question`, `menu/decoration:question/error` → `msg/decoration:error`, `menu/text:question` → `msg/text:question`, `menu/text/details:question` → `secondary_color`, `menu/text:question/error` → `msg/text:error`, `msg/text/details:question` → `secondary_color`.
 
 - [ ] **Step 1: Write the failing test** in `test/test_theme.py` next to `test_get_msg_decoration`:
 
@@ -47,7 +47,7 @@ def test_question_widget_paths_have_defaults(self, theme):
     assert theme.get_msg_decoration("menu/question/decoration_error", is_unicode=True) == "▲ "
     assert theme.get_msg_decoration("menu/question/decoration_error", is_unicode=False) == "! "
     assert theme.get_color("menu/text:question") == theme.get_color("msg/text:question")
-    assert theme.get_color("menu/text/error:question") == theme.get_color("msg/text:error")
+    assert theme.get_color("menu/text:question/error") == theme.get_color("msg/text:error")
     assert theme.get_color("menu/decoration:question") == theme.get_color("msg/decoration:question")
     assert theme.get_color("msg/text/details:question") == theme.get_color("secondary_color")
     assert theme.get_color("menu/text/details:question") == theme.get_color("secondary_color")
@@ -162,7 +162,7 @@ class _QuestionBlock:
 
 **Interfaces:**
 - Consumes: `_QuestionBlock` from Task 4, theme paths from Task 1.
-- Produces: `_AskWidget(block: _QuestionBlock, widget)` and `_WaitForUserWidget(block: _QuestionBlock)`; both render the block with `indent = rc.get_msg_decoration("menu/question/decoration")` colored `menu/decoration:question`, continuation indent of the same width, question text colored `menu/text:question`, details `menu/text/details:question`; the error line uses `menu/question/decoration_error` colored `menu/decoration:question/error`, text `menu/text/error:question`, continuation indent of the decoration's width.
+- Produces: `_AskWidget(block: _QuestionBlock, widget)` and `_WaitForUserWidget(block: _QuestionBlock)`; both render the block with `indent = rc.get_msg_decoration("menu/question/decoration")` colored `menu/decoration:question`, continuation indent of the same width, question text colored `menu/text:question`, details `menu/text/details:question`; the error line uses `menu/question/decoration_error` colored `menu/decoration:question/error`, text `menu/text:question/error`, continuation indent of the decoration's width.
 
 - [ ] **Step 1: Write the failing tests** with `io_mocker.expect_screen` as the class does:
   - `test_the_widget_question_is_decorated`: width 40, `ask("Where?", parser=Str())` → first line `"> Where?".ljust(40)` (a question mark is punctuation, so no colon), second line `">".ljust(40)`.
