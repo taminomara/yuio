@@ -408,7 +408,10 @@ class List(Desc):
         listing = self.item.listing(ctx)
         if listing is None:
             return None
-        return Listing(_delimiter_note(self.delimiter), listing.body)
+        note = _delimiter_note(self.delimiter)
+        if listing.note:
+            note = f"{note}, each {listing.note}"
+        return Listing(note, listing.body)
 
     def truncate(self, ctx: yuio.string.ReprContext, width: int, /) -> Desc:
         if self.width(ctx) <= width:

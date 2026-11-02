@@ -122,6 +122,11 @@ def test_listing_renders_a_set_of_values_one_per_line(ctx: yuio.string.ReprConte
     assert Metavar("<int>").listing(ctx) is None
     assert List(Metavar("<int>"), None).listing(ctx) is None
 
+    nested = List(List(Choice(("a", "b")), None), ",").listing(ctx)
+    assert nested is not None
+    assert nested.note == "comma-separated, each space-separated"
+    assert str(nested.body) == "  - a\n  - b\n"
+
 
 def test_grouped_rendering_drops_the_braces_of_a_choice(ctx: yuio.string.ReprContext):
     assert str(Choice(("a", "b")).grouped(ctx)) == "a|b"
