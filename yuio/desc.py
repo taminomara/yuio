@@ -92,7 +92,7 @@ def _append_token(
     res.end_no_wrap()
 
 
-class Desc(abc.ABC):
+class Desc(yuio.string._StrBase):
     """
     Base class for description nodes.
 
@@ -100,16 +100,6 @@ class Desc(abc.ABC):
 
     # Cached width and the context it was measured in.
     __slots__ = ("__width",)
-
-    @abc.abstractmethod
-    def __str__(self) -> str:
-        raise NotImplementedError()
-
-    @abc.abstractmethod
-    def __colorized_str__(
-        self, ctx: yuio.string.ReprContext, /
-    ) -> yuio.string.ColorizedString:
-        raise NotImplementedError()
 
     def is_discardable(self) -> bool:
         """
@@ -187,11 +177,8 @@ class Metavar(Desc):
 
     """
 
-    def __str__(self) -> str:
-        return self.name
-
     def __colorized_str__(
-        self, ctx: yuio.string.ReprContext, /
+        self, ctx: yuio.string.ReprContext
     ) -> yuio.string.ColorizedString:
         res = yuio.string.ColorizedString()
         _append_token(res, ctx, self.name, "hl/metavar:sh-usage")
@@ -217,11 +204,8 @@ class Text(Desc):
 
     """
 
-    def __str__(self) -> str:
-        return self.text
-
     def __colorized_str__(
-        self, ctx: yuio.string.ReprContext, /
+        self, ctx: yuio.string.ReprContext
     ) -> yuio.string.ColorizedString:
         res = yuio.string.ColorizedString()
         _append_token(res, ctx, self.text, "hl/value:sh-usage")
@@ -260,17 +244,10 @@ class Choice(Desc):
                 flat.append(item)
         object.__setattr__(self, "items", tuple(flat))
 
-    def __str__(self) -> str:
-        return self._plain(braces=len(self.items) != 1)
-
     def __colorized_str__(
-        self, ctx: yuio.string.ReprContext, /
+        self, ctx: yuio.string.ReprContext
     ) -> yuio.string.ColorizedString:
         return self._render(ctx, braces=len(self.items) != 1)
-
-    def _plain(self, *, braces: bool) -> str:
-        body = "|".join(map(str, self.items))
-        return "{" + body + "}" if braces else body
 
     def _render(
         self, ctx: yuio.string.ReprContext, *, braces: bool
@@ -323,11 +300,8 @@ class List(Desc):
 
     """
 
-    def __str__(self) -> str:
-        return f"{self.item}{self._tail()}"
-
     def __colorized_str__(
-        self, ctx: yuio.string.ReprContext, /
+        self, ctx: yuio.string.ReprContext
     ) -> yuio.string.ColorizedString:
         res = yuio.string.ColorizedString()
         res.append_colorized_str(ctx.str(self.item))
@@ -366,11 +340,8 @@ class Tuple(Desc):
 
     """
 
-    def __str__(self) -> str:
-        return self.delimiter.join(map(str, self.items))
-
     def __colorized_str__(
-        self, ctx: yuio.string.ReprContext, /
+        self, ctx: yuio.string.ReprContext
     ) -> yuio.string.ColorizedString:
         res = yuio.string.ColorizedString()
         for i, item in enumerate(self.items):
@@ -413,11 +384,8 @@ class Concat(Desc):
 
     """
 
-    def __str__(self) -> str:
-        return "".join(map(str, self.items))
-
     def __colorized_str__(
-        self, ctx: yuio.string.ReprContext, /
+        self, ctx: yuio.string.ReprContext
     ) -> yuio.string.ColorizedString:
         res = yuio.string.ColorizedString()
         for item in self.items:
@@ -443,18 +411,13 @@ class Optional(Desc):
 
     """
 
-    def __str__(self) -> str:
-        # The brackets already group a choice, so it needs no braces.
-        if isinstance(self.item, Choice):
-            return "[" + self.item._plain(braces=False) + "]"
-        return f"[{self.item}]"
-
     def __colorized_str__(
-        self, ctx: yuio.string.ReprContext, /
+        self, ctx: yuio.string.ReprContext
     ) -> yuio.string.ColorizedString:
         res = yuio.string.ColorizedString()
         _append_punct(res, ctx, "[")
         if isinstance(self.item, Choice):
+            # The brackets already group a choice, so it needs no braces.
             res.append_colorized_str(self.item._render(ctx, braces=False))
         else:
             res.append_colorized_str(ctx.str(self.item))
@@ -473,16 +436,13 @@ class Optional(Desc):
 @dataclass(frozen=True, slots=True)
 class Ellipsis(Desc):
     """
-    Marks values dropped by :meth:`Desc.truncate`. The plain form is ``…``;
-    the colorized form uses the theme's ``overflow`` decoration when it has one.
+    Marks values dropped by :meth:`Desc.truncate`, rendered as the theme's
+    ``overflow`` decoration, or ``…`` when the theme has none.
 
     """
 
-    def __str__(self) -> str:
-        return "…"
-
     def __colorized_str__(
-        self, ctx: yuio.string.ReprContext, /
+        self, ctx: yuio.string.ReprContext
     ) -> yuio.string.ColorizedString:
         res = yuio.string.ColorizedString()
         _append_punct(res, ctx, ctx.get_msg_decoration("overflow") or "…")
