@@ -186,7 +186,7 @@ class Desc(yuio.string._StrBase):
     def is_ellipsis(self) -> bool:
         """
         Whether this node is nothing but an :class:`Ellipsis`, possibly
-        wrapped in a one-item choice or tuple.
+        wrapped in a one-item choice or tuple, a list, or an optional.
 
         """
 
@@ -413,6 +413,12 @@ class List(Desc):
             note = f"{note}, each {listing.note}"
         return Listing(note, listing.body)
 
+    def is_ellipsis(self) -> bool:
+        return self.item.is_ellipsis()
+
+    def ends_with_ellipsis(self) -> bool:
+        return False
+
     def truncate(self, ctx: yuio.string.ReprContext, width: int, /) -> Desc:
         if self.width(ctx) <= width:
             return self
@@ -537,6 +543,12 @@ class Optional(Desc):
 
     def is_discardable(self) -> bool:
         return self.item.is_discardable()
+
+    def is_ellipsis(self) -> bool:
+        return self.item.is_ellipsis()
+
+    def ends_with_ellipsis(self) -> bool:
+        return False
 
     def truncate(self, ctx: yuio.string.ReprContext, width: int, /) -> Desc:
         if self.width(ctx) <= width:

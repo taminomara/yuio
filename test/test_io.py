@@ -5499,15 +5499,18 @@ class TestWidgetPromptChoices:
         return [f"region-{i:02}" for i in range(10)]
 
     @pytest.mark.parametrize("width", [80], indirect=True)
-    def test_a_long_list_of_values_does_not_displace_the_format_hint(
-        self, regions: list[str], io_mocker: IOMocker
+    def test_a_long_list_of_values_fills_the_room_the_help_bar_has(
+        self, regions: list[str], io_mocker: IOMocker, ctx: yuio.string.ReprContext
     ):
-        # The hint is capped so `f1 help` stays visible beside it.
+        # 80 columns, minus 7 for `f1 help`, minus 3 for the hint's separator.
+        parser = yuio.parse.List(yuio.parse.OneOf(yuio.parse.Str(), regions))
+        hint = str(parser.describe().truncate(ctx, 70))
+        assert hint.count("region-") > 4
         io_mocker.expect_screen(
             [
                 "Where?".ljust(80),
                 ">".ljust(80),
-                "{region-00|region-01|region-02|region-03|…}[ ...] • f1 help".ljust(80),
+                f"{hint} • f1 help".ljust(80),
                 " " * 80,
                 " " * 80,
             ],
@@ -5516,21 +5519,24 @@ class TestWidgetPromptChoices:
         io_mocker.key(yuio.widget.Key.ENTER)
 
         with io_mocker.mock():
-            assert yuio.io.ask(
-                "Where?",
-                parser=yuio.parse.List(yuio.parse.OneOf(yuio.parse.Str(), regions)),
-            ) == ["region-03"]
+            assert yuio.io.ask("Where?", parser=parser) == ["region-03"]
 
-    @pytest.mark.parametrize("width", [100], indirect=True)
-    def test_a_caller_supplied_hint_is_never_truncated(self, io_mocker: IOMocker):
-        long_hint = "x" * 60
+    @pytest.mark.parametrize(
+        ("width", "bar"),
+        [(100, f"{'x' * 60} • f1 help"), (40, "f1 help")],
+        indirect=["width"],
+    )
+    def test_a_caller_supplied_hint_fills_the_room_the_bar_has(
+        self, io_mocker: IOMocker, width: int, bar: str
+    ):
+        # A text hint that does not fit collapses to an ellipsis, which is dropped.
         io_mocker.expect_screen(
             [
-                "Q?".ljust(100),
-                ">".ljust(100),
-                f"{long_hint} • f1 help".ljust(100),
-                " " * 100,
-                " " * 100,
+                "Q?".ljust(width),
+                ">".ljust(width),
+                bar.ljust(width),
+                " " * width,
+                " " * width,
             ],
         )
         io_mocker.text("answer")
@@ -5538,7 +5544,7 @@ class TestWidgetPromptChoices:
 
         with io_mocker.mock():
             assert (
-                yuio.io.ask("Q?", parser=yuio.parse.Str(), input_description=long_hint)
+                yuio.io.ask("Q?", parser=yuio.parse.Str(), input_description="x" * 60)
                 == "answer"
             )
 

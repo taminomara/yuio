@@ -1218,7 +1218,7 @@ class Parser(PartialParser, _t.Generic[T_co]):
     def widget(
         self,
         default: object | yuio.Missing,
-        input_description: str | None,
+        input_description: yuio.desc.Desc | None,
         default_description: str | None,
         /,
     ) -> yuio.widget.Widget[T_co | yuio.Missing]:
@@ -1240,7 +1240,7 @@ class Parser(PartialParser, _t.Generic[T_co]):
         :param default:
             default value that will be used if widget returns :data:`~yuio.MISSING`.
         :param input_description:
-            a string describing what input is expected.
+            a description of the expected input, shown in the widget's help.
         :param default_description:
             a string describing default value.
         :returns:
@@ -1429,7 +1429,7 @@ class ValueParser(Parser[T], PartialParser, _t.Generic[T]):
     def widget(
         self,
         default: object | yuio.Missing,
-        input_description: str | None,
+        input_description: yuio.desc.Desc | None,
         default_description: str | None,
         /,
     ) -> yuio.widget.Widget[T | yuio.Missing]:
@@ -1732,7 +1732,7 @@ class Map(MappingParser[T, U], _t.Generic[T, U]):
     def widget(
         self,
         default: object | yuio.Missing,
-        input_description: str | None,
+        input_description: yuio.desc.Desc | None,
         default_description: str | None,
         /,
     ) -> yuio.widget.Widget[T | yuio.Missing]:
@@ -1970,7 +1970,7 @@ class Apply(MappingParser[T, T], _t.Generic[T]):
     def widget(
         self,
         default: object | yuio.Missing,
-        input_description: str | None,
+        input_description: yuio.desc.Desc | None,
         default_description: str | None,
         /,
     ) -> yuio.widget.Widget[T | yuio.Missing]:
@@ -2236,7 +2236,7 @@ class Bool(ValueParser[bool]):
     def widget(
         self,
         default: object | yuio.Missing,
-        input_description: str | None,
+        input_description: yuio.desc.Desc | None,
         default_description: str | None,
         /,
     ) -> yuio.widget.Widget[bool | yuio.Missing]:
@@ -2394,7 +2394,7 @@ class _EnumBase(WrappingParser[T, U], ValueParser[T], _t.Generic[T, U]):
     def widget(
         self,
         default: object | yuio.Missing,
-        input_description: str | None,
+        input_description: yuio.desc.Desc | None,
         default_description: str | None,
         /,
     ) -> yuio.widget.Widget[T | yuio.Missing]:
@@ -3671,7 +3671,7 @@ class Secret(Map[SecretValue[T], T], _t.Generic[T]):
     def widget(
         self,
         default: object | yuio.Missing,
-        input_description: str | None,
+        input_description: yuio.desc.Desc | None,
         default_description: str | None,
         /,
     ) -> yuio.widget.Widget[SecretValue[T] | yuio.Missing]:
@@ -3851,7 +3851,7 @@ class CollectionParser(
     def widget(
         self,
         default: object | yuio.Missing,
-        input_description: str | None,
+        input_description: yuio.desc.Desc | None,
         default_description: str | None,
         /,
     ) -> yuio.widget.Widget[C | yuio.Missing]:
@@ -3970,7 +3970,7 @@ class Set(CollectionParser[set[T], T], _t.Generic[T]):
     def widget(
         self,
         default: object | yuio.Missing,
-        input_description: str | None,
+        input_description: yuio.desc.Desc | None,
         default_description: str | None,
         /,
     ) -> yuio.widget.Widget[set[T] | yuio.Missing]:
@@ -4448,7 +4448,7 @@ class Tuple(
     def widget(
         self,
         default: object | yuio.Missing,
-        input_description: str | None,
+        input_description: yuio.desc.Desc | None,
         default_description: str | None,
         /,
     ) -> yuio.widget.Widget[TU | yuio.Missing]:
@@ -4609,7 +4609,7 @@ class Optional(MappingParser[T | None, T], _t.Generic[T]):
     def widget(
         self,
         default: object | yuio.Missing,
-        input_description: str | None,
+        input_description: yuio.desc.Desc | None,
         default_description: str | None,
         /,
     ) -> yuio.widget.Widget[T | yuio.Missing]:
@@ -4916,7 +4916,7 @@ class Union(WrappingParser[T, tuple[Parser[T], ...]], ValueParser[T], _t.Generic
     def widget(
         self,
         default: object | yuio.Missing,
-        input_description: str | None,
+        input_description: yuio.desc.Desc | None,
         default_description: str | None,
     ) -> yuio.widget.Widget[T | yuio.Missing]:
         collected = self.options()
@@ -5554,7 +5554,7 @@ class OneOf(ValidatingParser[T], _t.Generic[T]):
     def widget(
         self,
         default: object | yuio.Missing,
-        input_description: str | None,
+        input_description: yuio.desc.Desc | None,
         default_description: str | None,
         /,
     ) -> yuio.widget.Widget[T | yuio.Missing]:
@@ -5670,7 +5670,7 @@ class WithMeta(MappingParser[T, T], _t.Generic[T]):
     def widget(
         self,
         default: object | yuio.Missing,
-        input_description: str | None,
+        input_description: yuio.desc.Desc | None,
         default_description: str | None,
         /,
     ) -> yuio.widget.Widget[T | yuio.Missing]:
@@ -5689,7 +5689,7 @@ class _WidgetResultMapper(yuio.widget.Map[T | yuio.Missing, str]):
     def __init__(
         self,
         parser: Parser[T],
-        input_description: str | None,
+        input_description: yuio.desc.Desc | None,
         default: object | yuio.Missing,
         widget: yuio.widget.Widget[str],
     ):
@@ -5736,7 +5736,7 @@ class _WidgetResultMapper(yuio.widget.Map[T | yuio.Missing, str]):
 def _secret_widget(
     parser: Parser[T],
     default: object | yuio.Missing,
-    input_description: str | None,
+    input_description: yuio.desc.Desc | None,
     default_description: str | None,
     /,
 ) -> yuio.widget.Widget[T | yuio.Missing]:

@@ -367,3 +367,10 @@ def test_truncate_measures_display_width(ctx: yuio.string.ReprContext):
     truncated = Choice(("日本語", "English")).truncate(ctx, 10)
     assert truncated == Choice(("日本語", Ellipsis()))
     assert yuio.string.line_width(str(truncated)) <= 10
+
+
+def test_a_list_or_optional_of_nothing_but_an_ellipsis_is_an_ellipsis():
+    assert List(Ellipsis(), ",").is_ellipsis()
+    assert Optional(Ellipsis()).is_ellipsis()
+    assert Optional(Choice((Ellipsis(),))).is_ellipsis()
+    assert not List(Metavar("<int>"), ",").is_ellipsis()

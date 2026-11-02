@@ -167,7 +167,7 @@ and run `poe lint` to replace:
   CLI help or an argument error names it, every empty fixed set shows as `{}`, a
   collection writes its item once as `<item>[<delim>...]`, and every secret
   shows as `<secret>`. A `yuio.parse.WithMeta` label replaces the listing at a
-  plain prompt. The widget help bar cuts a hint wider than 50 columns by whole
+  plain prompt. The widget help bar cuts a hint to the room it has left by whole
   values, and a set of values that doesn't fit at a plain prompt goes under the
   question, one value per line, with the delimiter of a list named on the
   question line. Values never break across lines in help, and the `--help=all`
@@ -186,6 +186,11 @@ and run `poe lint` to replace:
   `yuio.parse.Parser.check_type` and raise `self._type_error(value)` when it
   doesn't match; the two-line form narrows the type for type checkers and still
   runs under `python -O`.
+- 💥 `yuio.parse.Parser.widget` receives the input description as a `yuio.desc`
+  node instead of a string. The widget's help bar cuts it to the room left
+  beside its other entries and the `F1` menu shows it whole;
+  `yuio.widget.WidgetHelp` messages accept nodes. A list or an optional whose
+  item collapsed to an ellipsis counts as an ellipsis and is dropped.
 - 💥 `yuio.desc.Desc.truncate` takes the repr context first, so it measures what
   the context renders. A placeholder or literal that doesn't fit becomes an
   `Ellipsis` instead of being cut mid-word, and `Ellipsis` renders the theme's
@@ -419,6 +424,7 @@ the changes that need more than a substitution.
 | removed | `yuio.term.Term.terminal_theme`                                              | the `palette` argument of `yuio.theme.Theme.for_term`, or `yuio.term.query_terminal_palette(term)` for a terminal of your own           |
 | removed | `yuio.term.stream_is_unicode(stream)`                                        | `yuio.term.get_term_from_stream(stream).is_unicode`                                                                                     |
 | changed | `Parser.describe()` returning a string or `None`                             | it returns a `yuio.desc` node; a `None` is not checked and shows up as `None` in help or as a `TypeError` at a prompt, so return a node |
+| changed | \`Parser.widget(default, input_description: str                              | None, default_description)\`                                                                                                            |
 | removed | `Parser.describe_or_def()`, `Parser.describe_many()`                         | `Parser.describe()`; CLI help derives per-argument metavars from the node                                                               |
 | removed | `Parser.assert_type(value)`                                                  | `if not self.check_type(value): raise self._type_error(value)`                                                                          |
 | changed | `yuio.cli.Option.metavar` and `yuio.cli.Argument.metavar` as strings         | `yuio.desc` nodes; `yuio.desc.Desc.of("<name>")` makes a placeholder, any other string becomes plain `yuio.desc.Text`                   |

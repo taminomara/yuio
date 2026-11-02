@@ -1798,19 +1798,15 @@ def _ask(
 
     use_widget = term.can_run_widgets
 
-    hint_node: yuio.desc.Desc | None = None
+    hint: yuio.desc.Desc | None
     if input_description:
-        hint_node = yuio.desc.Desc.of(input_description)
+        hint = yuio.desc.Desc.of(input_description)
     else:
-        node = yuio.desc.Desc.of(parser.describe())
-        if node.is_discardable():
-            input_description = None
-        elif use_widget:
-            # Capped so the help bar keeps room for its other entries.
-            input_description = str(node.truncate(ctx, 50))
-        else:
-            hint_node = node
-            input_description = str(node)
+        hint = yuio.desc.Desc.of(parser.describe())
+        if hint.is_discardable():
+            hint = None
+    hint_node = hint
+    input_description = str(hint) if hint is not None else None
 
     if default_interactive is not yuio.MISSING and default_description is None:
         default_description = _describe_value(parser, default_interactive)
@@ -1826,12 +1822,10 @@ def _ask(
 
         if parser.is_secret():
             inner_widget = yuio.parse._secret_widget(
-                parser, default_interactive, input_description, default_description
+                parser, default_interactive, hint, default_description
             )
         else:
-            inner_widget = parser.widget(
-                default_interactive, input_description, default_description
-            )
+            inner_widget = parser.widget(default_interactive, hint, default_description)
 
         widget = _AskWidget(prompt, inner_widget)
         with SuspendOutput():

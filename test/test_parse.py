@@ -3983,3 +3983,9 @@ def test_type_checks_still_raise_under_optimized_python():
     )
     assert res.returncode == 0, res.stderr
     assert res.stdout.split() == ["raised"] * 4
+
+
+def test_the_input_widget_help_holds_the_description_node():
+    node = yuio.parse.Int().describe()
+    widget = yuio.parse.Int().widget(yuio.MISSING, node, None)
+    assert widget.help_data.groups["Input Format"] == [([], node)]
