@@ -38,6 +38,9 @@ to :class:`str` gives its plain single-line form, such as ``{a|b|<int>}``.
 .. autoclass:: Ellipsis
     :members:
 
+.. autoclass:: Listing
+    :members:
+
 """
 
 from __future__ import annotations
@@ -56,6 +59,7 @@ __all__ = [
     "Desc",
     "Ellipsis",
     "List",
+    "Listing",
     "Metavar",
     "Optional",
     "Text",
@@ -92,6 +96,27 @@ def _append_token(
     res.end_no_wrap()
 
 
+@dataclass(frozen=True, slots=True)
+class Listing:
+    """
+    What a plain prompt shows when a description doesn't fit on the question
+    line, see :meth:`Desc.listing`.
+
+    """
+
+    note: str | None
+    """
+    Text added to the question in parentheses, such as ``comma-separated``.
+
+    """
+
+    body: yuio.string.ColorizedString
+    """
+    Lines printed under the question, each ending with a newline.
+
+    """
+
+
 class Desc(yuio.string._StrBase):
     """
     Base class for description nodes.
@@ -123,6 +148,58 @@ class Desc(yuio.string._StrBase):
         width = _width(str(ctx.str(self)))
         object.__setattr__(self, "_Desc__width", (ctx, width))
         return width
+
+    def element(self) -> Desc | tuple[Desc, ...]:
+        """
+        Describe what one argument of a many-valued CLI option takes.
+
+        A :class:`List` returns its item, a :class:`Tuple` returns one node
+        per position, any other node returns itself.
+
+        """
+
+        return self
+
+    def listing(self, ctx: yuio.string.ReprContext, /) -> Listing | None:
+        """
+        Render this node as a listing under a prompt's question, one value
+        per line, or return :data:`None` if it has no values to list.
+
+        A :class:`Choice` lists its alternatives, a :class:`List` of a choice
+        does the same and notes its delimiter.
+
+        """
+
+        return None
+
+    def grouped(self, ctx: yuio.string.ReprContext, /) -> yuio.string.ColorizedString:
+        """
+        Render this node where the surrounding notation already groups it,
+        such as inside the brackets of an :class:`Optional`.
+
+        A :class:`Choice` drops its braces; other nodes render as usual.
+
+        """
+
+        return ctx.str(self)
+
+    def is_ellipsis(self) -> bool:
+        """
+        Whether this node is nothing but an :class:`Ellipsis`, possibly
+        wrapped in a one-item choice or tuple.
+
+        """
+
+        return False
+
+    def ends_with_ellipsis(self) -> bool:
+        """
+        Whether this node renders an :class:`Ellipsis` last, so that
+        :meth:`~Desc.truncate` doesn't put another one after it.
+
+        """
+
+        return self.is_ellipsis()
 
     @abc.abstractmethod
     def truncate(self, ctx: yuio.string.ReprContext, width: int, /) -> Desc:
@@ -266,6 +343,20 @@ class Choice(Desc):
     def is_discardable(self) -> bool:
         return not self.items
 
+    def grouped(self, ctx: yuio.string.ReprContext, /) -> yuio.string.ColorizedString:
+        return self._render(ctx, braces=False)
+
+    def is_ellipsis(self) -> bool:
+        return len(self.items) == 1 and self.items[0].is_ellipsis()
+
+    def listing(self, ctx: yuio.string.ReprContext, /) -> Listing | None:
+        body = yuio.string.ColorizedString()
+        for item in self.items:
+            body.append_str("  - ")
+            body.append_colorized_str(ctx.str(item))
+            body.append_str("\n")
+        return Listing(None, body)
+
     def truncate(self, ctx: yuio.string.ReprContext, width: int, /) -> Desc:
         if self.width(ctx) <= width:
             return self
@@ -310,6 +401,15 @@ class List(Desc):
         _append_punct(res, ctx, "...]")
         return res
 
+    def element(self) -> Desc | tuple[Desc, ...]:
+        return self.item
+
+    def listing(self, ctx: yuio.string.ReprContext, /) -> Listing | None:
+        listing = self.item.listing(ctx)
+        if listing is None:
+            return None
+        return Listing(_delimiter_note(self.delimiter), listing.body)
+
     def truncate(self, ctx: yuio.string.ReprContext, width: int, /) -> Desc:
         if self.width(ctx) <= width:
             return self
@@ -350,6 +450,15 @@ class Tuple(Desc):
             res.append_colorized_str(ctx.str(item))
         return res
 
+    def element(self) -> Desc | tuple[Desc, ...]:
+        return self.items
+
+    def is_ellipsis(self) -> bool:
+        return len(self.items) == 1 and self.items[0].is_ellipsis()
+
+    def ends_with_ellipsis(self) -> bool:
+        return bool(self.items) and self.items[-1].ends_with_ellipsis()
+
     def truncate(self, ctx: yuio.string.ReprContext, width: int, /) -> Desc:
         if self.width(ctx) <= width:
             return self
@@ -360,7 +469,7 @@ class Tuple(Desc):
         if self.items:
             room = width - _width(self.delimiter) - Ellipsis().width(ctx)
             first = _truncate_first(self.items[0], ctx, room)
-            if first is not None and _ends_with_ellipsis(first):
+            if first is not None and first.ends_with_ellipsis():
                 # The cut item already says the rest is gone.
                 return Tuple((first,), self.delimiter)
             if first is not None:
@@ -392,6 +501,9 @@ class Concat(Desc):
             res.append_colorized_str(ctx.str(item))
         return res
 
+    def ends_with_ellipsis(self) -> bool:
+        return bool(self.items) and self.items[-1].ends_with_ellipsis()
+
     def truncate(self, ctx: yuio.string.ReprContext, width: int, /) -> Desc:
         if self.width(ctx) <= width:
             return self
@@ -416,11 +528,7 @@ class Optional(Desc):
     ) -> yuio.string.ColorizedString:
         res = yuio.string.ColorizedString()
         _append_punct(res, ctx, "[")
-        if isinstance(self.item, Choice):
-            # The brackets already group a choice, so it needs no braces.
-            res.append_colorized_str(self.item._render(ctx, braces=False))
-        else:
-            res.append_colorized_str(ctx.str(self.item))
+        res.append_colorized_str(self.item.grouped(ctx))
         _append_punct(res, ctx, "]")
         return res
 
@@ -448,8 +556,19 @@ class Ellipsis(Desc):
         _append_punct(res, ctx, ctx.get_msg_decoration("overflow") or "…")
         return res
 
+    def is_ellipsis(self) -> bool:
+        return True
+
     def truncate(self, ctx: yuio.string.ReprContext, width: int, /) -> Desc:
         return self
+
+
+def _delimiter_note(delimiter: str | None) -> str:
+    if delimiter is None or delimiter.isspace():
+        return "space-separated"
+    if delimiter == ",":
+        return "comma-separated"
+    return f'separated by "{delimiter}"'
 
 
 def _truncate_first(
@@ -457,19 +576,6 @@ def _truncate_first(
 ) -> Desc | None:
     # `None` when the node can't keep anything besides `…` within `width`.
     res = node.truncate(ctx, width)
-    if _is_ellipsis(res) or res.width(ctx) > width:
+    if res.is_ellipsis() or res.width(ctx) > width:
         return None
     return res
-
-
-def _is_ellipsis(node: Desc) -> bool:
-    # An ellipsis, possibly wrapped in a one-item choice or tuple.
-    if isinstance(node, (Choice, Tuple)) and len(node.items) == 1:
-        return _is_ellipsis(node.items[0])
-    return isinstance(node, Ellipsis)
-
-
-def _ends_with_ellipsis(node: Desc) -> bool:
-    if isinstance(node, (Tuple, Concat)) and node.items:
-        return _ends_with_ellipsis(node.items[-1])
-    return _is_ellipsis(node)

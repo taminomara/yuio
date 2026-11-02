@@ -81,6 +81,65 @@ def test_plain_form_and_discardable(node: Desc, plain: str, discardable: bool):
     assert node.is_discardable() is discardable
 
 
+@pytest.mark.parametrize(
+    ("node", "expected"),
+    [
+        (Metavar("<int>"), Metavar("<int>")),
+        (Choice(("a", "b")), Choice(("a", "b"))),
+        (List(Metavar("<int>"), None), Metavar("<int>")),
+        (List(Choice(("a", "b")), ","), Choice(("a", "b"))),
+        (
+            Tuple((Metavar("<int>"), Metavar("<str>")), " "),
+            (Metavar("<int>"), Metavar("<str>")),
+        ),
+        (
+            List(Tuple((Metavar("<int>"), Metavar("<str>")), ":"), None),
+            Tuple((Metavar("<int>"), Metavar("<str>")), ":"),
+        ),
+        (
+            Concat((Metavar("HH"), Text(":"), Metavar("MM"))),
+            Concat((Metavar("HH"), Text(":"), Metavar("MM"))),
+        ),
+    ],
+)
+def test_element_names_what_one_argument_takes(node: Desc, expected):
+    assert node.element() == expected
+
+
+def test_listing_renders_a_set_of_values_one_per_line(ctx: yuio.string.ReprContext):
+    listing = Choice(("a", "b")).listing(ctx)
+    assert listing is not None
+    assert listing.note is None
+    assert str(listing.body) == "  - a\n  - b\n"
+
+    listing = List(Choice(("a", "b")), ",").listing(ctx)
+    assert listing is not None
+    assert listing.note == "comma-separated"
+    assert str(listing.body) == "  - a\n  - b\n"
+
+    assert List(Choice(("a",)), None).listing(ctx).note == "space-separated"
+    assert List(Choice(("a",)), ";").listing(ctx).note == 'separated by ";"'
+    assert Metavar("<int>").listing(ctx) is None
+    assert List(Metavar("<int>"), None).listing(ctx) is None
+
+
+def test_grouped_rendering_drops_the_braces_of_a_choice(ctx: yuio.string.ReprContext):
+    assert str(Choice(("a", "b")).grouped(ctx)) == "a|b"
+    assert str(Metavar("<int>").grouped(ctx)) == "<int>"
+    assert str(Optional(Choice(("+", "-"))).grouped(ctx)) == "[+|-]"
+
+
+def test_ellipsis_checks_are_structural():
+    assert Ellipsis().is_ellipsis()
+    assert Choice((Ellipsis(),)).is_ellipsis()
+    assert Tuple((Ellipsis(),), " ").is_ellipsis()
+    assert not Text("…").is_ellipsis()
+    assert Tuple((Metavar("<a>"), Ellipsis()), " ").ends_with_ellipsis()
+    assert Concat((Metavar("<a>"), Ellipsis())).ends_with_ellipsis()
+    assert not Choice(("a", Ellipsis())).ends_with_ellipsis()
+    assert not Optional(Ellipsis()).ends_with_ellipsis()
+
+
 def test_choice_normalizes_items_at_construction():
     assert Choice(("a", "b")) == Choice((Text("a"), Text("b")))
     assert Choice((Choice(("a", "b")), Metavar("<str>"))) == Choice(

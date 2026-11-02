@@ -1560,7 +1560,7 @@ class ParseManyOption(ParserOption[T], _t.Generic[T]):
             nargs = "+"
             allow_no_args = True
 
-        metavar = _element_metavars(parser.describe(), nargs)
+        metavar = _element_metavar(parser.describe(), nargs)
 
         super().__init__(
             flags=flags,
@@ -1675,7 +1675,7 @@ class CollectOption(ParserOption[T], _t.Generic[T]):
                 "that limits length of its collection"
             )
 
-        metavar = _element_metavars(parser.describe(), 1)
+        metavar = parser.describe().element()
 
         super().__init__(
             flags=flags,
@@ -3314,18 +3314,14 @@ class _CappedMetavar:
         return _format_metavar(self.node, ctx)
 
 
-def _element_metavars(
+def _element_metavar(
     desc: yuio.desc.Desc, nargs: str | int
 ) -> yuio.desc.Desc | tuple[yuio.desc.Desc, ...]:
-    # Metavars for an option that takes the parsed collection one element
-    # per argument: a list repeats its item, a tuple names each position.
-    if isinstance(desc, yuio.desc.List):
-        desc = desc.item
-        if isinstance(nargs, int):
-            return (desc,) * nargs
-    elif isinstance(desc, yuio.desc.Tuple) and isinstance(nargs, int):
-        return desc.items
-    return desc
+    element = desc.element()
+    if isinstance(element, tuple) and not isinstance(nargs, int):
+        # Positions only make sense for a fixed argument count.
+        return desc
+    return element
 
 
 _ARGS_COLUMN_WIDTH = 26

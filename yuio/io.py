@@ -1557,28 +1557,6 @@ def _describe_value(parser: yuio.parse.Parser[_t.Any], value: _t.Any) -> str:
         return str(value)
 
 
-def _hint_listing(
-    node: yuio.desc.Desc | None,
-) -> tuple[list[yuio.desc.Desc], str | None] | None:
-    # Values a plain prompt can list one per line: those of a choice, or of
-    # a list of choices with a note on its delimiter. `None` for anything else.
-    note = None
-    if isinstance(node, yuio.desc.List):
-        note = _delimiter_note(node.delimiter)
-        node = node.item
-    if not isinstance(node, yuio.desc.Choice):
-        return None
-    return list(node.items), note
-
-
-def _delimiter_note(delimiter: str | None) -> str:
-    if delimiter is None or delimiter.isspace():
-        return "space-separated"
-    if delimiter == ",":
-        return "comma-separated"
-    return f'separated by "{delimiter}"'
-
-
 def _report_skipped_question(
     channel: MessageChannelBase,
     msg: str,
@@ -1900,7 +1878,7 @@ def _ask(
         one_line += colon
         one_line += yuio.string.Esc(" ")
         decoration, _ = channel._get_indent("question", ctx)
-        listing = _hint_listing(hint_node)
+        listing = hint_node.listing(ctx) if hint_node is not None else None
         if (
             listing is None
             or ctx.width is None
@@ -1910,22 +1888,14 @@ def _ask(
         ):
             prompt = one_line
         else:
-            values, note = listing
             question = prompt.copy()
-            if note:
+            if listing.note:
                 question += " ("
-                question += note
+                question += listing.note
                 question += ")"
             question += colon
             channel.info(question, tag="question")
-            hint_block = yuio.string.ColorizedString()
-            for value in values:
-                hint_block += "  - "
-                hint_block += ctx.str(
-                    yuio.string.WithBaseColor(value, base_color=base_color)
-                )
-                hint_block += "\n"
-            channel.raw(hint_block)
+            channel.raw(listing.body.with_base_color(base_color))
             prompt = default_marker
             if default_description:
                 prompt += yuio.string.Esc(" ")

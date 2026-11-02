@@ -1663,9 +1663,6 @@ class TestHelperFunctions:
 class TestMetavarNodes:
     AB = yuio.desc.Tuple((yuio.desc.Metavar("<a>"), yuio.desc.Metavar("<b>")), " ")
     INTS = yuio.desc.List(yuio.desc.Metavar("<int>"), None)
-    HHMM = yuio.desc.Concat(
-        (yuio.desc.Metavar("<hh>"), yuio.desc.Text(":"), yuio.desc.Metavar("<mm>"))
-    )
 
     @pytest.mark.parametrize(
         ("metavar", "n", "expected"),
@@ -1683,25 +1680,6 @@ class TestMetavarNodes:
         opt = int_option()
         opt.metavar = metavar
         assert opt.nth_metavar(n) == expected
-
-    @pytest.mark.parametrize(
-        ("desc", "nargs", "expected"),
-        [
-            (INTS, "+", yuio.desc.Metavar("<int>")),
-            (INTS, "*", yuio.desc.Metavar("<int>")),
-            (INTS, 1, (yuio.desc.Metavar("<int>"),)),
-            (INTS, 3, (yuio.desc.Metavar("<int>"),) * 3),
-            (yuio.desc.List(AB, None), 2, (AB, AB)),
-            (AB, 2, AB.items),
-            (AB, "+", AB),
-            (yuio.desc.Metavar("<secret>"), "+", yuio.desc.Metavar("<secret>")),
-            (yuio.desc.Text("desc"), 2, yuio.desc.Text("desc")),
-            (HHMM, 2, HHMM),
-            (HHMM, "+", HHMM),
-        ],
-    )
-    def test_element_metavars(self, desc, nargs, expected):
-        assert yuio.cli._element_metavars(desc, nargs) == expected
 
     @pytest.mark.parametrize(
         ("parser", "expected"),

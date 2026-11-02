@@ -196,6 +196,13 @@ and run `poe lint` to replace:
   standard stream, the `color` and `interactive` settings,
   `has terminal palette`, and the controlling terminal. The `color support`,
   `explicit colors`, `colors` and `has terminal theme` lines are gone.
+- ✨ Every surface asks a `yuio.desc` node instead of checking its type, so a
+  node of your own takes part everywhere: `Desc.element()` names what one
+  argument of a many-valued option takes, `Desc.listing(ctx)` renders the values
+  a plain prompt lists under its question as a `yuio.desc.Listing`,
+  `Desc.grouped(ctx)` renders a node inside notation that already groups it, and
+  `Desc.is_ellipsis()` and `Desc.ends_with_ellipsis()` keep truncation from
+  stacking two ellipses.
 - ✨ An enum or `OneOf` error lists at most 10 values and then says how many more
   there are.
 - ✨ Added `--interactive` and `--no-interactive`, declared on a `yuio.app` root
