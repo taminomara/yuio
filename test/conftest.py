@@ -62,6 +62,7 @@ class TestTheme(yuio.theme.Theme):
         "underline": yuio.color.Color.STYLE_UNDERLINE,
         "u": "underline",
         "inverse": yuio.color.Color.STYLE_INVERSE,
+        "regular": yuio.color.Color.STYLE_NORMAL,
         "normal": yuio.color.Color.FORE_NORMAL,
         "muted": yuio.color.Color.FORE_NORMAL_DIM,
         "black": yuio.color.Color.FORE_BLACK,
@@ -80,7 +81,13 @@ class TestTheme(yuio.theme.Theme):
         "msg/text:warning": "yellow",
         "msg/text:success": "green",
         "msg/text:info": "cyan",
+        "msg/text/details:question": "regular muted",
         "menu/text/error": "bold red",
+        "menu/decoration:question": "msg/decoration",
+        "menu/decoration:question/error": "msg/decoration",
+        "menu/text:question": "msg/text:question",
+        "menu/text:question/error": "regular msg/text:error",
+        "menu/text/details:question": "regular muted",
     }
 
 

@@ -2489,7 +2489,7 @@ class TestSeparateDestinations(_SeparateDestinations):
     ):
         default_mocker.expect_screen(
             [
-                "Hello?              ",
+                "> Hello?            ",
                 ">                   ",
                 "f1 help             ",
                 "                    ",
@@ -2519,8 +2519,8 @@ class TestSeparateDestinations(_SeparateDestinations):
     ):
         default_mocker.expect_screen(
             [
-                "Press enter to      ",
-                "continue            ",
+                "> Press enter to    ",
+                "  continue          ",
             ]
         )
         default_mocker.key(yuio.widget.Key.ENTER)
@@ -2559,7 +2559,7 @@ class TestForcedInteractiveDestination(_SeparateDestinations):
     ):
         io_mocker.expect_screen(
             [
-                "Hello?              ",
+                "> Hello?            ",
                 ">                   ",
                 "f1 help             ",
                 "                    ",
@@ -2591,8 +2591,8 @@ class TestForcedInteractiveDestination(_SeparateDestinations):
     ):
         io_mocker.expect_screen(
             [
-                "Press enter to      ",
-                "continue            ",
+                "> Press enter to    ",
+                "  continue          ",
             ]
         )
         io_mocker.key(yuio.widget.Key.ENTER)
@@ -3853,7 +3853,7 @@ class TestAsk:
     def test_simple(self, io_mocker: IOMocker):
         io_mocker.expect_screen(
             [
-                "Hello?              ",
+                "> Hello?            ",
                 ">                   ",
                 "f1 help             ",
                 "                    ",
@@ -3869,7 +3869,7 @@ class TestAsk:
     def test_empty(self, io_mocker: IOMocker):
         io_mocker.expect_screen(
             [
-                "Hello?              ",
+                "> Hello?            ",
                 ">                   ",
                 "f1 help             ",
                 "                    ",
@@ -3879,7 +3879,7 @@ class TestAsk:
         io_mocker.key(yuio.widget.Key.ENTER)
         io_mocker.expect_screen(
             [
-                "Hello?              ",
+                "> Hello?            ",
                 ">                   ",
                 "▲ Input is required ",
                 "f1 help             ",
@@ -3895,7 +3895,7 @@ class TestAsk:
     def test_format(self, io_mocker: IOMocker):
         io_mocker.expect_screen(
             [
-                "What's your deal?   ",
+                "> What's your deal? ",
                 ">                   ",
                 "f1 help             ",
                 "                    ",
@@ -3911,7 +3911,7 @@ class TestAsk:
     def test_add_colon(self, io_mocker: IOMocker):
         io_mocker.expect_screen(
             [
-                "Enter something:    ",
+                "> Enter something:  ",
                 ">                   ",
                 "f1 help             ",
                 "                    ",
@@ -3927,7 +3927,7 @@ class TestAsk:
     def test_dont_add_colon(self, io_mocker: IOMocker):
         io_mocker.expect_screen(
             [
-                "Enter something:    ",
+                "> Enter something:  ",
                 ">                   ",
                 "f1 help             ",
                 "                    ",
@@ -3943,7 +3943,7 @@ class TestAsk:
     def test_default(self, io_mocker: IOMocker):
         io_mocker.expect_screen(
             [
-                "Q?                  ",
+                "> Q?                ",
                 "> {default}         ",
                 "f1 help             ",
                 "                    ",
@@ -3958,7 +3958,7 @@ class TestAsk:
     def test_default_overridden(self, io_mocker: IOMocker):
         io_mocker.expect_screen(
             [
-                "Q?                  ",
+                "> Q?                ",
                 "> {default}         ",
                 "f1 help             ",
                 "                    ",
@@ -3974,7 +3974,7 @@ class TestAsk:
     def test_default_optional(self, io_mocker: IOMocker):
         io_mocker.expect_screen(
             [
-                "Q?                  ",
+                "> Q?                ",
                 "> <none>            ",
                 "f1 help             ",
                 "                    ",
@@ -3989,7 +3989,7 @@ class TestAsk:
     def test_default_other_type(self, io_mocker: IOMocker):
         io_mocker.expect_screen(
             [
-                "Q?                  ",
+                "> Q?                ",
                 "> 10                ",
                 "f1 help             ",
                 "                    ",
@@ -4004,7 +4004,7 @@ class TestAsk:
     def test_default_add_colon(self, io_mocker: IOMocker):
         io_mocker.expect_screen(
             [
-                "Q:                  ",
+                "> Q:                ",
                 "> {default}         ",
                 "f1 help             ",
                 "                    ",
@@ -4019,7 +4019,7 @@ class TestAsk:
     def test_default_dont_add_colon(self, io_mocker: IOMocker):
         io_mocker.expect_screen(
             [
-                "Q:                  ",
+                "> Q:                ",
                 "> {default}         ",
                 "f1 help             ",
                 "                    ",
@@ -4034,7 +4034,7 @@ class TestAsk:
     def test_input_description(self, io_mocker: IOMocker):
         io_mocker.expect_screen(
             [
-                "Q:                  ",
+                "> Q:                ",
                 ">                   ",
                 "<text> • f1 help    ",
                 "                    ",
@@ -4061,7 +4061,7 @@ class TestAsk:
     def test_default_description(self, io_mocker: IOMocker):
         io_mocker.expect_screen(
             [
-                "Q:                  ",
+                "> Q:                ",
                 "> <default>         ",
                 "f1 help             ",
                 "                    ",
@@ -4083,7 +4083,7 @@ class TestAsk:
     def test_parser(self, io_mocker: IOMocker):
         io_mocker.expect_screen(
             [
-                "Are you there?      ",
+                "> Are you there?    ",
                 "> no                ",
                 "  yes               ",
                 "f1 help             ",
@@ -4099,7 +4099,7 @@ class TestAsk:
     def test_type_hint(self, io_mocker: IOMocker):
         io_mocker.expect_screen(
             [
-                "Are you there?      ",
+                "> Are you there?    ",
                 "> no                ",
                 "  yes               ",
                 "f1 help             ",
@@ -4115,7 +4115,7 @@ class TestAsk:
     def test_type_hint_and_parser(self, io_mocker: IOMocker):
         io_mocker.expect_screen(
             [
-                "Enter some numbers: ",
+                "> Enter some numbers",
                 ">                   ",
                 "f1 help             ",
                 "                    ",
@@ -4134,7 +4134,7 @@ class TestAsk:
     def test_secret(self, io_mocker: IOMocker):
         io_mocker.expect_screen(
             [
-                "Enter password:     ",
+                "> Enter password:   ",
                 ">                   ",
                 "f1 help             ",
                 "                    ",
@@ -4144,7 +4144,7 @@ class TestAsk:
         io_mocker.text("123 456")
         io_mocker.expect_screen(
             [
-                "Enter password:     ",
+                "> Enter password:   ",
                 "> *******           ",
                 "f1 help             ",
                 "                    ",
@@ -4161,7 +4161,7 @@ class TestAsk:
     def test_error_highlighting(self, io_mocker: IOMocker):
         io_mocker.expect_screen(
             [
-                "Enter some numbers: ",
+                "> Enter some numbers",
                 ">                   ",
                 "f1 help             ",
                 "                    ",
@@ -4172,17 +4172,17 @@ class TestAsk:
         io_mocker.key(yuio.widget.Key.ENTER)
         io_mocker.expect_screen(
             [
-                "Enter some numbers: ",
+                "> Enter some numbers",
                 "> 123 xxx 456       ",
                 "▲ Can't parse 'xxx' ",
-                "as int              ",
+                "  as int            ",
                 "f1 help             ",
             ],
             [
-                "bbbbbbbbbbbbbbbbbbb ",
+                "mmbbbbbbbbbbbbbbbbbb",
                 "      RRR           ",
-                "mrrrrrrrrrrrrrmmmmm ",
-                "rrrmmm              ",
+                "mmrrrrrrrrrrrrmmmmm ",
+                "  rrrmmm            ",
                 "                    ",
             ],
         )
@@ -4190,14 +4190,14 @@ class TestAsk:
         io_mocker.key("w", ctrl=True)
         io_mocker.expect_screen(
             [
-                "Enter some numbers: ",
+                "> Enter some numbers",
                 "> 123  456          ",
                 "f1 help             ",
                 "                    ",
                 "                    ",
             ],
             [
-                "bbbbbbbbbbbbbbbbbbb ",
+                "mmbbbbbbbbbbbbbbbbbb",
                 "                    ",
                 "                    ",
                 "                    ",
@@ -4937,7 +4937,7 @@ class TestPromptStyleLadder:
         # Basic colour is the bar, not the true colour other terminals here report.
         io_mocker.expect_screen(
             [
-                "Where?              ",
+                "> Where?            ",
                 "> us-east           ",
                 "  eu-west           ",
                 "f1 help             ",
@@ -5620,7 +5620,7 @@ class TestWidgetPromptChoices:
         assert hint.count("region-") > 4
         io_mocker.expect_screen(
             [
-                "Where?".ljust(80),
+                "> Where?".ljust(80),
                 ">".ljust(80),
                 f"{hint} • f1 help".ljust(80),
                 " " * 80,
@@ -5644,7 +5644,7 @@ class TestWidgetPromptChoices:
         # A text hint that does not fit collapses to an ellipsis, which is dropped.
         io_mocker.expect_screen(
             [
-                "Q?".ljust(width),
+                "> Q?".ljust(width),
                 ">".ljust(width),
                 bar.ljust(width),
                 " " * width,
@@ -5659,6 +5659,106 @@ class TestWidgetPromptChoices:
                 yuio.io.ask("Q?", parser=yuio.parse.Str(), input_description="x" * 60)
                 == "answer"
             )
+
+    def test_the_widget_question_is_decorated(self, io_mocker: IOMocker):
+        io_mocker.expect_screen(
+            [
+                "> Where?".ljust(40),
+                ">".ljust(40),
+                "f1 help".ljust(40),
+                " " * 40,
+                " " * 40,
+            ],
+        )
+        io_mocker.text("x")
+        io_mocker.key(yuio.widget.Key.ENTER)
+
+        with io_mocker.mock():
+            assert yuio.io.ask("Where?", parser=yuio.parse.Str()) == "x"
+
+    def test_a_question_without_punctuation_gets_a_colon_when_the_widget_follows(
+        self, io_mocker: IOMocker
+    ):
+        io_mocker.expect_screen(
+            [
+                "> Region:".ljust(40),
+                ">".ljust(40),
+                "f1 help".ljust(40),
+                " " * 40,
+                " " * 40,
+            ],
+        )
+        io_mocker.text("x")
+        io_mocker.key(yuio.widget.Key.ENTER)
+
+        with io_mocker.mock():
+            assert yuio.io.ask("Region", parser=yuio.parse.Str()) == "x"
+
+    def test_details_go_under_the_question_and_remove_the_colon(
+        self, io_mocker: IOMocker
+    ):
+        io_mocker.expect_screen(
+            [
+                "> Region".ljust(40),
+                "  Debug is noisy.".ljust(40),
+                ">".ljust(40),
+                "f1 help".ljust(40),
+                " " * 40,
+            ],
+        )
+        io_mocker.text("x")
+        io_mocker.key(yuio.widget.Key.ENTER)
+
+        with io_mocker.mock():
+            assert (
+                yuio.io.ask(
+                    "Region", parser=yuio.parse.Str(), details="Debug is noisy."
+                )
+                == "x"
+            )
+
+    def test_a_choice_widget_renders_the_block_without_a_hint(
+        self, io_mocker: IOMocker
+    ):
+        io_mocker.expect_screen(
+            [
+                "> Where?".ljust(40),
+                "  Pick one.".ljust(40),
+                "> us-east".ljust(40),
+                "  eu-west".ljust(40),
+                "f1 help".ljust(40),
+            ],
+        )
+        io_mocker.key(yuio.widget.Key.ENTER)
+
+        with io_mocker.mock():
+            assert (
+                yuio.io.ask(
+                    "Where?",
+                    parser=yuio.parse.Literal("us-east", "eu-west"),
+                    details="Pick one.",
+                )
+                == "us-east"
+            )
+
+    def test_the_error_line_uses_the_theme_decoration(self, io_mocker: IOMocker):
+        io_mocker.text("x")
+        io_mocker.key(yuio.widget.Key.ENTER)
+        io_mocker.expect_screen(
+            [
+                "> N:".ljust(40),
+                "> x".ljust(40),
+                "▲ Can't parse 'x' as int".ljust(40),
+                "f1 help".ljust(40),
+                " " * 40,
+            ],
+        )
+        io_mocker.key(yuio.widget.Key.BACKSPACE)
+        io_mocker.text("1")
+        io_mocker.key(yuio.widget.Key.ENTER)
+
+        with io_mocker.mock():
+            assert yuio.io.ask("N", parser=yuio.parse.Int()) == 1
 
     def test_building_the_prompt_does_not_map_every_value(self, io_mocker: IOMocker):
         mapped: list[str] = []
@@ -5686,7 +5786,7 @@ class TestWidgetPromptChoices:
     def test_a_set_over_a_free_form_union_gets_a_text_input(self, io_mocker: IOMocker):
         io_mocker.expect_screen(
             [
-                "Where?                                                                ",
+                "> Where?                                                              ",
                 ">                                                                     ",
                 "{us-east|eu-west|<str>}[ ...] • f1 help                               ",
                 "                                                                      ",
@@ -6816,8 +6916,8 @@ class TestWaitForUser:
     def test_simple(self, io_mocker: IOMocker):
         io_mocker.expect_screen(
             [
-                "Press enter to      ",
-                "continue            ",
+                "> Press enter to    ",
+                "  continue          ",
             ]
         )
         io_mocker.key(yuio.widget.Key.ENTER)
@@ -6828,8 +6928,8 @@ class TestWaitForUser:
     def test_msg(self, io_mocker: IOMocker):
         io_mocker.expect_screen(
             [
-                "Slam that Enter     ",
-                "button!             ",
+                "> Slam that Enter   ",
+                "  button!           ",
             ]
         )
         io_mocker.key(yuio.widget.Key.ENTER)
@@ -6840,8 +6940,8 @@ class TestWaitForUser:
     def test_msg_format(self, io_mocker: IOMocker):
         io_mocker.expect_screen(
             [
-                "Slam that Enter     ",
-                "button!             ",
+                "> Slam that Enter   ",
+                "  button!           ",
             ]
         )
         io_mocker.key(yuio.widget.Key.ENTER)

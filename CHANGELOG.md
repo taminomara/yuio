@@ -259,6 +259,14 @@ and run `poe lint` to replace:
   delimiters a user types verbatim in CLI usage, such as `fast` in `{fast|slow}`
   or the `:` in `<int>:<str>`. Placeholders like `<int>` stay `hl/metavar`, and
   the notation around them stays `hl/punct`.
+- ✨ The widget prompt shows the same question block as the plain prompt: the
+  question is decorated and indented, details go under it, and the colon appears
+  only when the widget follows the question directly. New theme paths:
+  decorations `menu/question/decoration` and `menu/question/decoration_error`,
+  colors `menu/decoration:question`, `menu/decoration:question/error`,
+  `menu/text:question`, `menu/text/details:question`, `menu/text:question/error`
+  and `msg/text/details:question`, plus the `regular` style that cancels
+  inherited font styles. `wait_for_user` is decorated in a widget too.
 - 🔧 A list bound to a fixed length, such as
   `LenBound(List(Int()), lower_inclusive=3, upper_inclusive=3)`, shows
   `<int> <int> <int>` in help instead of three copies of `<int>[ ...]`.

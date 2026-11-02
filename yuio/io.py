@@ -1587,12 +1587,12 @@ def _report_skipped_question(
 
 
 def _details_str(
-    details: str | None, ctx: yuio.string.ReprContext
+    details: str | None, ctx: yuio.string.ReprContext, color_path: str
 ) -> yuio.string.ColorizedString | None:
     if not details:
         return None
     return yuio.string.colorize(
-        details, default_color=ctx.get_color("msg/text/details:question"), ctx=ctx
+        details, default_color=ctx.get_color(color_path), ctx=ctx
     )
 
 
@@ -1803,19 +1803,73 @@ class _QuestionBlock:
         return line
 
 
+class _LinesWidget(yuio.widget.Widget[_t.Never]):
+    # Pre-wrapped lines, re-rendered when the width changes.
+    def __init__(
+        self,
+        render: _t.Callable[
+            [yuio.widget.RenderContext], list[yuio.string.ColorizedString]
+        ],
+    ):
+        self._render = render
+        self._lines: list[yuio.string.ColorizedString] = []
+        self._width = -1
+
+    def layout(self, rc: yuio.widget.RenderContext, /) -> tuple[int, int]:
+        if self._width != rc.width:
+            self._lines = self._render(rc)
+            self._width = rc.width
+        return len(self._lines), len(self._lines)
+
+    def draw(self, rc: yuio.widget.RenderContext, /):
+        rc.write_text(self._lines)
+
+
+def _question_widget(block: _QuestionBlock) -> _LinesWidget:
+    def render(rc: yuio.widget.RenderContext) -> list[yuio.string.ColorizedString]:
+        ctx = rc.make_repr_context()
+        decoration = rc.get_msg_decoration("menu/question/decoration")
+        indent = yuio.string.ColorizedString(
+            [ctx.get_color("menu/decoration:question"), decoration]
+        )
+        continuation_indent = " " * yuio.string.line_width(decoration)
+        return block.render(ctx, rc.width, indent, continuation_indent)[0]
+
+    return _LinesWidget(render)
+
+
+def _error_widget(error: Exception) -> _LinesWidget:
+    def render(rc: yuio.widget.RenderContext) -> list[yuio.string.ColorizedString]:
+        ctx = rc.make_repr_context()
+        decoration = rc.get_msg_decoration("menu/question/decoration_error")
+        return yuio.string.colorize(
+            "<c menu/decoration:question/error>%s</c>%s",
+            yuio.string.Esc(decoration),
+            error,
+            default_color="menu/text:question/error",
+            ctx=ctx,
+        ).wrap(
+            rc.width,
+            continuation_indent=" " * yuio.string.line_width(decoration),
+            break_long_nowrap_words=True,
+        )
+
+    return _LinesWidget(render)
+
+
 class _AskWidget(yuio.widget.Widget[T], _t.Generic[T]):
     _layout: yuio.widget.VerticalLayout[T]
 
-    def __init__(self, prompt: yuio.string.Colorable, widget: yuio.widget.Widget[T]):
-        self._prompt = yuio.widget.Text(prompt)
-        self._error: Exception | None = None
+    def __init__(self, block: _QuestionBlock, widget: yuio.widget.Widget[T]):
+        self._question = _question_widget(block)
+        self._error: _LinesWidget | None = None
         self._inner = widget
 
     def event(self, e: yuio.widget.KeyboardEvent, /) -> yuio.widget.Result[T] | None:
         try:
             result = self._inner.event(e)
         except yuio.parse.ParsingError as err:
-            self._error = err
+            self._error = _error_widget(err)
         else:
             self._error = None
             return result
@@ -1823,18 +1877,12 @@ class _AskWidget(yuio.widget.Widget[T], _t.Generic[T]):
     def layout(self, rc: yuio.widget.RenderContext, /) -> tuple[int, int]:
         builder = (
             yuio.widget.VerticalLayoutBuilder()
-            .add(self._prompt)
+            .add(self._question)
             .add(self._inner, receive_events=True)
         )
         if self._error is not None:
             rc.bell()
-            error_msg = yuio.string.colorize(
-                "<c msg/decoration:error>▲</c> %s",
-                yuio.string.Indent(self._error, indent=0, continuation_indent=2),
-                default_color="msg/text:error",
-                ctx=rc.make_repr_context(),
-            )
-            builder = builder.add(yuio.widget.Text(error_msg))
+            builder = builder.add(self._error)
 
         self._layout = builder.build()
         return self._layout.layout(rc)
@@ -1910,9 +1958,15 @@ def _ask(
     if use_widget:
         # Use widget.
 
-        if needs_colon:
-            prompt.append_color(base_color)
-            prompt.append_str(":")
+        menu_color = ctx.get_color("menu/text:question")
+        block = _QuestionBlock(
+            yuio.string.colorize(msg, *args, default_color=menu_color, ctx=ctx),
+            needs_colon,
+            _details_str(details, ctx, "menu/text/details:question"),
+            None,
+            None,
+            menu_color,
+        )
 
         if parser.is_secret():
             inner_widget = yuio.parse._secret_widget(
@@ -1921,7 +1975,7 @@ def _ask(
         else:
             inner_widget = parser.widget(default_interactive, hint, default_description)
 
-        widget = _AskWidget(prompt, inner_widget)
+        widget = _AskWidget(block, inner_widget)
         with SuspendOutput():
             try:
                 result = widget.run(term, ctx.theme)
@@ -1936,6 +1990,8 @@ def _ask(
             result_desc = _describe_value(parser, result)
 
             prompt.append_color(base_color)
+            if needs_colon:
+                prompt.append_str(":")
             prompt.append_str(" ")
             prompt.append_color(base_color | ctx.get_color("code"))
             prompt.append_str(result_desc)
@@ -1957,7 +2013,7 @@ def _ask(
         block = _QuestionBlock(
             prompt,
             needs_colon,
-            _details_str(details, ctx),
+            _details_str(details, ctx, "msg/text/details:question"),
             hint,
             default_marker,
             base_color,
@@ -2203,8 +2259,8 @@ ask = _Ask()
 
 
 class _WaitForUserWidget(yuio.widget.Widget[None]):
-    def __init__(self, prompt: yuio.string.Colorable):
-        self._prompt = yuio.widget.Text(prompt)
+    def __init__(self, block: _QuestionBlock):
+        self._prompt = _question_widget(block)
 
     def layout(self, rc: yuio.widget.RenderContext, /) -> tuple[int, int]:
         return self._prompt.layout(rc)
@@ -2253,8 +2309,18 @@ def wait_for_user(
     with SuspendOutput():
         try:
             if term.can_run_widgets:
-                prompt += yuio.string.Esc(" ")
-                _WaitForUserWidget(prompt).run(term, ctx.theme)
+                menu_color = ctx.get_color("menu/text:question")
+                block = _QuestionBlock(
+                    yuio.string.colorize(
+                        msg.rstrip(), *args, default_color=menu_color, ctx=ctx
+                    ),
+                    False,
+                    None,
+                    None,
+                    None,
+                    menu_color,
+                )
+                _WaitForUserWidget(block).run(term, ctx.theme)
             else:
                 block = _QuestionBlock(prompt, False, None, None, None, color)
                 indent, continuation_indent = channel._get_indent("question", ctx)

@@ -112,8 +112,8 @@ class Listing:
 
     body: yuio.string.ColorizedString
     """
-    Lines printed under the question, each starting with ``- `` and ending
-    with a newline; the prompt indents them.
+    Lines printed under the question, each a dash, a space, the value, and
+    a newline; the prompt indents them.
 
     """
 
