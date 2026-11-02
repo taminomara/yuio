@@ -112,7 +112,8 @@ class Listing:
 
     body: yuio.string.ColorizedString
     """
-    Lines printed under the question, each ending with a newline.
+    Lines printed under the question, each starting with ``- `` and ending
+    with a newline; the prompt indents them.
 
     """
 
@@ -352,7 +353,7 @@ class Choice(Desc):
     def listing(self, ctx: yuio.string.ReprContext, /) -> Listing | None:
         body = yuio.string.ColorizedString()
         for item in self.items:
-            body.append_str("  - ")
+            body.append_str("- ")
             body.append_colorized_str(ctx.str(item))
             body.append_str("\n")
         return Listing(None, body)

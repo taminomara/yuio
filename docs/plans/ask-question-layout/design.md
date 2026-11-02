@@ -87,7 +87,9 @@ Expected renderings, at a width where each fits as described:
 
 > Regions                                 details force the expanded block; the hint goes above the input
   Regions outside the EU need a signed DPA.
-  ({aaa|bbb}[,...])
+  (comma-separated)
+  - aaa
+  - bbb
 > [aaa] █
 ```
 

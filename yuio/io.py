@@ -1586,6 +1586,16 @@ def _report_skipped_question(
         )
 
 
+def _details_str(
+    details: str | None, ctx: yuio.string.ReprContext
+) -> yuio.string.ColorizedString | None:
+    if not details:
+        return None
+    return yuio.string.colorize(
+        details, default_color=ctx.get_color("msg/text/details:question"), ctx=ctx
+    )
+
+
 def _readline(channel: _StdChannel) -> str:
     # Empty string means EOF; a blank line still has its line ending.
     istream = channel.interactive_term.istream
@@ -1606,7 +1616,7 @@ if os.name == "posix":
         return _read(channel, prompt)
 
     def _read(channel: _StdChannel, prompt: yuio.string.ColorizedString) -> str:
-        channel.info(prompt, add_newline=False, tag="question")
+        channel.raw(prompt, add_newline=False)
         return _readline(channel)
 
     def _getpass(channel: _StdChannel, prompt: yuio.string.ColorizedString) -> str:
@@ -1629,7 +1639,7 @@ if os.name == "posix":
             tcsetattr_flags = termios.TCSAFLUSH | getattr(termios, "TCSASOFT", 0)
             try:
                 termios.tcsetattr(fd, tcsetattr_flags, new_mode)
-                channel.info(prompt, add_newline=False, tag="question")
+                channel.raw(prompt, add_newline=False)
                 result = _readline(channel)
                 term.ostream.write("\n")
                 term.ostream.flush()
@@ -1655,7 +1665,7 @@ elif os.name == "nt":
         import msvcrt
 
         if channel.term.ostream_is_tty:
-            channel.info(prompt, add_newline=False, tag="question")
+            channel.raw(prompt, add_newline=False)
         else:
             for c in str(prompt):
                 msvcrt.putwch(c)
@@ -1704,8 +1714,93 @@ else:
         return _read(channel, prompt)
 
     def _read(channel: _StdChannel, prompt: yuio.string.ColorizedString) -> str:
-        channel.info(prompt, add_newline=False, tag="question")
+        channel.raw(prompt, add_newline=False)
         return _readline(channel)
+
+
+@dataclass(frozen=True)
+class _QuestionBlock:
+    # What a prompt shows above the input, in either mode.
+    question: yuio.string.ColorizedString
+    needs_colon: bool
+    details: yuio.string.ColorizedString | None
+    hint: yuio.desc.Desc | None
+    default_marker: yuio.string.ColorizedString | None
+    color: yuio.color.Color
+
+    def render(
+        self,
+        ctx: yuio.string.ReprContext,
+        width: int | None,
+        indent: yuio.string.AnyString,
+        continuation_indent: yuio.string.AnyString,
+    ) -> tuple[list[yuio.string.ColorizedString], bool]:
+        # Lines without newlines, and whether the block is compact. A compact
+        # block carries the hint, the default and the colon on its last line;
+        # an expanded one leaves the input line to the caller.
+        lines = self.question.wrap(
+            width,
+            indent=indent,
+            continuation_indent=continuation_indent,
+            break_long_nowrap_words=True,
+        )
+        if not lines:
+            lines = [yuio.string.ColorizedString(indent)]
+
+        if self.details is None:
+            tail = yuio.string.ColorizedString(self.color)
+            if self.hint is not None:
+                tail += " ("
+                tail += self._hint_str(ctx)
+                tail += self.color
+                tail += ")"
+            if self.default_marker is not None:
+                tail += " "
+                tail += self.default_marker
+                tail += self.color
+            if self.needs_colon:
+                tail += ":"
+            # One more column for the space before the cursor.
+            if width is None or lines[-1].width + tail.width + 1 <= width:
+                lines[-1] += tail
+                return lines, True
+
+        if self.details is not None:
+            lines += self.details.wrap(
+                width,
+                indent=continuation_indent,
+                continuation_indent=continuation_indent,
+                break_long_nowrap_words=True,
+            )
+        if self.hint is not None:
+            listing = self.hint.listing(ctx)
+            if listing is None:
+                lines.append(self._note_line(continuation_indent, self._hint_str(ctx)))
+            else:
+                if listing.note:
+                    lines.append(self._note_line(continuation_indent, listing.note))
+                for item in listing.body.with_base_color(self.color).splitlines():
+                    if not item.width:
+                        continue
+                    line = yuio.string.ColorizedString(continuation_indent)
+                    line += item
+                    lines.append(line)
+        return lines, False
+
+    def _hint_str(self, ctx: yuio.string.ReprContext) -> yuio.string.ColorizedString:
+        assert self.hint is not None
+        return ctx.str(self.hint).with_base_color(self.color)
+
+    def _note_line(
+        self, continuation_indent: yuio.string.AnyString, note: yuio.string.AnyString
+    ) -> yuio.string.ColorizedString:
+        line = yuio.string.ColorizedString(continuation_indent)
+        line += self.color
+        line += "("
+        line += note
+        line += self.color
+        line += ")"
+        return line
 
 
 class _AskWidget(yuio.widget.Widget[T], _t.Generic[T]):
@@ -1761,6 +1856,7 @@ def _ask(
     default_interactive: _t.Any = yuio.MISSING,
     input_description: str | None = None,
     default_description: str | None = None,
+    details: str | None = None,
 ) -> _t.Any:
     if default_interactive is yuio.MISSING:
         default_interactive = default
@@ -1771,7 +1867,7 @@ def _ask(
         needs_colon = True
         msg = msg[:-1]  # pyrefly: ignore[bad-assignment]
     else:
-        needs_colon = msg and msg[-1] not in string.punctuation
+        needs_colon = bool(msg) and msg[-1] not in string.punctuation
 
     if reason := _state().policy.skip_reason:
         if default is yuio.MISSING:
@@ -1805,8 +1901,6 @@ def _ask(
         hint = yuio.desc.Desc.of(parser.describe())
         if hint.is_discardable():
             hint = None
-    hint_node = hint
-    input_description = str(hint) if hint is not None else None
 
     if default_interactive is not yuio.MISSING and default_description is None:
         default_description = _describe_value(parser, default_interactive)
@@ -1852,52 +1946,40 @@ def _ask(
     else:
         # Use raw input.
 
-        prompt += base_color
-        default_marker = yuio.string.ColorizedString(base_color)
+        default_marker: yuio.string.ColorizedString | None = None
         if default_description:
+            default_marker = yuio.string.ColorizedString(base_color)
             default_marker += "["
             default_marker += base_color | ctx.get_color("code")
             default_marker += default_description
             default_marker += base_color
             default_marker += "]"
-        colon = yuio.string.Esc(":" if needs_colon else "")
-        one_line = prompt.copy()
-        if input_description:
-            one_line += " ("
-            one_line += input_description
-            one_line += ")"
-        if default_description:
-            one_line += " "
-            one_line += default_marker
-        one_line += colon
-        one_line += yuio.string.Esc(" ")
-        decoration, _ = channel._get_indent("question", ctx)
-        listing = hint_node.listing(ctx) if hint_node is not None else None
-        if (
-            listing is None
-            or ctx.width is None
-            or yuio.string.ColorizedString(decoration).width
-            + yuio.string.line_width(str(one_line))
-            <= ctx.width
-        ):
-            prompt = one_line
+        block = _QuestionBlock(
+            prompt,
+            needs_colon,
+            _details_str(details, ctx),
+            hint,
+            default_marker,
+            base_color,
+        )
+        indent, continuation_indent = channel._get_indent("question", ctx)
+        lines, compact = block.render(ctx, ctx.width, indent, continuation_indent)
+        if compact:
+            *head, prompt = lines
+            prompt += yuio.string.Esc(" ")
         else:
-            question = prompt.copy()
-            if listing.note:
-                question += " ("
-                question += listing.note
-                question += ")"
-            question += colon
-            channel.info(question, tag="question")
-            channel.raw(listing.body.with_base_color(base_color))
-            prompt = default_marker
-            if default_description:
+            head = lines
+            prompt = yuio.string.ColorizedString(indent)
+            if default_marker is not None:
+                prompt += default_marker
                 prompt += yuio.string.Esc(" ")
         if parser.is_secret():
             do_input = _getpass
         else:
             do_input = _read
         with SuspendOutput():
+            for line in head:
+                channel.raw(line, add_newline=True)
             while True:
                 try:
                     answer = do_input(channel, prompt)
@@ -1943,6 +2025,7 @@ class _Asker(_t.Generic[S]):
         parser: yuio.parse.Parser[S] | None = None,
         input_description: str | None = None,
         default_description: str | None = None,
+        details: str | None = None,
     ) -> S | M: ...
     @_t.overload
     def __call__(
@@ -1955,6 +2038,7 @@ class _Asker(_t.Generic[S]):
         parser: yuio.parse.Parser[S] | None = None,
         input_description: str | None = None,
         default_description: str | None = None,
+        details: str | None = None,
     ) -> S | M: ...
     def __call__(self, *args, **kwargs):
         if "parser" not in kwargs:
@@ -1968,8 +2052,8 @@ class _Asker(_t.Generic[S]):
 
 @_t.final
 class _Ask:
-    """ask[T](msg: typing.LiteralString, /, *args, parser: ~yuio.parse.Parser[T] | None = None, default: U, default_interactive: typing.Any, input_description: str | None = None, default_description: str | None = None) -> T | U
-    ask[T](msg: str, /, *, parser: ~yuio.parse.Parser[T] | None = None, default: U, default_interactive: typing.Any, input_description: str | None = None, default_description: str | None = None) -> T | U
+    """ask[T](msg: typing.LiteralString, /, *args, parser: ~yuio.parse.Parser[T] | None = None, default: U, default_interactive: typing.Any, input_description: str | None = None, default_description: str | None = None, details: str | None = None) -> T | U
+    ask[T](msg: str, /, *, parser: ~yuio.parse.Parser[T] | None = None, default: U, default_interactive: typing.Any, input_description: str | None = None, default_description: str | None = None, details: str | None = None) -> T | U
 
     Ask user to provide an input, parse it and return a value.
 
@@ -2041,11 +2125,16 @@ class _Ask:
         description of the expected input, like ``"yes/no"`` for boolean
         inputs. If not given, the parser describes itself; such a hint is
         omitted when the parser's description is discardable. In the widget's
-        help bar, it is cut at 50 columns by whole values. At a plain line
-        prompt, a set of values that doesn't fit goes under the question, one
-        value per line. A string passed here is never truncated.
+        help bar, it is cut by whole values to the room left beside the other
+        entries, and the :kbd:`F1` menu shows it whole. At a plain line prompt,
+        a hint that doesn't fit on the question line goes under it, a set of
+        values one per line.
     :param default_description:
         description of the `default_interactive` value.
+    :param details:
+        a longer explanation printed under the question, in both the plain
+        prompt and the widget. Color tags work; ``%``-formatting doesn't,
+        since `args` belong to `msg`. It is never truncated.
     :returns:
         parsed user input.
     :raises:
@@ -2086,6 +2175,7 @@ class _Ask:
         parser: yuio.parse.Parser[S] | None = None,
         input_description: str | None = None,
         default_description: str | None = None,
+        details: str | None = None,
     ) -> S | M: ...
     @_t.overload
     def __call__(
@@ -2098,6 +2188,7 @@ class _Ask:
         parser: yuio.parse.Parser[S] | None = None,
         input_description: str | None = None,
         default_description: str | None = None,
+        details: str | None = None,
     ) -> S | M: ...
     def __call__(self, *args, **kwargs):
         if "parser" not in kwargs:
@@ -2156,16 +2247,23 @@ def wait_for_user(
 
     _wait_for_foreground(channel)
 
-    prompt = yuio.string.colorize(
-        msg.rstrip(), *args, default_color="msg/text:question", ctx=ctx
-    )
-    prompt += yuio.string.Esc(" ")
+    color = ctx.get_color("msg/text:question")
+    prompt = yuio.string.colorize(msg.rstrip(), *args, default_color=color, ctx=ctx)
 
     with SuspendOutput():
         try:
             if term.can_run_widgets:
+                prompt += yuio.string.Esc(" ")
                 _WaitForUserWidget(prompt).run(term, ctx.theme)
             else:
+                block = _QuestionBlock(prompt, False, None, None, None, color)
+                indent, continuation_indent = channel._get_indent("question", ctx)
+                *head, prompt = block.render(
+                    ctx, ctx.width, indent, continuation_indent
+                )[0]
+                for line in head:
+                    channel.raw(line, add_newline=True)
+                prompt += yuio.string.Esc(" ")
                 _read(channel, prompt)
         except (OSError, EOFError):
             return

@@ -4607,7 +4607,8 @@ class TestAskNoColor:
         io_mocker.expect_screen(
             [
                 "> Enter some numbers",
-                "  (<int>[ ...]):    ",
+                "  (<int>[ ...])     ",
+                ">                   ",
             ],
         )
         io_mocker.expect_istream_readline("123 456\n")
@@ -5341,7 +5342,7 @@ class TestPlainPromptChoices:
         assert ostream.getvalue() == "> Where?\n  - a\n  - b\n  - c\n> "
 
     @pytest.mark.parametrize("width", [30], indirect=True)
-    def test_a_list_of_choices_names_its_delimiter_on_the_question_line(
+    def test_a_list_of_choices_names_its_delimiter_on_its_own_line(
         self, answers: io.StringIO, ostream: io.StringIO
     ):
         answers.write("aaa\n")
@@ -5352,7 +5353,7 @@ class TestPlainPromptChoices:
         )
 
         assert ostream.getvalue() == (
-            "> Where? (space-separated)\n  - aaa\n  - bbb\n  - ccc\n> "
+            "> Where?\n  (space-separated)\n  - aaa\n  - bbb\n  - ccc\n> "
         )
 
     @pytest.mark.parametrize("width", [30], indirect=True)
@@ -5373,7 +5374,9 @@ class TestPlainPromptChoices:
             ),
         )
 
-        assert ostream.getvalue() == f"> Where? ({note})\n  - aaa\n  - bbb\n  - ccc\n> "
+        assert (
+            ostream.getvalue() == f"> Where?\n  ({note})\n  - aaa\n  - bbb\n  - ccc\n> "
+        )
 
     @pytest.mark.parametrize("width", [40], indirect=True)
     def test_a_union_listing_names_its_free_form_member(
@@ -5394,7 +5397,7 @@ class TestPlainPromptChoices:
         )
 
     @pytest.mark.parametrize("width", [20], indirect=True)
-    def test_a_hint_that_is_not_a_set_of_values_stays_inline(
+    def test_a_hint_that_is_not_a_set_of_values_takes_its_own_line(
         self, answers: io.StringIO, ostream: io.StringIO
     ):
         answers.write("x\n")
@@ -5406,12 +5409,121 @@ class TestPlainPromptChoices:
             input_description="a region of the northern hemisphere",
         )
 
-        # The channel soft-wraps the long line; nothing is listed under it.
-        assert ostream.getvalue().startswith("> Where? (a region")
-        assert not ostream.getvalue().endswith("\n> ")
+        assert ostream.getvalue().startswith("> Where?\n  (a region")
+        assert ostream.getvalue().endswith("\n> ")
+
+    @pytest.mark.parametrize("width", [18], indirect=True)
+    def test_a_hint_that_is_not_a_listing_goes_on_its_own_line(
+        self, answers: io.StringIO, ostream: io.StringIO
+    ):
+        answers.write("h:1\n")
+        answers.seek(0)
+
+        yuio.io.ask(
+            "Where?", parser=yuio.parse.Str(), input_description="<host>:<port>"
+        )
+
+        assert ostream.getvalue() == "> Where?\n  (<host>:<port>)\n> "
+
+    def test_details_expand_the_block_and_the_hint_sits_above_the_input(
+        self, answers: io.StringIO, ostream: io.StringIO
+    ):
+        answers.write("\n")
+        answers.seek(0)
+
+        yuio.io.ask(
+            "Regions",
+            parser=yuio.parse.Literal("aaa", "bbb"),
+            default_interactive="aaa",
+            details="Regions outside the EU need a DPA.",
+        )
+
+        assert ostream.getvalue() == (
+            "> Regions\n  Regions outside the EU need a DPA.\n  - aaa\n  - bbb\n> [aaa] "
+        )
+
+    def test_a_pane_decoration_frames_the_block(
+        self, answers: io.StringIO, ostream: io.StringIO
+    ):
+        answers.write("\n")
+        answers.seek(0)
+        theme = yuio.io.get_theme()
+        theme.set_msg_decoration_unicode("question", "| ")
+        theme.set_msg_decoration_ascii("question", "| ")
+
+        yuio.io.ask(
+            "Regions",
+            parser=yuio.parse.Literal("aaa", "bbb"),
+            default_interactive="aaa",
+            details="Regions outside the EU need a DPA.",
+        )
+
+        assert ostream.getvalue() == (
+            "| Regions\n  Regions outside the EU need a DPA.\n  - aaa\n  - bbb\n| [aaa] "
+        )
 
     @pytest.mark.parametrize("width", [40], indirect=True)
-    def test_a_colon_ends_the_question_line_of_a_listing(
+    def test_the_block_is_written_while_output_is_suspended(
+        self,
+        regions: list[str],
+        answers: io.StringIO,
+        ostream: io.StringIO,
+        monkeypatch: pytest.MonkeyPatch,
+    ):
+        answers.write("region-03\n")
+        answers.seek(0)
+        written_before_suspend: list[str] = []
+        enter = yuio.io.SuspendOutput.__enter__
+
+        def recording_enter(self):
+            written_before_suspend.append(ostream.getvalue())
+            return enter(self)
+
+        monkeypatch.setattr(yuio.io.SuspendOutput, "__enter__", recording_enter)
+
+        yuio.io.ask("Where?", parser=yuio.parse.OneOf(yuio.parse.Str(), regions))
+
+        assert written_before_suspend == [""]
+        assert ostream.getvalue().endswith("  - region-09\n> ")
+
+    def test_empty_details_mean_none(self, answers: io.StringIO, ostream: io.StringIO):
+        answers.write("\n")
+        answers.seek(0)
+
+        yuio.io.ask(
+            "Regions",
+            parser=yuio.parse.Literal("aaa", "bbb"),
+            default_interactive="aaa",
+            details="",
+        )
+
+        assert ostream.getvalue() == "> Regions ({aaa|bbb}) [aaa]: "
+
+    @pytest.mark.parametrize("width", [30], indirect=True)
+    def test_a_wrapped_question_measures_its_last_line(
+        self, answers: io.StringIO, ostream: io.StringIO
+    ):
+        answers.write("a\n")
+        answers.seek(0)
+
+        yuio.io.ask(
+            "Pick the deployment region now", parser=yuio.parse.Literal("a", "b")
+        )
+
+        assert ostream.getvalue() == "> Pick the deployment region\n  now ({a|b}): "
+
+    def test_an_explicit_newline_in_the_question_keeps_the_indents(
+        self, answers: io.StringIO, ostream: io.StringIO
+    ):
+        answers.write("a\n")
+        answers.seek(0)
+
+        yuio.io.ask("Line one\nLine two", parser=yuio.parse.Literal("a", "b"))
+
+        assert ostream.getvalue() == "> Line one\n  Line two ({a|b}): "
+
+    @pytest.mark.parametrize("width", [40], indirect=True)
+    def test_a_question_above_a_listing_has_no_colon(
         self, regions: list[str], answers: io.StringIO, ostream: io.StringIO
     ):
         answers.write("region-03\n")
@@ -5420,11 +5532,11 @@ class TestPlainPromptChoices:
         yuio.io.ask("Region", parser=yuio.parse.OneOf(yuio.parse.Str(), regions))
 
         assert ostream.getvalue() == (
-            "> Region:\n" + "".join(f"  - {r}\n" for r in regions) + "> "
+            "> Region\n" + "".join(f"  - {r}\n" for r in regions) + "> "
         )
 
     @pytest.mark.parametrize("width", [40], indirect=True)
-    def test_a_delimiter_note_goes_before_the_colon(
+    def test_a_delimiter_note_takes_its_own_line(
         self, regions: list[str], answers: io.StringIO, ostream: io.StringIO
     ):
         answers.write("region-03\n")
@@ -5437,7 +5549,7 @@ class TestPlainPromptChoices:
             ),
         )
 
-        assert ostream.getvalue().startswith("> Regions (comma-separated):\n")
+        assert ostream.getvalue().startswith("> Regions\n  (comma-separated)\n")
 
     @pytest.mark.parametrize("width", [40], indirect=True)
     def test_a_default_marker_after_a_colon_question_has_no_colon(
@@ -5452,7 +5564,7 @@ class TestPlainPromptChoices:
             default_interactive="region-00",
         )
 
-        assert ostream.getvalue().startswith("> Region:\n")
+        assert ostream.getvalue().startswith("> Region\n")
         assert ostream.getvalue().endswith("  - region-09\n> [region-00] ")
 
     @pytest.mark.parametrize("width", [40], indirect=True)

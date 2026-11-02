@@ -168,20 +168,21 @@ and run `poe lint` to replace:
   collection writes its item once as `<item>[<delim>...]`, and every secret
   shows as `<secret>`. A `yuio.parse.WithMeta` label replaces the listing at a
   plain prompt. The widget help bar cuts a hint to the room it has left by whole
-  values, and a set of values that doesn't fit at a plain prompt goes under the
-  question, one value per line, with the delimiter of a list named on the
-  question line. Values never break across lines in help, and the `--help=all`
-  alias line colors its value by node kind. A `WithMeta` label shaped like
-  `{x|y}` inside a `Union` is no longer brace-stripped, so it renders as
-  `{{x|y}|<str>}`. `Union` completer group labels for type-derived members now
-  read like `<path>` where they were empty. `yuio.cli.Option.metavar` holds
-  `yuio.desc` nodes, never strings: one node, or a tuple of nodes naming each
-  argument of an option with integer `nargs`. The many-valued options build that
-  tuple from the parser's description when they are constructed; `nth_metavar`
-  indexes it and returns a node. `yuio.cli.Argument.metavar` is a node too. A
-  string metavar that isn't spelled `<name>`, such as `HOST:PORT`, becomes a
-  `yuio.desc.Text` and renders as plain typed input, with no placeholder styling
-  and no line break inside.
+  values. At a plain prompt a hint that doesn't fit on the question line goes
+  under it: a set of values one per line, with the delimiter of a list noted on
+  its own line above them, anything else in parentheses on its own line; the
+  question then ends without a colon. Values never break across lines in help,
+  and the `--help=all` alias line colors its value by node kind. A `WithMeta`
+  label shaped like `{x|y}` inside a `Union` is no longer brace-stripped, so it
+  renders as `{{x|y}|<str>}`. `Union` completer group labels for type-derived
+  members now read like `<path>` where they were empty.
+  `yuio.cli.Option.metavar` holds `yuio.desc` nodes, never strings: one node, or
+  a tuple of nodes naming each argument of an option with integer `nargs`. The
+  many-valued options build that tuple from the parser's description when they
+  are constructed; `nth_metavar` indexes it and returns a node.
+  `yuio.cli.Argument.metavar` is a node too. A string metavar that isn't spelled
+  `<name>`, such as `HOST:PORT`, becomes a `yuio.desc.Text` and renders as plain
+  typed input, with no placeholder styling and no line break inside.
 - 💥 `yuio.parse.Parser.assert_type` is removed. Check a value with
   `yuio.parse.Parser.check_type` and raise `self._type_error(value)` when it
   doesn't match; the two-line form narrows the type for type checkers and still
@@ -208,6 +209,9 @@ and run `poe lint` to replace:
   `Desc.grouped(ctx)` renders a node inside notation that already groups it, and
   `Desc.is_ellipsis()` and `Desc.ends_with_ellipsis()` keep truncation from
   stacking two ellipses.
+- ✨ `yuio.io.ask` takes `details=`, a longer explanation printed under the
+  question in both the plain prompt and the widget. With details, the hint and
+  the default move next to the input line.
 - ✨ An enum or `OneOf` error lists at most 10 values and then says how many more
   there are.
 - ✨ Added `--interactive` and `--no-interactive`, declared on a `yuio.app` root
@@ -282,6 +286,10 @@ and run `poe lint` to replace:
 - 🔧 `--color` no longer accepts values with dashes or underscores at arbitrary
   positions, such as `--color=t-r-u-e` or `--color=y_e_s`. The scan that
   resolves colors now accepts the same spellings argument parsing does.
+- 🐛 A plain prompt wraps its question with the `question` decoration and a
+  matching continuation indent, measures the hint against the last line of a
+  multiline question, writes the listing while output is suspended, and
+  decorates the input line even without a default.
 - 🐛 A backgrounded `yuio.io.shell` now prints the `fg` that resumes it, as
   `yuio.io.edit` does; before, the child took `SIGTTIN` at its first read and
   the job stopped with nothing on screen. Neither stops when a continuous

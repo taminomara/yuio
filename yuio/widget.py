@@ -90,6 +90,11 @@ the :class:`WidgetHelp` yourself:
 
     A list of keys associated with an action.
 
+.. class:: HelpMsg
+
+    A help message: a string with color tags, or a :class:`yuio.desc.Desc`
+    node that renders through the theme.
+
 .. class:: Action
 
     An action itself, i.e. a set of hotkeys and a description for them.
@@ -174,6 +179,7 @@ __all__ = [
     "Choice",
     "Empty",
     "Grid",
+    "HelpMsg",
     "Input",
     "InputWithCompletion",
     "Key",
