@@ -98,7 +98,8 @@ class Desc(abc.ABC):
 
     """
 
-    __slots__ = ()
+    # Cached width and the context it was measured in.
+    __slots__ = ("__width",)
 
     @abc.abstractmethod
     def __str__(self) -> str:
@@ -119,14 +120,31 @@ class Desc(abc.ABC):
 
         return False
 
-    @abc.abstractmethod
-    def truncate(self, width: int, /) -> Desc:
+    def width(self, ctx: yuio.string.ReprContext, /) -> int:
         """
-        Shorten this node so that its plain form fits into ``width`` columns.
+        Display width of this node as rendered in ``ctx``.
+
+        """
+
+        cached: tuple[yuio.string.ReprContext, int] | None
+        cached = getattr(self, "_Desc__width", None)
+        if cached is not None and cached[0] is ctx:
+            return cached[1]
+        width = _width(str(ctx.str(self)))
+        object.__setattr__(self, "_Desc__width", (ctx, width))
+        return width
+
+    @abc.abstractmethod
+    def truncate(self, ctx: yuio.string.ReprContext, width: int, /) -> Desc:
+        """
+        Shorten this node towards ``width`` columns as rendered in ``ctx``.
 
         Choices and tuples drop whole values, replacing them with
         an :class:`Ellipsis`; a :class:`Concat` is kept whole or replaced
         with an :class:`Ellipsis`. A node that fits is returned as is.
+        The result fits whenever ``width`` leaves room for an ellipsis and
+        the notation around it; below that, it is as short as the notation
+        allows.
 
         """
 
@@ -182,8 +200,8 @@ class Metavar(Desc):
     def is_discardable(self) -> bool:
         return self.discardable
 
-    def truncate(self, width: int, /) -> Desc:
-        return _truncate_token(self, width)
+    def truncate(self, ctx: yuio.string.ReprContext, width: int, /) -> Desc:
+        return self if self.width(ctx) <= width else Ellipsis()
 
 
 @dataclass(frozen=True, slots=True)
@@ -209,8 +227,8 @@ class Text(Desc):
         _append_token(res, ctx, self.text, "hl/value:sh-usage")
         return res
 
-    def truncate(self, width: int, /) -> Desc:
-        return _truncate_token(self, width)
+    def truncate(self, ctx: yuio.string.ReprContext, width: int, /) -> Desc:
+        return self if self.width(ctx) <= width else Ellipsis()
 
 
 @dataclass(frozen=True, slots=True, init=False)
@@ -271,15 +289,16 @@ class Choice(Desc):
     def is_discardable(self) -> bool:
         return not self.items
 
-    def truncate(self, width: int, /) -> Desc:
-        if _width(str(self)) <= width:
+    def truncate(self, ctx: yuio.string.ReprContext, width: int, /) -> Desc:
+        if self.width(ctx) <= width:
             return self
         for n in range(len(self.items) - 1, 0, -1):
             res = Choice(self.items[:n] + (Ellipsis(),))
-            if _width(str(res)) <= width:
+            if res.width(ctx) <= width:
                 return res
         if self.items:
-            first = _truncate_first(self.items[0], width - _width("{|…}"))
+            room = width - _width("{|}") - Ellipsis().width(ctx)
+            first = _truncate_first(self.items[0], ctx, room)
             if first is not None:
                 return Choice((first, Ellipsis()))
         return Choice((Ellipsis(),))
@@ -317,10 +336,11 @@ class List(Desc):
         _append_punct(res, ctx, "...]")
         return res
 
-    def truncate(self, width: int, /) -> Desc:
-        if _width(str(self)) <= width:
+    def truncate(self, ctx: yuio.string.ReprContext, width: int, /) -> Desc:
+        if self.width(ctx) <= width:
             return self
-        return List(self.item.truncate(width - _width(self._tail())), self.delimiter)
+        item = self.item.truncate(ctx, width - _width(self._tail()))
+        return List(item, self.delimiter)
 
     def _tail(self) -> str:
         delimiter = self.delimiter if self.delimiter is not None else " "
@@ -359,16 +379,17 @@ class Tuple(Desc):
             res.append_colorized_str(ctx.str(item))
         return res
 
-    def truncate(self, width: int, /) -> Desc:
-        if _width(str(self)) <= width:
+    def truncate(self, ctx: yuio.string.ReprContext, width: int, /) -> Desc:
+        if self.width(ctx) <= width:
             return self
         for n in range(len(self.items) - 1, 0, -1):
             res = Tuple(self.items[:n] + (Ellipsis(),), self.delimiter)
-            if _width(str(res)) <= width:
+            if res.width(ctx) <= width:
                 return res
         if self.items:
-            first = _truncate_first(self.items[0], width - _width(self.delimiter) - 1)
-            if first is not None and str(first).endswith("…"):
+            room = width - _width(self.delimiter) - Ellipsis().width(ctx)
+            first = _truncate_first(self.items[0], ctx, room)
+            if first is not None and _ends_with_ellipsis(first):
                 # The cut item already says the rest is gone.
                 return Tuple((first,), self.delimiter)
             if first is not None:
@@ -403,8 +424,8 @@ class Concat(Desc):
             res.append_colorized_str(ctx.str(item))
         return res
 
-    def truncate(self, width: int, /) -> Desc:
-        if _width(str(self)) <= width:
+    def truncate(self, ctx: yuio.string.ReprContext, width: int, /) -> Desc:
+        if self.width(ctx) <= width:
             return self
         return Ellipsis()
 
@@ -443,16 +464,17 @@ class Optional(Desc):
     def is_discardable(self) -> bool:
         return self.item.is_discardable()
 
-    def truncate(self, width: int, /) -> Desc:
-        if _width(str(self)) <= width:
+    def truncate(self, ctx: yuio.string.ReprContext, width: int, /) -> Desc:
+        if self.width(ctx) <= width:
             return self
-        return Optional(self.item.truncate(width - 2))
+        return Optional(self.item.truncate(ctx, width - 2))
 
 
 @dataclass(frozen=True, slots=True)
 class Ellipsis(Desc):
     """
-    Marks values dropped by :meth:`Desc.truncate`, rendered as ``…``.
+    Marks values dropped by :meth:`Desc.truncate`. The plain form is ``…``;
+    the colorized form uses the theme's ``overflow`` decoration when it has one.
 
     """
 
@@ -463,32 +485,31 @@ class Ellipsis(Desc):
         self, ctx: yuio.string.ReprContext, /
     ) -> yuio.string.ColorizedString:
         res = yuio.string.ColorizedString()
-        _append_punct(res, ctx, "…")
+        _append_punct(res, ctx, ctx.get_msg_decoration("overflow") or "…")
         return res
 
-    def truncate(self, width: int, /) -> Desc:
+    def truncate(self, ctx: yuio.string.ReprContext, width: int, /) -> Desc:
         return self
 
 
-def _truncate_first(node: Desc, width: int) -> Desc | None:
+def _truncate_first(
+    node: Desc, ctx: yuio.string.ReprContext, width: int
+) -> Desc | None:
     # `None` when the node can't keep anything besides `…` within `width`.
-    res = node.truncate(width)
-    text = str(res)
-    if text == "…" or _width(text) > width:
+    res = node.truncate(ctx, width)
+    if _is_ellipsis(res) or res.width(ctx) > width:
         return None
     return res
 
 
-def _truncate_token(node: Metavar | Text, width: int) -> Desc:
-    text = str(node)
-    if _width(text) <= width:
-        return node
-    kept = ""
-    for c in text:
-        if _width(kept + c) > width - 1:
-            break
-        kept += c
-    if not kept:
-        return Ellipsis()
-    head = Metavar(kept) if isinstance(node, Metavar) else Text(kept)
-    return Concat((head, Ellipsis()))
+def _is_ellipsis(node: Desc) -> bool:
+    # An ellipsis, possibly wrapped in a one-item choice or tuple.
+    if isinstance(node, (Choice, Tuple)) and len(node.items) == 1:
+        return _is_ellipsis(node.items[0])
+    return isinstance(node, Ellipsis)
+
+
+def _ends_with_ellipsis(node: Desc) -> bool:
+    if isinstance(node, (Tuple, Concat)) and node.items:
+        return _ends_with_ellipsis(node.items[-1])
+    return _is_ellipsis(node)

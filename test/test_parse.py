@@ -3340,15 +3340,42 @@ def test_unsigned_time_deltas_describe_as_a_time_of_day():
     ],
 )
 def test_date_patterns_are_kept_whole_or_dropped(parser: yuio.parse.Parser[object]):
+    ctx = yuio.string.ReprContext.make_dummy()
     desc = parser.describe()
-    assert desc.truncate(len(str(desc))) is desc
-    assert desc.truncate(len(str(desc)) - 1) == yuio.desc.Ellipsis()
+    assert desc.truncate(ctx, len(str(desc))) is desc
+    assert desc.truncate(ctx, len(str(desc)) - 1) == yuio.desc.Ellipsis()
 
 
 def test_an_empty_label_forwards_to_the_inner_parser():
     assert yuio.parse.WithMeta(
         yuio.parse.Int(), desc=""
     ).describe() == yuio.desc.Metavar("<int>", discardable=True)
+
+
+def test_union_completer_labels_groups_with_descriptions():
+    completer = yuio.parse.Union(
+        yuio.parse.Path(), yuio.parse.Literal("a", "b")
+    ).completer()
+    assert isinstance(completer, yuio.complete.Alternative)
+    assert [label for label, _ in completer._completers] == ["<path>", "{a|b}"]
+
+
+def test_long_value_lists_in_errors_are_capped():
+    one_of = yuio.parse.OneOf(yuio.parse.Str(), [f"v{i:02}" for i in range(20)])
+    with pytest.raises(yuio.parse.ParsingError) as excinfo:
+        one_of.parse("x")
+    msg = str(excinfo.value)
+    assert "'v09'" in msg
+    assert "'v10'" not in msg
+    assert "or 10 more" in msg
+
+    console = enum.Enum("Console", [f"C{i:02}" for i in range(15)])
+    with pytest.raises(yuio.parse.ParsingError) as excinfo:
+        yuio.parse.Enum(console).parse("x")
+    msg = str(excinfo.value)
+    assert "10" in msg
+    assert "11" not in msg
+    assert "or 5 more" in msg
 
 
 def test_short_one_of_is_a_choice():
@@ -3937,17 +3964,22 @@ class TestDictPostValidate:
         assert seen_val_paths == [[("a", None)], [("b", None)]]
 
 
-def test_describe_value_checks_the_type_under_optimized_python():
-    # `python -O` strips asserts, so the check can't live in one.
+def test_type_checks_still_raise_under_optimized_python():
     code = (
         "import yuio.parse\n"
-        "try:\n"
-        "    yuio.parse.Int().describe_value('x')\n"
-        "except TypeError:\n"
-        "    print('raised')\n"
+        "for call in (\n"
+        "    lambda: yuio.parse.Int().describe_value('x'),\n"
+        "    lambda: yuio.parse.Int().to_json_value('x'),\n"
+        "    lambda: yuio.parse.Int().post_validate('x'),\n"
+        "    lambda: yuio.parse.List(yuio.parse.Int()).to_json_value('x'),\n"
+        "):\n"
+        "    try:\n"
+        "        call()\n"
+        "    except TypeError:\n"
+        "        print('raised')\n"
     )
     res = subprocess.run(
         [sys.executable, "-O", "-c", code], capture_output=True, text=True
     )
     assert res.returncode == 0, res.stderr
-    assert res.stdout.strip() == "raised"
+    assert res.stdout.split() == ["raised"] * 4

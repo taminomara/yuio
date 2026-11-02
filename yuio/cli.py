@@ -349,7 +349,7 @@ class Argument:
         return str(self.metavar)
 
     def __colorized_str__(self, ctx: yuio.string.ReprContext) -> _ColorizedString:
-        return ctx.str(self.metavar).with_base_color(
+        return _format_metavar(self.metavar, ctx).with_base_color(
             ctx.get_color("msg/text:code/sh-usage")
         )
 
@@ -1047,12 +1047,12 @@ class Option(abc.ABC, _t.Generic[T_cov]):
         if self.nargs == "+":
             if self.allow_no_args:
                 res.append_str("[")
-            res.append_colorized_str(ctx.str(self.nth_metavar(0)))
+            res.append_colorized_str(_format_metavar(self.nth_metavar(0), ctx))
             if self.allow_no_args:
                 res.append_str(" ...]")
             else:
                 res.append_str(" [")
-                res.append_colorized_str(ctx.str(self.nth_metavar(0)))
+                res.append_colorized_str(_format_metavar(self.nth_metavar(0), ctx))
                 res.append_str(" ...]")
         elif isinstance(self.nargs, int) and self.nargs:
             if self.allow_no_args:
@@ -1061,7 +1061,7 @@ class Option(abc.ABC, _t.Generic[T_cov]):
             for i in range(self.nargs):
                 if sep:
                     res.append_str(" ")
-                res.append_colorized_str(ctx.str(self.nth_metavar(i)))
+                res.append_colorized_str(_format_metavar(self.nth_metavar(i), ctx))
                 sep = True
             if self.allow_no_args:
                 res.append_str("]")
@@ -1623,7 +1623,7 @@ class ParseManyOption(ParserOption[T], _t.Generic[T]):
                 res.append_str("=")
                 res.append_color(ctx.get_color("hl/str:sh-usage"))
                 res.append_str("'")
-                res.append_colorized_str(ctx.str(self.parser.describe()))
+                res.append_colorized_str(_format_metavar(self.parser.describe(), ctx))
                 res.append_color(ctx.get_color("hl/str:sh-usage"))
                 res.append_str("'")
                 comment = (
@@ -3059,7 +3059,7 @@ def _check_nargs(opt: _BoundOption, flag: Flag | None, args: list[Argument]):
                 if opt.flags is yuio.POSITIONAL:
                     raise ArgumentError(
                         "Missing required positional <c msg/text:code/sh-usage>%s</c>",
-                        opt.nth_metavar(0),
+                        _CappedMetavar(opt.nth_metavar(0)),
                         flag=flag,
                         option=opt.wrapped,
                     )
@@ -3076,7 +3076,10 @@ def _check_nargs(opt: _BoundOption, flag: Flag | None, args: list[Argument]):
                     "Missing required positional%s %s",
                     s,
                     yuio.string.JoinStr(
-                        [opt.nth_metavar(i) for i in range(len(args), n)],
+                        [
+                            _CappedMetavar(opt.nth_metavar(i))
+                            for i in range(len(args), n)
+                        ],
                         color="msg/text:code/sh-usage",
                     ),
                     flag=flag,
@@ -3288,6 +3291,27 @@ class _HelpFormatter:
             if n_inherited > 0:
                 arg_group.items.append(_InheritedOpts(n_inherited=n_inherited))
             self.nodes.append(arg_group)
+
+
+_MAX_METAVAR_WIDTH = 50
+
+
+def _format_metavar(
+    node: yuio.desc.Desc, ctx: yuio.string.ReprContext
+) -> _ColorizedString:
+    return ctx.str(node.truncate(ctx, _MAX_METAVAR_WIDTH))
+
+
+@dataclass(frozen=True, slots=True)
+class _CappedMetavar:
+    # A metavar in an error message, capped when the message is rendered.
+    node: yuio.desc.Desc
+
+    def __str__(self) -> str:
+        return str(self.node)
+
+    def __colorized_str__(self, ctx: yuio.string.ReprContext, /) -> _ColorizedString:
+        return _format_metavar(self.node, ctx)
 
 
 def _element_metavars(
@@ -3516,9 +3540,9 @@ class _CliFormatter(yuio.doc.Formatter):  # type: ignore
                 res.append_color(self.punct_color)
                 res.append_str("[")
             res.append_colorized_str(
-                self.ctx.str(yuio.desc.Desc.of(node.cmd.metavar)).with_base_color(
-                    self.base_color
-                )
+                _format_metavar(
+                    yuio.desc.Desc.of(node.cmd.metavar), self.ctx
+                ).with_base_color(self.base_color)
             )
             res.append_color(self.base_color)
             res.append_str(" ")
@@ -3568,7 +3592,9 @@ class _CliFormatter(yuio.doc.Formatter):  # type: ignore
             self._format(help)
 
     def _format_HelpArg(self, node: _HelpArg):
-        lead = self.ctx.str(node.arg.nth_metavar(0)).with_base_color(self.base_color)
+        lead = _format_metavar(node.arg.nth_metavar(0), self.ctx).with_base_color(
+            self.base_color
+        )
 
         help = _parse_option_help(node.arg, self.parser, self.ctx, all=self.all)
 

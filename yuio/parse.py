@@ -255,6 +255,8 @@ However, you can still use them in case you need to.
 
     .. automethod:: check_type
 
+    .. automethod:: _type_error
+
     .. automethod:: describe
 
     .. automethod:: describe_value
@@ -772,6 +774,10 @@ class ParsingError(yuio.PrettyException, ValueError, argparse.ArgumentTypeError)
         return colorable
 
 
+# Values listed in an error before it says how many more there are.
+_MAX_LISTED_VALUES = 10
+
+
 class PartialParser(abc.ABC):
     """
     An interface of a partial parser.
@@ -1098,6 +1104,14 @@ class Parser(PartialParser, _t.Generic[T_co]):
             This also means that validating and mapping parsers
             can always return :data:`True`.
 
+        A method that receives a value of unknown type checks it like this::
+
+            if not self.check_type(value):
+                raise self._type_error(value)
+
+        Spelled this way, type checkers narrow the type of `value`, and the check
+        still runs under ``python -O``.
+
         :param value:
             value that needs a type check.
         :returns:
@@ -1108,6 +1122,12 @@ class Parser(PartialParser, _t.Generic[T_co]):
         raise NotImplementedError()
 
     def _type_error(self, value: object, /) -> TypeError:
+        """
+        Make the :class:`TypeError` to raise when :meth:`~Parser.check_type`
+        rejects a value. Subclasses use it in their own type checks.
+
+        """
+
         return TypeError(
             f"parser {self} can't handle value of type {_tx.type_repr(type(value))}"
         )
@@ -2306,7 +2326,7 @@ class _EnumBase(WrappingParser[T, U], ValueParser[T], _t.Generic[T, U]):
                 "Can't parse `%r` as `%s`, possible candidates are %s",
                 ctx.value,
                 self._get_desc(),
-                yuio.string.Or(enum_values),
+                yuio.string.Or(enum_values, limit=_MAX_LISTED_VALUES),
                 ctx=ctx,
             )
         else:
@@ -2315,7 +2335,7 @@ class _EnumBase(WrappingParser[T, U], ValueParser[T], _t.Generic[T, U]):
                 "Can't parse `%r` as `%s`, should be %s",
                 ctx.value,
                 self._get_desc(),
-                yuio.string.Or(enum_values),
+                yuio.string.Or(enum_values, limit=_MAX_LISTED_VALUES),
                 ctx=ctx,
             )
 
@@ -2331,7 +2351,7 @@ class _EnumBase(WrappingParser[T, U], ValueParser[T], _t.Generic[T, U]):
             "Can't parse `%r` as `%s`, should be %s",
             value,
             self._get_desc(),
-            yuio.string.Or(enum_values),
+            yuio.string.Or(enum_values, limit=_MAX_LISTED_VALUES),
             ctx=ctx,
         )
 
@@ -5511,7 +5531,9 @@ class OneOf(ValidatingParser[T], _t.Generic[T]):
             raise ParsingError(
                 "Can't parse `%r`, should be %s",
                 value,
-                yuio.string.JoinRepr.or_(self._allowed_values),
+                yuio.string.JoinRepr.or_(
+                    self._allowed_values, limit=_MAX_LISTED_VALUES
+                ),
             )
 
     def describe(self) -> yuio.desc.Desc:

@@ -204,9 +204,10 @@ REGIONS = tuple(f"region-{i:02}" for i in range(10))
     ("node", "width", "expected"),
     [
         (Metavar("<int>"), 5, Metavar("<int>")),
-        (Metavar("<region-00>"), 8, Concat((Metavar("<region"), Ellipsis()))),
+        (Metavar("<region-00>"), 8, Ellipsis()),
         (Metavar("<region-00>"), 0, Ellipsis()),
-        (Text("a region"), 5, Concat((Text("a re"), Ellipsis()))),
+        (Text("a region"), 5, Ellipsis()),
+        (Choice(("abcdefghij", "b")), 6, Choice((Ellipsis(),))),
         (Choice(("a", "b")), 5, Choice(("a", "b"))),
         (Choice(("a", "bb")), 5, Choice(("a", Ellipsis()))),
         (Choice(("a", "b")), 4, Choice((Ellipsis(),))),
@@ -215,17 +216,17 @@ REGIONS = tuple(f"region-{i:02}" for i in range(10))
         (
             Choice((Metavar("<region>"), "b")),
             8,
-            Choice((Concat((Metavar("<re"), Ellipsis())), Ellipsis())),
+            Choice((Ellipsis(),)),
         ),
         (
             Choice(("region", "b")),
             7,
-            Choice((Concat((Text("re"), Ellipsis())), Ellipsis())),
+            Choice((Ellipsis(),)),
         ),
         (
             Tuple((Metavar("<region>"), Metavar("<str>")), " "),
             7,
-            Tuple((Concat((Metavar("<reg"), Ellipsis())),), " "),
+            Tuple((Ellipsis(),), " "),
         ),
         (
             Concat((Metavar("HH"), Text(":"), Metavar("MM"))),
@@ -253,37 +254,52 @@ REGIONS = tuple(f"region-{i:02}" for i in range(10))
         (
             Optional(Metavar("<region>")),
             6,
-            Optional(Concat((Metavar("<re"), Ellipsis()))),
+            Optional(Ellipsis()),
         ),
         (Ellipsis(), 0, Ellipsis()),
     ],
 )
-def test_truncate(node: Desc, width: int, expected: Desc):
-    assert node.truncate(width) == expected
+def test_truncate(node: Desc, width: int, expected: Desc, ctx: yuio.string.ReprContext):
+    assert node.truncate(ctx, width) == expected
 
 
-def test_truncate_returns_a_fitting_node_as_is():
+def test_truncate_returns_a_fitting_node_as_is(ctx: yuio.string.ReprContext):
     node = List(Choice(REGIONS), None)
-    assert node.truncate(len(str(node))) is node
+    assert node.truncate(ctx, len(str(node))) is node
 
 
-def test_truncated_list_renders_the_worked_example():
-    truncated = str(List(Choice(REGIONS), None).truncate(50))
+def test_truncated_list_renders_the_worked_example(ctx: yuio.string.ReprContext):
+    truncated = str(List(Choice(REGIONS), None).truncate(ctx, 50))
     assert truncated == "{region-00|region-01|region-02|region-03|…}[ ...]"
     assert len(truncated) == 49
 
 
-def test_truncate_shortens_a_first_value_too_wide_to_keep_whole():
+def test_truncate_shortens_a_first_value_too_wide_to_keep_whole(
+    ctx: yuio.string.ReprContext,
+):
     truncated = str(
-        Choice((List(Choice(REGIONS), None), Metavar("<str>"))).truncate(50)
+        Choice((List(Choice(REGIONS), None), Metavar("<str>"))).truncate(ctx, 50)
     )
     assert truncated == "{{region-00|region-01|region-02|…}[ ...]|…}"
     assert len(truncated) <= 50
 
 
-def test_truncate_measures_display_width():
+def test_ellipsis_renders_the_overflow_decoration():
+    ascii_ctx = yuio.string.ReprContext.make_dummy(is_unicode=False)
+    ascii_ctx.theme.set_msg_decoration_ascii("overflow", "~")
+    assert str(ascii_ctx.str(Ellipsis())) == "~"
+    assert str(ascii_ctx.str(Choice(("a", Ellipsis())))) == "{a|~}"
+    assert str(Ellipsis()) == "…"
+
+
+def test_width_measures_the_rendered_form(ctx: yuio.string.ReprContext):
+    assert Metavar("<int>").width(ctx) == 5
+    assert Choice(("日本語", "b")).width(ctx) == 10
+
+
+def test_truncate_measures_display_width(ctx: yuio.string.ReprContext):
     # Each CJK character takes two columns.
-    assert Text("日本語テキスト").truncate(7) == Concat((Text("日本語"), Ellipsis()))
-    truncated = Choice(("日本語", "English")).truncate(10)
+    assert Text("日本語テキスト").truncate(ctx, 7) == Ellipsis()
+    truncated = Choice(("日本語", "English")).truncate(ctx, 10)
     assert truncated == Choice(("日本語", Ellipsis()))
     assert yuio.string.line_width(str(truncated)) <= 10

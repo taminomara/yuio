@@ -1716,7 +1716,26 @@ class TestShortHelp:
         assert "First paragraph of the socket help." in text
         assert "Second paragraph of the socket help." not in text
 
-    def test_describe_help_shows_full_set_short_collection_and_secret(
+    def test_help_shows_the_subcommand_placeholder_and_value_aliases(
+        self, stdout, width
+    ):
+        @app
+        def main():
+            pass
+
+        @main.subcommand
+        def build():
+            pass
+
+        with pytest.raises(SystemExit):
+            main.run(["--help=all"])
+
+        text = " ".join(rendered_help(stdout, width).split())
+        assert "<subcommand> ..." in text
+        assert "--color={true|false|ansi|ansi-256|ansi-true}" in text
+        assert "--interactive={true|false}" in text
+
+    def test_describe_help_caps_the_set_and_shows_short_collection_and_secret(
         self, stdout, width
     ):
         @app
@@ -1727,7 +1746,8 @@ class TestShortHelp:
             main.run(["--help=all"])
 
         text = " ".join(rendered_help(stdout, width).split())
-        assert "region-09" in text
+        assert "{region-00|region-01|region-02|region-03|…}" in text
+        assert "region-09" not in text
         assert "--cfg-tags='<str>[,...]'" in text
         assert "<secret>" in text
 

@@ -5318,6 +5318,28 @@ class TestPlainPromptChoices:
             "> Where?\n" + "".join(f"  - {r}\n" for r in regions) + "> "
         )
 
+    @pytest.mark.parametrize("width", [19], indirect=True)
+    def test_a_hint_that_exactly_fits_stays_inline(
+        self, answers: io.StringIO, ostream: io.StringIO
+    ):
+        answers.write("a\n")
+        answers.seek(0)
+
+        yuio.io.ask("Where?", parser=yuio.parse.Literal("a", "b", "c"))
+
+        assert ostream.getvalue() == "> Where? ({a|b|c}) "
+
+    @pytest.mark.parametrize("width", [18], indirect=True)
+    def test_a_hint_one_column_too_wide_goes_under_the_question(
+        self, answers: io.StringIO, ostream: io.StringIO
+    ):
+        answers.write("a\n")
+        answers.seek(0)
+
+        yuio.io.ask("Where?", parser=yuio.parse.Literal("a", "b", "c"))
+
+        assert ostream.getvalue() == "> Where?\n  - a\n  - b\n  - c\n> "
+
     @pytest.mark.parametrize("width", [30], indirect=True)
     def test_a_list_of_choices_names_its_delimiter_on_the_question_line(
         self, answers: io.StringIO, ostream: io.StringIO

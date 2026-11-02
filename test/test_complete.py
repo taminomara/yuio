@@ -4,6 +4,7 @@ import pathlib
 import pytest
 
 import yuio.complete
+import yuio.desc
 
 
 @pytest.mark.parametrize(
@@ -553,3 +554,17 @@ def test_file(tmpdir):
     assert ("", "~" + os.path.sep, "", "", "", "", "", None) in _get_file_completions(
         base, completer.complete("~", 1)
     )
+
+
+def test_option_dump_writes_metavar_nodes_as_plain_text():
+    serializer = yuio.complete._OptionSerializer(
+        ["--x"], "p", 1, yuio.desc.List(yuio.desc.Metavar("<int>"), ","), "help"
+    )
+    line = serializer.dump(yuio.complete._OptionSerializer.Choice(["a"]))
+    assert line.split("\t")[3] == "<int>[,...]"
+
+    serializer = yuio.complete._OptionSerializer(
+        ["--x"], "p", 2, (yuio.desc.Metavar("<a>"), yuio.desc.Text("b c")), "help"
+    )
+    line = serializer.dump(yuio.complete._OptionSerializer.Choice(["a"]))
+    assert line.split("\t")[3] == "<a> b\\Sc"

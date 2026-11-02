@@ -1829,7 +1829,7 @@ def _ask(
             input_description = None
         elif use_widget:
             # Capped so the help bar keeps room for its other entries.
-            input_description = str(node.truncate(50))
+            input_description = str(node.truncate(ctx, 50))
         else:
             hint_node = node
             input_description = str(node)
@@ -2077,7 +2077,7 @@ class _Ask:
         description of the expected input, like ``"yes/no"`` for boolean
         inputs. If not given, the parser describes itself; such a hint is
         omitted when the parser's description is discardable. In the widget's
-        help bar, it is cut at 50 characters by whole values. At a plain line
+        help bar, it is cut at 50 columns by whole values. At a plain line
         prompt, a set of values that doesn't fit goes under the question, one
         value per line. A string passed here is never truncated.
     :param default_description:

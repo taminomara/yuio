@@ -1766,6 +1766,31 @@ class TestMetavarNodes:
         ctx.theme.set_color("hl/value:sh-usage", self.VALUE_C)
         return ctx
 
+    def test_argument_errors_name_the_metavar(self):
+        with pytest.raises(yuio.cli.ArgumentError) as excinfo:
+            parse_args([int_option(yuio.POSITIONAL, required=True)], [])
+        assert "Missing required positional <int>" in str(excinfo.value)
+
+        pair = yuio.cli.ParseManyOption(
+            flags=yuio.POSITIONAL,
+            dest="pair",
+            parser=yuio.parse.Tuple(yuio.parse.Int(), yuio.parse.Str()),
+        )
+        with pytest.raises(yuio.cli.ArgumentError) as excinfo:
+            parse_args([pair], ["1"])
+        assert "Missing required positional <str>" in str(excinfo.value)
+
+    def test_a_wide_metavar_is_capped_in_help(self, ctx):
+        values = tuple(f"value-{i:02}" for i in range(20))
+        opt = yuio.cli.ParseOneOption(
+            flags=["--x"],
+            dest="x",
+            parser=yuio.parse.OneOf(yuio.parse.Str(), values),
+        )
+        text = str(opt.format_metavar(ctx))
+        assert text.endswith("|…}")
+        assert yuio.string.line_width(text) <= 51
+
     def test_a_free_form_metavar_renders_as_one_value_token(self, ctx):
         opt = int_option()
         opt.metavar = yuio.desc.Desc.of("<a> <b>")
