@@ -238,7 +238,7 @@ class Desc(yuio.string._StrBase):
 @dataclass(frozen=True, slots=True)
 class Metavar(Desc):
     """
-    Text that stands in for a value, such as ``<int>`` or ``HH``.
+    Text that stands in for a value, such as ``<int>`` or ``MM:HH``.
 
     """
 
@@ -352,9 +352,11 @@ class Choice(Desc):
 
     def listing(self, ctx: yuio.string.ReprContext, /) -> Listing | None:
         body = yuio.string.ColorizedString()
-        for i, item in enumerate(self.items):
-            body.append_str("\n- " if i else "- ")
+        sep = "- "
+        for item in self.items:
+            body.append_str(sep)
             body.append_colorized_str(ctx.str(item))
+            sep = "\n- "
         return Listing(None, body)
 
     def truncate(self, ctx: yuio.string.ReprContext, width: int, /) -> Desc:
