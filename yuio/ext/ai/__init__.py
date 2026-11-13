@@ -107,7 +107,7 @@ def _check_skill(target: pathlib.Path) -> None:
         ) from e
 
 
-@yuio.app.app
+@yuio.app.app(prog="python -m yuio.ext.ai")
 def main():
     """Install and check the yuio AI guidance skill."""
 
