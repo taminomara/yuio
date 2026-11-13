@@ -31,7 +31,7 @@ function signature by parsing its source with `ast`. For a class, a field's
 doc can be authored as a preceding `#:` comment **or** a trailing string
 literal right after the assignment — both are supported, and **if both are
 present for the same field, the trailing string literal wins** (the comment
-is only used when no trailing-literal doc was found; `util.py:225-237`). For a function, it
+is only used when no trailing-literal doc was found). For a function, it
 matches `#:` comments preceding each positional-only/positional/`*args`/
 keyword-only parameter (this is how `@yuio.app.app`-decorated function
 parameters and `Config` fields both get their `--help` text — app-cli.md).
@@ -59,7 +59,7 @@ extra_env: dict[str, str] = yuio.config.field(
 
 `commonprefix(m: Collection[str]) -> str` — longest common string prefix
 (`""` for an empty collection); used internally to build a `--foo-*`
-placeholder when collapsing a help group (`cli.py:3267`).
+placeholder when collapsing a help group.
 
 `ClosedIO` — a `TextIO` that is closed immediately on construction; use as a
 placeholder stream where an API requires a `TextIO` argument that should

@@ -1,5 +1,11 @@
 # Subprocess (`yuio.exec`)
 
+Use this module instead of `subprocess` directly: it reads the child's stdout and
+stderr line by line and routes them through `yuio.io`, so subprocess output
+doesn't tear through a live `Task` pane or a suspended-output block. Handing the
+terminal over to the child (`capture_io=False`) suspends yuio's own rendering for
+the duration.
+
 ## `yuio.exec.exec` — run a subprocess
 
 ```python
@@ -37,8 +43,7 @@ result = yuio.exec.exec("git", "diff", "--stat", cwd=repo_root)
 print(result.stdout)  # str, since text=True by default
 ```
 
-**No `logger=`/`level=` params.** Output routing is per-stream, via `stdout=`/
-`stderr=` **`Handler`**s:
+Output routing is per-stream, via `stdout=`/`stderr=` **`Handler`**s:
 
 ```python
 Handler = (

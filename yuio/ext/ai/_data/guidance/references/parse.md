@@ -282,10 +282,7 @@ doc_inline=None)` and `Config` read a few behaviors off the class itself via
 
 Explicit keyword args to `Enum(...)` override the class markers when given;
 otherwise it falls back to `getattr(self._inner, "__yuio_by_name__", False)`
-etc. (`Enum._by_name`/`_to_dash_case`/`_doc_inline`, `parse.py:2552-2571`); the
-dash-case propagation into `to_json_value` is `Enum._value_to_json`
-(`parse.py:2631-2638`). `__yuio_short_help__` is read in
-`config.py:1169` and applied in `config.py:659`.
+etc.; the dash-case propagation into `to_json_value` is `Enum._value_to_json`.
 
 `Literal(...)` has no override kwargs but reads `__yuio_by_name__` and
 `__yuio_to_dash_case__` off each enum-valued literal's own class, so a

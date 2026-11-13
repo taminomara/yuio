@@ -12,12 +12,9 @@ Task(msg, /, *args, comment=None, persistent=False,
      initial_status=Task.Status.RUNNING, parent=yuio.MISSING)
 ```
 
-- `msg` is positional-only; `*args` `%`-format it. Two `@overload` signatures
-  gate this at type-check time only: `msg: LiteralString` allows `*args` (an
-  anti-injection guard against building the format string from untrusted
-  data), `msg: str` takes none. The concrete runtime `__init__` accepts
-  `*args` unconditionally regardless of whether `msg` is a literal —
-  `Task(dynamic_msg, arg)` runs fine; only a type checker flags it.
+- `msg` is positional-only; `*args` `%`-format it. `msg: LiteralString`
+  allows `*args` (an anti-injection guard against building the format string
+  from untrusted data), `msg: str` takes none.
 - `comment`, `persistent`, `initial_status`, `parent` are keyword-only.
 - `persistent=False` (default): the task auto-detaches from the tree on
   `DONE`/`ERROR`; pass `persistent=True` to keep it visible after it finishes
@@ -250,9 +247,6 @@ with yuio.io.LogTask("Deploying", max_lines=5) as t:
         except Exception as e:
             t.channel.error("failed: %s", e)
 ```
-
-`max_lines` defaults to `5`, consistent across `LogTask.__init__`, its
-docstring, and the underlying `yuio.widget.LogTask` widget.
 
 When the widget isn't drawn (non-interactive output, CI, redirected streams),
 `channel` falls back to the regular message pipeline: `_LogTaskChannel._print`

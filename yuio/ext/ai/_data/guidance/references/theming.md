@@ -87,8 +87,8 @@ yuio.io.info("Custom-colored message", tag="mytag")
 ```
 
 A brand-new `tag` needs a decoration glyph, not just a color: `get_msg_decoration`
-(`theme.py:976`) returns `""` for a key absent from `msg_decorations_unicode`/
-`_ascii`, and `_get_indent` (`io.py:2789`) only renders a decoration when that
+returns `""` for a key absent from `msg_decorations_unicode`/
+`_ascii`, and `_get_indent` only renders a decoration when that
 string is truthy. A `msg/decoration:<tag>` color entry alone tints nothing —
 add a same-keyed entry to both `msg_decorations_unicode` and
 `msg_decorations_ascii` first. (`info`/`warning`/`error`/`success`/`failure`
@@ -242,8 +242,8 @@ only when the terminal both supports true color and a palette was reported.
 0-7 is an ANSI palette index (actual RGB controlled by the user's terminal
 theme, so `darken`/`lighten`/`match_luminosity` are no-ops on it and return
 `self`); `9` is the terminal's default foreground/background rather than a
-palette slot — `FORE_NORMAL`/`BACK_NORMAL` are literally `ColorValue(9)`
-(`color.py:625,698`). A `tuple` is true-color RGB, a `str` is a raw SGR
+palette slot — `FORE_NORMAL`/`BACK_NORMAL` are literally `ColorValue(9)`.
+A `tuple` is true-color RGB, a `str` is a raw SGR
 parameter fragment inserted verbatim. `ColorValue.from_rgb(r, g, b, /)`,
 `.from_hex(h, /)`, `.to_hex() -> str | None`,
 `.to_rgb() -> tuple[int, int, int] | None`.

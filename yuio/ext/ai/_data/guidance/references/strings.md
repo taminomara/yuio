@@ -31,7 +31,7 @@ module-level `yuio.io.make_repr_context`.
 `Colorable = Printable | ColorizedStrProtocol | ColorizedReprProtocol |
 RichReprProtocol | str | BaseException`. yuio print/format functions
 (`yuio.io.info`/`warning`/`error`/etc.) actually accept `ToColorable =
-Colorable | Template` (string.py:451) — a `Colorable` or a t-string, formatted
+Colorable | Template` — a `Colorable` or a t-string, formatted
 via `Format`. Implement one of:
 
 - `__rich_repr__(self) -> RichReprResult` — yield `(value,)`, `(name, value)`,

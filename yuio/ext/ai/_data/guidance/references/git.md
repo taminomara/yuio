@@ -121,13 +121,20 @@ CommitParser(*, repo: Repo) -> yuio.parse.Parser[Commit]
 
 **Keyword-only factory** — `CommitParser(repo)` raises `TypeError`. Looks the value
 up via `repo.show(value)` and raises `yuio.parse.ParsingError` if it doesn't
-resolve; on success yields a `Commit`. Combine with `Annotated` since it needs a
-live `Repo`:
+resolve; on success yields a `Commit`.
+
+Because it needs a live `Repo`, it fits where the repo is already open — pass it
+to `ask(parser=...)`, or build the `Annotated` alias at that point:
 
 ```python
 import typing
+yuio.io.ask("Which commit?", parser=yuio.git.CommitParser(repo=repo))
 commit: typing.Annotated[yuio.git.Commit, yuio.git.CommitParser(repo=repo)]
 ```
+
+For a CLI argument, annotate with `yuio.git.Ref` and resolve the string with
+`repo.show()` inside the command — the repo isn't known when the CLI parser is
+built.
 
 `RefCompleter(repo: Repo | None, modes: set[RefCompleterMode] | None = None)` —
 `repo=None` lazily tries the current directory as a repo, failing silently if it
@@ -148,8 +155,9 @@ completer = yuio.git.RefCompleter(repo, modes={
 ## Gotchas
 
 - **Test `yuio.git` against real throwaway repos** built via subprocess fixtures,
-  not `Repo` mocks — the parsing logic tracks `git status --porcelain=v2` output
-  shape closely enough that mocks drift.
+  not `Repo` mocks — `Status` is parsed straight out of `git status
+  --porcelain=v2`, so a mock only proves your hand-written porcelain matches your
+  expectations, not that real git produces it.
 
 ## See also
 

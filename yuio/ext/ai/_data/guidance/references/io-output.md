@@ -22,18 +22,23 @@ br(**kwargs)
 ```
 
 `msg` is positional-only. If it's a `str`, trailing `*args` `%`-format it, same
-as `logging`. A t-string `Template` carries its own interpolations (`{x:#+}`)
-and must be passed alone: `Template` + `*args` raises `TypeError("args can't be
-given with template")` eagerly at the `info(...)`/`Format(...)` call site, as
-does passing `*args` alongside any other non-str/`Template` `Colorable` (e.g.
-`yuio.string.Stack(...)`). Rendering is otherwise defensive: `ctx.str`/`ctx.repr`
-→ `ReprContext._print` catches exceptions raised while rendering a value's own
-repr and substitutes inline text `f"{_tx.type_repr(type(e))}: {e}"` styled
-inverse-red rather than aborting the whole message.
+as `logging`.
+
+A t-string `Template` carries its own interpolations (`{x:#+}`) and must be
+passed alone. `Template` + `*args` raises `TypeError("args can't be given with
+template")` eagerly at the `info(...)`/`Format(...)` call site, as does passing
+`*args` alongside any other non-str/`Template` `Colorable` (e.g.
+`yuio.string.Stack(...)`).
+
+Rendering itself is defensive: if a value's own repr raises while being
+rendered, the exception is caught and printed inline as inverse-red
+`TypeName: message` instead of aborting the whole message.
+
 All of these are thin proxies over `yuio.io.stderr`, the built-in channel over
 the program's error stream (the default channel). It is built on first access,
 so importing `yuio.io` constructs nothing. The proxies use that same object, so
 `yuio.io.stderr.enabled = False` silences `yuio.io.info` and the rest.
+
 `info`/`warning`/`success`/`error`/`failure`/`error_with_tb`/
 `failure_with_tb`/`heading` each set their own defaults (`tag="info"`/
 `"warning"`/etc., `wrap=True`, `add_newline=True`) before delegating to
@@ -114,6 +119,23 @@ anti-injection), and a `<c red>` inside an interpolated value prints as literal
 text. To colorize dynamic content, put the tags in the template, or pass a
 `Colorable` (e.g. `Indent`/`Repr`/a `ColorizedString`) as the arg — a `Colorable`
 arg renders through its own method rather than as flat text.
+
+**Idiom: to pick a color at runtime, wrap the value, not the template.**
+`info("<c %s>%s</c>", color, value)` therefore can't work. Pass
+`yuio.string.WithBaseColor` instead, which applies its color underneath whatever
+the value renders as. Numeric printf specs still apply through the wrapper, so a
+wrapped number keeps its width and sign:
+
+```python
+yuio.io.info(
+    "%-9s  %+8d",
+    yuio.string.WithBaseColor(status, base_color="red" if failed else "yellow"),
+    yuio.string.WithBaseColor(
+        yuio.string.Printable(delta),  # WithBaseColor takes a Colorable, not a bare int
+        base_color="red" if delta < 0 else "green",
+    ),
+)
+```
 
 `%`-style printf args accept the usual `%s`/`%r`/`%a` plus width/precision, and
 two yuio-specific flags usable on any of `%s`/`%r`/`%a`: `#` enables

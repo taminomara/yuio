@@ -54,10 +54,9 @@ block constructs degrade to a plain paragraph; an unknown directive renders as a
 plain admonition and an unknown role as a doc reference.
 
 **RST (`yuio.rst`, default) — supported:** headings; bullet, numbered, definition,
-and field lists; literal, line, and quote blocks; doctest blocks; directives
-(`code-block`, admonitions, `versionadded`/`versionchanged`/`deprecated`);
-hyperlink targets; footnotes; thematic breaks; inline emphasis, strong, literal,
-roles, and hyperlink references.
+and field lists; literal, line, and quote blocks; doctest blocks; directives and
+roles (enumerated below); hyperlink targets; footnotes; thematic breaks; inline
+emphasis, strong, literal, and hyperlink references.
 **RST — not supported:** tables and option lists (both fall back to a plain
 paragraph). Substitution references `|x|` and inline internal targets `` _`x` ``
 parse but have no effect.
@@ -66,18 +65,53 @@ parse but have no effect.
 headings; bullet and numbered lists; fenced and indented code; quote blocks; inline
 links and link reference definitions; images `![alt](url)` (rendered as a link
 showing the alt text); thematic breaks; emphasis and strong; inline code; inline
-math `$...$`; MyST roles `` {role}`text` ``; MyST directives (admonitions,
-`code-block`, the conditional directives below).
+math `$...$`; MyST roles `` {role}`text` `` and MyST directives (both enumerated
+below).
 **Markdown — not supported:** tables (fall back to a paragraph); raw HTML and
 autolinks (`<...>` renders as literal text); CommonMark's two-trailing-space hard
 break (use a backslash before the newline).
 
-## Roles and Sphinx-only directives
+## Inline code and references
 
-The standalone `` :flag:`--flag` `` role styles inline flag text and renders in
-`--help`. The `cli:*` cross-reference roles (`:cli:flag:`, `:cli:field:`,
-`:cli:cfg:`, ...) and the dual-mode conditional directives (`if-sphinx`,
-`if-not-sphinx`, `cut-if-not-sphinx`, `if-opt-doc`, `if-not-opt-doc`) target the
-Sphinx build — see sphinx.md. A CLI that never builds Sphinx docs needs none of
-them; in `--help` the `cli:*` roles render as styled text without resolving to
-links.
+Both formats share one role table, so the same roles work in RST and MyST — only
+the plain-backtick spelling differs:
+
+| Write | RST | Markdown/MyST | Renders as |
+|---|---|---|---|
+| A literal value, filename, or shell word | `` ``value`` `` | `` `value` `` | `code` |
+| A CLI flag, unlinked | `` :flag:`--force` `` | ``{flag}`--force` `` | `flag` |
+| A cross-reference resolved by Sphinx | `` :cli:flag:`--force` `` | ``{cli:flag}`--force` `` | `flag`, linked in Sphinx |
+
+In RST a **single**-backtick span is the `literal` role, which renders as
+*emphasis*, not code — always double the backticks for values. In Markdown the
+single backtick is the code span, and there is no double-backtick form.
+
+```python
+#: Print diff to ``stdout`` instead of writing. Implies :cli:flag:`--diff`.
+```
+
+Every `cli:*` role also works standalone in `--help`, styled but unresolved.
+Cross-reference roles: `cli:cmd`, `cli:flag`, `cli:arg`, `cli:opt`, `cli:cli` for
+command-line objects; `cli:cfg`, `cli:field`, `cli:obj`, `cli:env`, `cli:any` for
+config objects — target syntax and resolution rules in sphinx.md.
+
+## Supported directives and roles
+
+`--help` and the Sphinx build run the same parser, so everything below is
+recognized in both.
+
+**Directives:** `code-block`/`sourcecode`/`code`; the admonitions `attention`,
+`caution`, `danger`, `error`, `hint`, `important`, `note`, `seealso`, `tip`,
+`warning`, plus generic `admonition`; `versionadded`/`versionchanged`/
+`deprecated`; and the dual-mode conditionals `if-sphinx`, `if-not-sphinx`,
+`if-opt-doc`, `if-not-opt-doc`, `cut-if-not-sphinx` (sphinx.md).
+
+**Styling roles** (render their text, resolve nothing): `flag`, `code`,
+`literal`, `math`, `abbr`, `command`, `dfn`, `mailheader`, `makevar`, `mimetype`,
+`newsgroup`, `program`, `regexp`, `cve`, `cwe`, `pep`, `rfc`, `manpage`, `kbd`,
+plus `guilabel`/`menuselection` (`&` marks an accelerator, `-->` a separator) and
+`file`/`samp` (`{braces}` mark a variable part).
+
+**Reference roles** (accept `` `title <target>` ``): `any`, `doc`, `download`,
+`envvar`, `keyword`, `numref`, `option`, `cmdoption`, `ref`, `term`, `token`,
+`eq`, and the `cli:*` family above.

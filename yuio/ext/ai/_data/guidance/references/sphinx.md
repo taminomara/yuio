@@ -55,7 +55,7 @@ The `cli` domain registers 11 roles:
 | cmd | `cli:cmd`, `cli:flag`, `cli:arg`, `cli:opt`, `cli:cli` | commands / flags / arguments (`opt` = flag-or-argument, `cli` = any of the three) |
 | cfg | `cli:cfg`, `cli:field`, `cli:obj` | configs / fields / (`obj` = either) |
 | env | `cli:env` | environment variables |
-| any | `cli:any` | searches cfg only if target is a dotted-identifier shape (`_SIG_RE`), then cmd, then env (`domain.py:1086-1089`) |
+| any | `cli:any` | searches cfg only if target is a dotted-identifier shape (`_SIG_RE`), then cmd, then env |
 | — | `cli:_auto` | internal; not hand-written |
 
 Runtime order is cfg-then-cmd-then-env, gated on `_SIG_RE`.

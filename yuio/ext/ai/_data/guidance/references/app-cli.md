@@ -4,15 +4,14 @@
 and `SubcommandRegistrar`. `Option` (the base class and every subclass:
 `BoolOption`, `CountOption`, `StoreConstOption`, `ParseOneOption`,
 `ParseManyOption`, `CollectOption`, `StoreTrueOption`, `StoreFalseOption`) is
-canonical in `yuio.cli` and is **not** re-exported by `yuio.app` — import it from
-`yuio.cli` directly.
-> XXX: option is not re-exported because it's a lower level API; most users
-> only need `*_option(...)` from option shapes section.
+canonical in `yuio.cli` and is **not** re-exported by `yuio.app` — it's the
+lower-level API, reached for only when no `*_option()` factory (Option shapes,
+below) fits. Import it from `yuio.cli` directly.
 
 Every other canonical location is stated where its symbol is documented below:
-the option factories (Option shapes), the group classes and singletons including
-`ARGS_GROUP` (Groups), completion providers (Completions), and the `yuio`-root
-sentinels (Constants & env).
+the option factories (Option shapes), the group classes and singletons (Groups),
+completion providers (Completions), and the `yuio`-root sentinels (Constants &
+env).
 
 ## Building an app (`yuio.app.app`, `App`)
 
@@ -38,42 +37,36 @@ def main(
     input: str,
     /,
     *extra_paths: str,
-    verbose: bool = False,
+    force: bool = False,
 ):
     ...
-# CLI: prog <input> [extra_paths ...] [--verbose]
+# CLI: prog <input> [extra_paths ...] [--force]
 ```
 
-> XXX: `verbose` here will collide with verbose flag that's added automatically
-> when setup logging is enabled (default True), so example may be misleading.
-> Use something else, e.g. `force`.
-
 A plain `bool` parameter with default `False`/`True` gets an implicit negation flag
-(`--verbose`/`--no-verbose`); whichever flag merely restates the current default is
+(`--force`/`--no-force`); whichever flag merely restates the current default is
 hidden from the default `--help` listing while remaining fully parseable
-(`BoolOption.primary_long_flags`, `cli.py:1388-1401`) — e.g. `default=False` hides
-`--no-verbose`, `default=True` hides `--verbose` instead. For an App function, only a
+(`BoolOption.primary_long_flags`) — e.g. `default=False` hides
+`--no-force`, `default=True` hides `--force` instead. For an App function, only a
 preceding `#:` comment documents a parameter — `yuio.util.find_docs`'s function branch
-scans preceding `#:` comments and nothing else (`util.py:211-237`; see util.md).
+scans preceding `#:` comments and nothing else (util.md).
 The class-style trailing attribute-docstring form is `Config`-only (config.md) and
 does not apply to function parameters; a string literal placed as the first statement
-of the function body just becomes the function's own `__doc__` (`app.py:827-828` →
-`App.description`), so the parameter gets no help from it. `App.help` (used when this
+of the function body just becomes the function's own `__doc__`, i.e.
+`App.description`, so the parameter gets no help from it. `App.help` (used when this
 app is listed as someone else's subcommand) defaults to the first `\n\n`-separated
 paragraph of `description`.
 
-> XXX: don't cite line numbers, they go stale.
-
 `App.doc_format` (also an `app()`/`App()` kwarg) controls how `description`/`epilog`/
 field help are parsed for `--help` rendering: **default is `"rst"`**, also accepts
-`"md"` or a custom `yuio.doc.DocParser` instance. See docstrings.md for the authoring
+`"md"` (CommonMark plus MyST roles and directives) or a custom `yuio.doc.DocParser`
+instance. See docstrings.md for the authoring
 forms (`#:` vs trailing literal), the capitalization convention, and which RST/Markdown
 markup each parser supports.
 
-> XXX: gotcha: doc_format affects parsing of everything reachable from app,
-> including configs and enums. Choose format when starting development, and don't mix
-> formats throughout your codebase.
-> XXX: `md` supports MyST syntax, maybe mention it here shortly.
+**Gotcha:** the root app's `doc_format` parses *everything* reachable from it —
+subcommands, config classes, enum members. It's a project-wide choice: pick one at
+the start and don't mix formats across the codebase.
 
 A special parameter `_command_info: yuio.app.CommandInfo` (exact name, leading
 underscore) opts into inspecting/controlling subcommand dispatch — see Subcommands
@@ -89,11 +82,9 @@ is not an `app()` parameter (there's no `**kwargs`), so `@app(help=...)` is a ru
 via `subcommand(help=...)`. `App()`'s constructor types all of them; `subcommand()`'s function/decorator
 overloads type `subcommand_required`, `help`, `usage`, `description`, and
 `epilog`, but `allow_abbrev`/`setup_logging`/`theme` aren't accepted by
-`subcommand()` at all — those three only ever affect the root app. Any of these
-still work by assignment too (`main.epilog = "..."`):
-
-> XXX: for later, accept help and everything else in the app decorator.
-> XXX: "Any of these still work by assignment too" -- IIRC they have no effect in this case.
+`subcommand()` at all — those three only ever affect the root app. Every setting
+is also assignable after the fact (`main.epilog = "..."`), read when `run()` builds
+the CLI:
 
 ```python
 @yuio.app.app
@@ -116,9 +107,9 @@ Usage examples
 the verbosity mapping; `main.setup_logging = False` also removes `--verbose` entirely.
 These settings only take effect on the **root** app — subcommands ignore their own
 copies of `prog`/`allow_abbrev`/`setup_logging`/`theme`/`version`/`bug_report`/
-`is_dev_mode`/`doc_format`.
-
-> XXX: IIRC subcommands use `prog` to override subcommand name - please check.
+`is_dev_mode`/`doc_format`. A subcommand's own displayed name comes from
+`subcommand(name=...)` (defaulting to the dash-cased function name), never from
+`prog`.
 
 `main.run(args=None)` parses `args` (default `sys.argv[1:]`), sets up `yuio.io` and
 logging, invokes the command, and **always calls `sys.exit`** (`NoReturn`) — see the
@@ -128,14 +119,8 @@ actually does and the caveat on invoking it directly.
 
 **Gotcha:** `field(flags=yuio.POSITIONAL)` and `yuio.app.positional()` both exist, but
 both raise a `YuioPendingDeprecationWarning` at call time ("prefer using
-positional-only function arguments instead") — for an `App` function, use a real
-positional-only parameter (`arg: T, /`) instead. `positional()`/`flags=POSITIONAL`
-remain relevant only for the rare case of a `Config` subclass explicitly opted into
-positionals; ordinary `Config` fields cannot be positional at all.
-
-> XXX: "only for the rare case of a `Config` subclass explicitly opted into positionals" -
-> that's undocumented internal option, users should not opt custom configs into positionals
-> manually. Don't mention this at all.
+positional-only function arguments instead") — use a real positional-only parameter
+(`arg: T, /`) instead. `Config` fields can't be positional at all.
 
 ## Fields (`yuio.config.field` / `yuio.app.field`, `positional`, `inline`)
 
@@ -218,18 +203,17 @@ for the full nested-config story.
 - Prefer `Annotated[T, some_parser_or_meta]` over `field(parser=...)` for anything
   reusable across multiple fields — both work identically, but `Annotated` composes
   and can be shared as a type alias.
-- Keep a secret/env-sourced field visible in `--help` without printing a misleading
-  `None` default:
+- Keep an env-sourced field visible in `--help` without printing a misleading
+  `None` default. For a token or password, type it `SecretString` so the value is
+  masked wherever it's printed (secrets.md):
 
   ```python
-  token: str | None = yuio.app.field(
+  token: yuio.secret.SecretString | None = yuio.app.field(
       default=None,
       default_desc="Read from MYAPP_TOKEN",
       usage=True,
   )
   ```
-
-  > XXX: misleading example, secrets should use SecretString.
 
 ## Subcommands
 
@@ -254,12 +238,12 @@ names. `help=yuio.DISABLED` hides a subcommand from the parent's `--help` entire
 while keeping it invocable. Passing an already `@app`-decorated `App` object as the
 callable (`main.subcommand(other_app)`, a plain call rather than `@main.subcommand`
 decorator syntax) reuses that object's own settings — `usage`/`description`/`epilog`/
-`subcommand_required` passed to `subcommand()` are ignored in that case. This is how a
-module can be both a `lazy_subcommand` target and independently runnable via its own
-`if __name__ == "__main__": main.run()`.
+`subcommand_required` passed to `subcommand()` are ignored in that case.
 
-> XXX: making sual-purpose apps is discouraged: main app can perform setup which will
-> not run when using sub-app as root.
+That also makes a module both a `lazy_subcommand` target and independently runnable
+via its own `if __name__ == "__main__": main.run()` — but **avoid it**: run as a
+subcommand the parent's function body runs first and can do setup (load config, open
+a repo); run as a root app it doesn't, and the command silently sees different state.
 
 Controlling dispatch — accept `_command_info: yuio.app.CommandInfo` to inspect or
 drive it:
@@ -302,13 +286,11 @@ can call another's implementation directly without re-parsing CLI args — but p
 extracting shared logic into a plain function that both subcommands call, and reserve
 `.wrapped` for composing pre-existing App objects you don't control. **Caveat:**
 `other.wrapped(...)` marshals its arguments into a `Config` and runs the command
-through the App dispatch machinery (`app.py:1011-1058`), which always returns `False`
-(`CommandInfo.__call__`, `app.py:661-678`) — never the wrapped function's own return
-value. Fine for side-effecting composition; don't write `result = other.wrapped(...)`
-expecting `other`'s return value.
-
-> XXX: for later: make sure type hints reflect return value gotcha, or pass whatever
-> subcommand returned outside; same with _command_info.subcommand()
+through the App dispatch machinery, which always returns `False`
+(`CommandInfo.__call__`) — never the wrapped function's own return
+value. `_command_info.subcommand()` has the same caveat. Fine for side-effecting
+composition; don't write `result = other.wrapped(...)` expecting `other`'s return
+value.
 
 ## Option shapes (`option_ctor=`)
 
@@ -370,7 +352,7 @@ finer control than any factory offers, subclass `yuio.cli.Option` directly and t
 ## Groups
 
 `MutuallyExclusiveGroup` and `HelpGroup` are canonical in `yuio.cli`; `yuio.app`
-re-exports both classes plus three of the four group singletons.
+re-exports both classes and the group singletons.
 
 `MutuallyExclusiveGroup(*, required=False)` — a dataclass sentinel; give the same
 instance to every mutually-exclusive `field()`'s `mutex_group=`. `required=True` means
@@ -389,10 +371,31 @@ def main(
     ...
 ```
 
+**Help groups are usually derived, not declared.** A nested-config parameter gets
+its own group automatically, titled from the first paragraph of its `#:` comment
+with the rest as the group's help. So the canonical way to group related flags is
+to move them into a `Config` and take it as a parameter:
+
+```python
+class GlobalConfig(yuio.config.Config):
+    retries: int = 3
+    timeout: float = 30.0
+
+@yuio.app.app
+def main(
+    #: Global options.
+    #:
+    #: These override values from ``./app_config.json`` and the environment.
+    config: GlobalConfig = yuio.config.field(flags="--cfg"),
+):
+    ...
+# --help lists --cfg-retries and --cfg-timeout under a "Global options" heading
+```
+
+Declare a `HelpGroup` by hand only for flags that don't belong to a config.
+
 `HelpGroup(title, *, help="", collapse=False)` — `title` positional, `help`/`collapse`
-keyword-only. `collapse=True` hides the group's options from the listing while still
-showing the group's title/help line. Assign a field to a custom group via
-`help_group=`:
+keyword-only. Assign a field to it via `help_group=`:
 
 ```python
 CONFIG_GROUP = yuio.app.HelpGroup("Config")
@@ -409,17 +412,25 @@ def main(
     ...
 ```
 
-Singletons: `MISC_GROUP` ("Misc options" — e.g. `--help`/`--version`/`--verbose`/
-`--completions`/`--color`/`--no-color`/`--interactive`/`--no-interactive`/
-`--bug-report`), `OPTS_GROUP` ("Options", the
-default for flags), and
-`SUBCOMMANDS_GROUP` ("Subcommands"), all re-exported by `yuio.app`. `ARGS_GROUP`
-("Arguments", for positionals) exists in `yuio.cli` but is **not** re-exported by
-`yuio.app` — import it from `yuio.cli` directly if you need it.
+`collapse=True` replaces the group's individual options with a single wildcard
+entry built from their common flag prefix (`--*` when there's no shared prefix),
+keeping the group's title and help. Use it for a group with many options that
+shouldn't dominate the default listing; `--help=all` expands it.
 
-`help_group=yuio.COLLAPSE` (nested-config fields only) collapses a whole sub-config
-into one group whose title and help come from that field's own docstring (first
-paragraph → title, rest → help) — see config.md. This is distinct from
+```
+Global options:
+  --cfg-*                   These options override ones given in
+                            ./app_config.json and in environment variables.
+```
+
+Singletons, all re-exported by `yuio.app`: `MISC_GROUP` ("Misc options" — e.g.
+`--help`/`--version`/`--verbose`/`--completions`/`--color`/`--no-color`/
+`--interactive`/`--no-interactive`/`--bug-report`), `OPTS_GROUP` ("Options", the
+default for flags), and `SUBCOMMANDS_GROUP` ("Subcommands").
+
+`help_group=yuio.COLLAPSE` (nested-config fields only) is sugar for the derived
+group above with `collapse=True` — same title and help from the field's `#:`
+comment, options folded into one wildcard entry. Distinct from
 `usage=yuio.COLLAPSE`, which only shortens the usage synopsis.
 
 ## Completions (`--completions`, `yuio.complete`)
@@ -430,16 +441,13 @@ argument `uninstall`, removes) generated completion scripts for `bash`, `zsh`, `
 and `pwsh` — or all of them at once with no argument / `all`. There is no `App` setting
 to opt out of it.
 
-> XXX: by default, completers are infered from parser (which is usually inferred from type hint),
-> passing custom completer is a rare case when default completer is not useful.
-
-Attach a completer to a field either via the `field(completer=...)` shortcut, or by
-wrapping the type in `Annotated[T, yuio.parse.WithMeta(completer=...)]` — **`WithMeta`
-is defined in `yuio.parse`, not `yuio.complete`**, even though its main use is
-attaching a completer:
-
-> XXX: "even though its main use is attaching a completer" - not really, it's used to override
-> descs and other stuff as well.
+**Each field's completer is inferred from its parser**, which is itself inferred
+from the type hint — `pathlib.Path` completes files, an enum completes its
+members, `yuio.git.Ref` completes refs. Attach one explicitly only when the
+inferred completer isn't useful, via the `field(completer=...)` shortcut or by
+wrapping the type in `Annotated[T, yuio.parse.WithMeta(completer=...)]`.
+**`WithMeta` is defined in `yuio.parse`, not `yuio.complete`** (it overrides a
+parser's metadata generally — `desc` as well as `completer`):
 
 ```python
 branch: Annotated[
@@ -477,64 +485,30 @@ is the primary write API; `Completion` is the (read-only) result type you'd only
 when writing a completer that inspects previously-collected results. For CLI
 completion tied to git refs/branches/tags, see git.md (`RefCompleter`).
 
+**Gotcha:** a custom `Completer` runs by re-invoking your script with the
+`--yuio-custom-completer--` argument, which `App.run()` handles before parsing
+anything. Anything your module does at import time — connecting to a service,
+reading a large file, writing state — therefore runs on every Tab press. Keep
+module scope side-effect-free and do setup inside the command function.
+
 ## Error handling
 
-`yuio.app.AppError` subclasses `yuio.PrettyException`, which is canonical in the `yuio`
-package root (`yuio/__init__.py`), not `yuio.util`. `AppError` is for runtime/
-business-logic errors a command wants to report cleanly, without a traceback.
-`yuio.parse.ParsingError` is the counterpart for
-input errors — raise it from a custom parser/validator (`ValidatingParser._validate`,
-`Apply`, etc., see parse.md) when a *value* fails to parse or validate, rather than
-when something goes wrong at runtime:
+Raise `yuio.app.AppError` to report a runtime failure cleanly — no traceback, exit
+code 1:
 
 ```python
-class ConfigNotFoundError(yuio.app.AppError):
-    pass
-
 @yuio.app.app
 def main():
     if not path.exists():
-        raise ConfigNotFoundError("Config file `%s` does not exist", path)
+        raise yuio.app.AppError("Config file `%s` does not exist", path)
 ```
 
-**Convention: capitalize the message.** yuio's own errors read like sentences
-("Config file `%s` does not exist", "Can't parse ...") — it does **not**
-auto-capitalize, so start your own `AppError`/`ParsingError`/`PrettyException`
-messages with a capital letter.
-
-**Compose an error from a caught one by indenting it** with `yuio.string.Indent`
-(the message is a `Colorable`, so the inner exception renders under a heading):
-
-```python
-try:
-    deploy()
-except DeployError as e:
-    # 3.14+: t-string
-    raise yuio.app.AppError(t"Deployment failed:\n{yuio.string.Indent(e)}") from e
-    # any version: pass Indent(e) as a %s arg
-    raise yuio.app.AppError("Deployment failed:\n%s", yuio.string.Indent(e)) from e
-```
-
-`main.run()` exit codes: `0` on normal completion; `1` on `AppError`/`ParsingError`
-(printed via `yuio.io.failure`) or yuio's own `yuio.cli.ArgumentError` for malformed CLI
-input such as a missing required flag (printed via `yuio.io.raw`) — either way, no
-traceback; `130` on `KeyboardInterrupt`; `3` on any other exception (printed via
-`yuio.io.failure_with_tb`, with traceback). Subclass `AppError` for each distinct
-failure domain and catch the specific subclass at whatever boundary needs to react to
-it — don't rely on string matching.
+Which exception to raise, message conventions, composing errors, exit codes, and
+testing against them — errors.md.
 
 `App.is_dev_mode` (defaults to whether `"dev"` appears in `version`, override with the
 `is_dev_mode=` kwarg) enables extra internal-logging/warning visibility; it only
 matters on the root app.
-
-Separately: `yuio.io.Md` is a re-export of `yuio.string.Md` (canonical location) — see
-io-output.md for message-markup syntax.  XXX: why mention it here?
-
-**Testing note:** messages can carry `<c ...>` color tags and backtick code-spans;
-`PrettyException.__str__` (which `AppError`/`ParsingError` inherit) strips all markup
-down to plain text, so `pytest.raises(match=...)` can target the plain substring.
-Because the exact wrapping/highlighting behavior isn't a stability guarantee, keep
-`match=` patterns to short, markup-free substrings rather than whole-message regexes.
 
 ## Constants & env (`yuio`, `yuio.term`)
 

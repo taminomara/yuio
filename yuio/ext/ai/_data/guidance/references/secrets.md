@@ -15,7 +15,7 @@ only way to get the real value back, yielding the raw unmasked value
 A field/param typed `yuio.secret.SecretString` (or `SecretValue[T]` for any
 other `T`) needs **no explicit `parser=`** — `SecretValue[T]` has a
 type-hint conversion registered via `@register_type_hint_conversion`
-(parse.py:6555-6561, same decorator covered in parse.md) that derives
+(same decorator covered in parse.md) that derives
 `Secret(from_type_hint(T))` automatically:
 
 ```python
@@ -31,7 +31,7 @@ on that path (see io-interaction.md); `Secret.widget()`
 itself also returns that same masked widget, for callers that invoke it
 directly. It also rewrites any `ParsingError` raised by the inner parser to hide the
 raw value, keeping only `fallback_msg` (or a generic fallback) in the
-re-raised error (`Secret._replace_error`, `parse.py:3646-3661`) — so always
+re-raised error (`Secret._replace_error`) — so always
 pass a safe `fallback_msg` on custom parsers wrapped in `Secret`:
 
 ```python
@@ -62,9 +62,7 @@ Idiom for an env-sourced secret field: `default=None` (so it's optional),
 `default_desc` to replace the printed `None` default, and `usage=True` so
 the field stays in the `--help` usage line even when an enclosing sub-config
 sets `usage=False`/`yuio.COLLAPSE` — a field's own `usage` overrides the
-sub-config's default (`config.py:1338-1340`: `field_usage = field.usage;
-if field_usage is None: field_usage = usage`; documented at
-`config.py:919-920`; full usage-line token semantics — app-cli.md):
+sub-config's default (full usage-line token semantics — app-cli.md):
 
 ```python
 class SubConfig(yuio.config.Config):
@@ -78,9 +76,9 @@ class Config(yuio.config.Config):
 
 Renders as `[--sub-token <str>]` in the usage line — nested-config flag
 auto-prefixing (config.md) plus the metavar from
-`parser.describe_or_def()` (`cli.py:1508`; `Secret` forwards `describe()` to
-its inner parser, so `Secret(Str())` yields `<str>`) — and `Default: Read
-from TOKEN env var.` in the options listing (`cli.py:1108`).
+`parser.describe_or_def()` (`Secret` forwards `describe()` to its inner
+parser, so `Secret(Str())` yields `<str>`) — and `Default: Read from TOKEN env
+var.` in the options listing.
 
 ## See also
 

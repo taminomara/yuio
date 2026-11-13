@@ -23,20 +23,21 @@ pipeline on their annotation — you rarely call it directly.
   import yuio.parse
   Age = Annotated[int, yuio.parse.Ge(0), yuio.parse.Le(150)]  # 0 <= x <= 150
   ```
-- `yuio.parse.Gt/Ge/Lt/Le` and `LenGt/LenGe/LenLt/LenLe` are **factory
-  functions**, not classes: `Ge(0)` inside `Annotated` is a partial parser;
-  `Ge(Int(), 0)` is a full `Bound`.
-  > XXX: they're partial not because they're functions, but because you didn't give them inner parser.
-  > I.e., `List()` is also partial, while `List(Int())` is bound. Them being factory functions is just
-  > implementation detail made to avoid creating new unnecessary classes.
+- **A parser built without its inner parser is a `PartialParser`** — it only
+  becomes complete once folded onto a resolved type. `Ge(0)`, `List()`,
+  `Optional()` are partial and belong inside `Annotated`; `Ge(Int(), 0)`,
+  `List(Int())` are complete parsers usable on their own.
 - `yuio.ty` packages the common cases as ready-made aliases (`PosInt`,
   `NonEmptyStr`, `NonEmptyList`, `Pair`, `ExistingPath`, `Seconds`, ...) — use
   `count: yuio.ty.PosInt` instead of respelling the `Annotated` chain.
-- **Enum/Config behaviors are class-level magic markers read via `getattr`, not
-  constructor arguments.** `__yuio_by_name__` / `__yuio_to_dash_case__` /
-  `__yuio_doc_inline__` on an enum; `__yuio_short_help__` on a `Config`. Setting
-  a marker changes parsing **and** `to_json_schema`/`to_json_value`, so tokens
-  round-trip (full marker table — parse.md).
+- **Enum/Config behaviors are declared as class-level markers** read via
+  `getattr`: `__yuio_by_name__` / `__yuio_to_dash_case__` / `__yuio_doc_inline__`
+  on an enum, `__yuio_short_help__` on a `Config`. Each mirrors a parser
+  constructor argument (`parse.Enum(by_name=...)`, ...) that overrides it per
+  call site — declare the marker so every use of the class behaves uniformly
+  without repeating an `Annotated` chain. A marker changes parsing **and**
+  `to_json_schema`/`to_json_value`, so tokens round-trip (full marker table —
+  parse.md).
   ```python
   class LogLevel(enum.Enum):
       __yuio_by_name__ = True
@@ -44,16 +45,14 @@ pipeline on their annotation — you rarely call it directly.
       DEBUG_VERBOSE = 0
   # parses "debug-verbose" -> LogLevel.DEBUG_VERBOSE; serializes back the same
   ```
-  > XXX: All of magic params can be overridden from parser ctor. Magic is needed to avoid
-  > a bunch of annotations and to make sure all uses of the class produce uniform result.
-  > Thus, stating "...not constructor arguments" is misleading.
 
-Minimal app (positional-only params + `*args` → positional CLI args; other
-params → flags; `#:` comment or trailing string literal → field help; docstring
-→ description; help text is RST by default, Markdown via `doc_format` — docstrings.md):
+## Common patterns
 
-> XXX: need to join this block and "Common calls" into a single "common patterns",
-> plus add examples for configs (declaring, loading, merging) and docstrings.
+Shapes to reach for; full APIs via the feature guide below.
+
+**A minimal app.** Positional-only params and `*args` become positional CLI
+arguments, every other param becomes a flag, and the docstring becomes the
+command description.
 
 ```python
 import yuio.app
@@ -70,35 +69,69 @@ if __name__ == "__main__":
 `main.run()` installs yuio's IO and `logging` setup itself — `-v`/`-vv` set log
 verbosity; pass `setup_logging=False` to opt out.
 
-**Common calls** — shapes to reach for; full APIs via the feature guide below.
+**Documenting fields and params.** A preceding `#:` comment works everywhere;
+`Config` fields and enum members may use a trailing string literal instead. Text
+is RST by default (Markdown via `doc_format="md"` on the root app), written as
+capitalized sentences, with ``` ``literal`` ``` for values and `:cli:flag:` for
+cross-references — docstrings.md.
 
 ```python
-import yuio.io, yuio.string, yuio.git, yuio.app
+class ServerConfig(yuio.config.Config):
+    """Server connection settings."""
 
-# Print. Severity funcs take `<c ...>` color tags, backtick code-spans, and %-args;
-# And/Or/Plural format lists and counts lazily.
+    #: Host to bind to.
+    host: str = "localhost"
+
+    port: int = 8080
+    """Port to bind to. Must be free at startup."""
+```
+
+**Loading and merging config.** Merge lowest-priority source first; each `|=`
+overrides only the fields its right operand explicitly set.
+
+```python
+@yuio.app.app
+def main(cli_config: ServerConfig = yuio.app.field()):
+    config = ServerConfig.load_from_json_file("app.json", ignore_missing_file=True)
+    config |= ServerConfig.load_from_env(prefix="APP")
+    config |= cli_config      # CLI wins wherever the user passed a flag
+    config.post_validate()    # cross-field validation is never automatic
+```
+
+**Printing.** Severity funcs take `<c ...>` color tags, backtick code-spans, and
+`%`-args; `And`/`Or`/`Plural` format lists and counts lazily.
+
+```python
 yuio.io.info("Built <c green>%s</c> in `%s`", name, out_dir)
 yuio.io.warning("Skipped %s", yuio.string.And(missing))            # "a, b, and c"
 yuio.io.success("Ran %s", yuio.string.Plural(n, "{n} check", "{n} checks"))
+```
 
-# Progress bar / spinner (context manager; `.iter` drives the bar).
+**Progress bar / spinner** — a context manager; `.iter` drives the bar.
+
+```python
 with yuio.io.Task("Uploading") as task:
     for item in task.iter(items):
         upload(item)
+```
 
-# Fail cleanly — no traceback, exit 1; message takes tags/%-args, capitalize it.
+**Failing cleanly** — no traceback, exit 1; capitalize the message, which takes
+the same tags and `%`-args. Off the CLI-exit path, subclass `AppError`'s base
+`yuio.PrettyException` directly (errors.md).
+
+```python
 raise yuio.app.AppError("Config `%s` not found", path)
+```
 
-# Guard a clean git tree before mutating.
+**Guarding a clean git tree** before mutating it:
+
+```python
 status = yuio.git.Repo(".").status()
 if status.has_staged_changes() or status.has_unstaged_changes():
     raise yuio.app.AppError("Commit or stash your changes first")
 if op := status.get_ongoing_operation():   # rebase/merge/cherry-pick/revert/bisect
     raise yuio.app.AppError("Finish the in-progress %s first", op)
 ```
-
-For a pretty exception off the CLI-exit path, subclass `yuio.PrettyException`
-(`AppError`'s base) directly.
 
 ## What yuio does — feature guide
 
@@ -111,7 +144,7 @@ appears in **no** row may still live in its routed reference — see the Off-map
 
 | Capability | Key contents (symbols · modules) | Reference | Co-load |
 |---|---|---|---|
-| Turn a typed function into a CLI — flags, positionals, subcommands, mutually-exclusive & help groups, shell completion, exit codes | `@app`/`App`, CLI-side `field()` (flags/env/help/completer), `subcommand`/`lazy_subcommand`, `bool_option`/`count_option`/`collect_option`/`option_ctor`, `MutuallyExclusiveGroup`/`HelpGroup`, `--completions` + `yuio.complete.Completer`, `AppError`, sentinels `DISABLED`/`COLLAPSE`/`MISSING`/`POSITIONAL` (`yuio` root) · `yuio.app`/`yuio.cli`/`yuio.complete` | app-cli.md | parse.md, config.md |
+| Turn a typed function into a CLI — flags, positionals, subcommands, mutually-exclusive & help groups, shell completion, exit codes | `@app`/`App`, CLI-side `field()` (flags/env/help/completer), `subcommand`/`lazy_subcommand`, `bool_option`/`count_option`/`collect_option`/`option_ctor`, `MutuallyExclusiveGroup`/`HelpGroup`, `--completions` + `yuio.complete.Completer`, sentinels `DISABLED`/`COLLAPSE`/`MISSING`/`POSITIONAL` (`yuio` root) · `yuio.app`/`yuio.cli`/`yuio.complete` | app-cli.md | parse.md, config.md, errors.md |
 | Define typed config; load & merge from files/env/CLI; cross-field validation; JSON-Schema export | `Config`, `field`/`inline`/`positional`, `load_from_{json,yaml,toml}_file`/`load_from_env`, `update`/`\|`/`\|=`/`merge=`, nested-config prefixing, `_post_validate`/`post_validate`, `to_json_schema`/`JsonSchemaContext`, `IncludableConfig` · `yuio.config`/`yuio.json_schema` | config.md | parse.md, app-cli.md, util.md |
 | Parse & validate strings→typed values; compose parsers/validators; map type hints to parsers | catalog (`Str`/`Int`/`Enum`/`Path`/`List`/`Dict`/`Union`/…), `from_type_hint`/`register_type_hint_conversion`, bounds (`Gt`/`Ge`/`OneOf`/`Regex`/`Len*`), `Map`/`Apply`, custom `ValidatingParser`, enum markers, `WithMeta`, `yuio.ty` aliases · `yuio.parse`/`yuio.ty` | parse.md | — |
 | Accept/store/print API tokens & passwords without leaking them | `SecretValue`/`SecretString` (auto-masked, no `parser=` needed), `parse.Secret`, masked `ask` dispatch, `fallback_msg` error-scrubbing, optional-env-secret field idiom · `yuio.secret` | secrets.md | io-interaction.md, parse.md |
@@ -148,7 +181,7 @@ appears in **no** row may still live in its routed reference — see the Off-map
 | Document apps/flags/configs/fields/enums; RST-vs-Markdown syntax (`doc_format`); supported markup; how docs reach `--help` & JSON schema | `#:` comment vs trailing literal, `find_docs`, `App.doc_format`, `yuio.rst`/`yuio.md` markup matrix, capitalization convention · `yuio.util`/`yuio.app`/`yuio.rst`/`yuio.md` | docstrings.md | app-cli.md, config.md, parse.md |
 | Generate Sphinx docs; author `--help`-vs-Sphinx dual-mode docstrings | `yuio.ext.sphinx` `cli` domain, `cli:autoobject` + manual `cli:*` directives, 11 xref roles, `if-sphinx`/`if-opt-doc`/`cut-if-not-sphinx`, `__yuio_short_help__` · `yuio.ext.sphinx` | sphinx.md | config.md, parse.md |
 | Reach for a small text/dict/stream helper directly | `to_dash_case`, `dedent`, `find_docs` (`#:`/docstring extraction), `merge_dicts`/`merge_dicts_opt` (for `field(merge=)`), `commonprefix`, `ClosedIO`, `UserString` · `yuio.util` | util.md | config.md, app-cli.md |
-| Define custom exceptions that print with color + traceback | `PrettyException` (in `yuio/__init__`, **not** `yuio.util`), `<c …>`-formatted messages, `error_with_tb`/`failure_with_tb`, `Yuio*Warning` family · `yuio` root | errors.md | io-output.md |
+| Raise, print & test errors; map them to exit codes | `PrettyException` (in `yuio/__init__`, **not** `yuio.util`), `AppError`/`ParsingError`, `<c …>`-formatted messages, `error_with_tb`/`failure_with_tb`, `run()` exit-code table, `Yuio*Warning` family · `yuio` root/`yuio.app` | errors.md | io-output.md, app-cli.md |
 
 ## Canonical-location traps (re-export vs. definition)
 
@@ -161,7 +194,6 @@ re-exports it (or to no module at all). Import from the left column:
 | `make_repr_context` | a channel (`yuio.io.stderr.make_repr_context()`) | **not** in `yuio.string`; there is no module-level `yuio.io.make_repr_context` |
 | `get_term_from_stream` | `yuio.term` | **not** in `yuio.io`; first param `ostream` |
 | `WithMeta` (with `completer=`) | `yuio.parse` | **not** `yuio.complete` |
-| `ARGS_GROUP` | `yuio.cli` | **not** re-exported by `yuio.app` (the other group singletons are) |
 | `darken`/`lighten`/`match_luminosity` | `ColorValue` (`yuio.color`) | `Color` has only `lerp`; `Color.darken` → `AttributeError` |
 | `as_code(color_support)` | `Color` (`yuio.color`) | requires a `ColorSupport` arg — not zero-arg |
 | `Lightness`, `TerminalPalette`, `query_terminal_palette` | `yuio.term` | **not** `yuio.theme`/`yuio.color` |

@@ -102,8 +102,12 @@ ask[T](msg: LiteralString, /, *args,
   offers it too. `default_interactive` overrides what the prompt offers and
   `enter` accepts. It is never used in a non-interactive run, so a call with
   only `default_interactive` still raises `UserIoError` there.
-- `default_interactive=None` on a non-`Optional` parser auto-wraps it in
-  `yuio.parse.Optional` so an empty answer is accepted.
+- **An empty answer always means "use the default"** — whenever the prompt
+  offers a default, `ask` returns it without calling the parser. With no
+  default, an empty answer re-prompts. An offered `None` default additionally
+  auto-wraps a non-`Optional` parser in `yuio.parse.Optional`, which only
+  changes how the prompt describes itself; it isn't what makes the empty
+  answer work.
 
 ```python
 import enum
@@ -126,9 +130,8 @@ This table applies only when the terminal the prompt reads from can run widgets
 — ANSI color support and a real TTY
 (`yuio.term.InteractiveTerm.can_run_widgets`). Otherwise `ask` takes
 the raw-input branch: it never calls `parser.widget()`, shows no widget at all,
-reads a line (via `_getpass` instead of `_read` for secret parsers) and then
-calls `parser.parse(answer)`. For a fixed-choice parser, the plain prompt lists
-every accepted value.
+reads a line (masked for secret parsers) and then calls `parser.parse(answer)`.
+For a fixed-choice parser, the plain prompt lists every accepted value.
 
 When widgets can run, `ask` never inspects the answer type itself: it checks
 `parser.is_secret()` first, then for non-secret parsers calls

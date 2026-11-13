@@ -3,9 +3,7 @@
 Base class `yuio.config.Config`. Fields come from class annotations, dataclass-style,
 but with `dataclass_transform` semantics tuned for config loading. `field()`, `inline()`,
 the `*_option()` factories, `OptionCtor`, `OptionSettings` are all canonical in
-`yuio.config` — `yuio.app` only re-exports them. (`positional()` and `field(flags=
-yuio.POSITIONAL)` are pending-deprecation — prefer positional-only function
-arguments instead.) Full `field()` parameter
+`yuio.config` — `yuio.app` only re-exports them. Full `field()` parameter
 list (CLI-facing: `flags`, `completer`, `mutex_group`, `help`, ...) is in
 `app-cli.md`; this file covers only the params that matter for loading,
 merging, nesting, and schema generation: `default`, `parser`, `env`, `flags`, `merge`.
@@ -48,15 +46,18 @@ c1.plugins.append("x")
 c2.plugins  # ["x"] -- mutated for every instance that hasn't overridden it
 ```
 
-Fix: seed fresh values explicitly per instance (e.g. via a factory classmethod like
-`cls(plugins=[])`) rather than relying on the shared class-level default.
+**Seeding a fresh value per instance (`MyConfig(plugins=[])`) fixes the sharing
+but breaks merging**, because an explicitly-set field always wins over the left
+operand — a seeded empty list clobbers rather than falls back:
 
-> XXX: this method interferes with composing configs. If default value is seeded,
-> it will behave like an explicitly given value, thus overriding left config's value:
-> `(MyConfig(plugins=['x']) | MyConfig()).plugins == ['x']`,
-> `(MyConfig(plugins=['x']) | MyConfig(plugins=[])).plugins == []`.
-> At the moment, there's no graceful workaround. Wither treat configs as read-only,
-> or use `None` as default.
+```python
+(MyConfig(plugins=["x"]) | MyConfig()).plugins             # ["x"]
+(MyConfig(plugins=["x"]) | MyConfig(plugins=[])).plugins   # []  -- seed wins
+```
+
+There's no way to have both. Either treat configs as read-only (never mutate a
+field in place, so sharing is harmless), or type the field `list[str] | None`
+with `default=None` and materialize the list after loading.
 
 `Config(cfg1, cfg2, ..., field1=value1, ...)` applies each positional arg (another
 `Config` of a compatible class, or a `dict[str, Any]`) via `update()` in order, then
@@ -80,6 +81,11 @@ itself takes a `dict[str, object]` of type-rich values, e.g. straight from `yaml
 `json.loads` — not raw strings; the three other file loaders (json/yaml/toml) just
 read+parse the file text into that same shape first).
 
+**Underscore-prefixed annotations are not fields.** They're skipped entirely — no
+flag, no env var, no loading, no constructor keyword — so use them for
+implementation state only. Assigning `field()` to a private name raises
+`TypeError` ("fields can't be private").
+
 ## Loading
 
 ```python
@@ -101,19 +107,14 @@ def load_from_parsed_file(cls, parsed: dict[str, object], /, *,
                            path: str | pathlib.Path | None = None) -> Self: ...
 ```
 
-`path` is the positional-only first argument of the three file loaders (`parsed` is
-likewise positional-only in `load_from_parsed_file`, which takes no `path` first arg).
-`ignore_unknown_fields` is keyword-only on all four; `ignore_missing_file` is
-keyword-only and exists only on the three file loaders (not on `load_from_parsed_file`);
-`load_from_parsed_file` has its own keyword-only `path=`, used only for error reporting.
 `ignore_missing_file=True` returns `cls()` (all-defaults) instead of raising when the
-file is absent — for optional home-directory configs. `load_from_yaml_file` raises
+file is absent — for optional home-directory configs. `load_from_parsed_file`'s `path=`
+is used only for error reporting. `load_from_yaml_file` raises
 `ImportError` if PyYAML isn't installed; `load_from_toml_file` tries `toml` then falls
 back to stdlib `tomllib`, raising `ImportError` if neither is present. A `"$schema"` key
 is always silently ignored on load (even without `ignore_unknown_fields`), at any
-nesting level — the check lives in the recursive parsed-file loader, re-entered for
-every nested config (`config.py:1682`) — safe to keep in config files (top-level or on
-any subconfig object) for IDE schema association.
+nesting level — safe to keep in config files (top-level or on any subconfig object) for
+IDE schema association.
 
 `load_from_env(prefix="APP")` reads `APP_<FIELD>` for each field (uppercased field
 name, or the field's own `env=` override); for a nested config field, its own `env`
@@ -172,19 +173,37 @@ config = MyConfig(plugins=["markdown", "rst"])  # seeds __dict__, not just class
 config.update(MyConfig.load_from_toml_file(path))  # now concatenates
 ```
 
+Seed only the accumulator you merge *into*. Seeding a config that later appears on
+the right of a merge makes its value explicit, so it overrides instead of
+contributing (see the mutable-default caveat above).
+
 For dict-typed fields, `yuio.util.merge_dicts(merge_values)` / `merge_dicts_opt(...)`
 are aliased into `yuio.config` and build a ready-made `merge=`; both handle `None`
 operands at runtime — use `merge_dicts_opt` when the field is typed `dict[...] |
-None` so the callable's type signature matches:
+None` so the callable's type signature matches. The result carries keys from both
+sides, calling `merge_values` only for keys present in both.
+
+**Adopter pattern — a replacing field paired with an accumulating one.** A plain
+field always overrides, which forces a downstream layer to restate the whole
+collection just to add one entry. Ship a second `extra_*` field carrying a
+`merge=` callback so layers accumulate:
 
 ```python
-extra_hosts: dict[str, set[str]] = yuio.config.field(
-    default={}, merge=yuio.config.merge_dicts(lambda l, r: l | r),
-)
+class MyConfig(yuio.config.Config):
+    #: Hosts per environment. A later layer replaces this wholesale.
+    hosts: dict[str, set[str]] = yuio.config.field(default={})
+
+    #: Hosts to add on top of ``hosts``. Every layer contributes.
+    extra_hosts: dict[str, set[str]] = yuio.config.field(
+        default={}, merge=yuio.config.merge_dicts(lambda l, r: l | r),
+    )
+
+base = MyConfig(hosts={"prod": {"a"}}, extra_hosts={"prod": {"b"}})
+base |= MyConfig.load_from_toml_file(path)  # extra_hosts unions, hosts replaces
 ```
 
-This is the adopter pattern for `extra_X` fields that should *add* entries rather than
-replace the whole collection when a user config layers on top of a base one.
+Resolve the pair where you consume it (`hosts | extra_hosts`), not in the config
+class.
 
 ## Nested configs
 
@@ -316,25 +335,23 @@ class AppConfig(yuio.config.IncludableConfig):
     host: str = "localhost"
     port: int = 8080
 
-# prod.json: {"host": "prod-host"}
-# config.json: {"include": "prod.json", "host": "my-host", "port": 9090}
-config = AppConfig.load_with_includes("config.json")
+# base.json: {"host": "base-host", "port": 8080}
+# prod.json: {"include": "base.json", "host": "prod-host"}
+config = AppConfig.load_with_includes("prod.json")
 ```
 
-Resolution is depth-first: each include's own includes are resolved first, then the
-fully-resolved include is merged **into** the including file via `Config.update` —
-**includes layer on top of the file that includes them, the opposite of "fall back
-to."** In the example above, `config.host` ends up `"prod-host"`: the include sets
-`host` explicitly, so it overrides the including file's own `"my-host"`, not the other
-way around; `config.port` stays `9090` because `prod.json` never mentions `port`, so
-there's nothing for the include to overwrite (same "only-explicit-fields" rule as plain
-`update()`). Among multiple includes, list order is merge order and **the last include
-wins** for scalar fields; for fields with a custom `merge=`, the callback fires once
-per include in list order (so a list-concatenating field picks up contributions from
-every include, in order). Paths in `include` resolve relative to the directory of the
-file that declares them, not the root file, so includes can be relocated into
-subdirectories without breaking references. The same file reached through multiple
-chains is loaded and merged once per chain.
+Resolution is depth-first: each include's own includes are resolved first, then all
+includes are merged in list order and **the including file is applied last, so it
+overrides what it includes** — includes are the base you fall back to. Above,
+`config.host` is `"prod-host"` (prod.json wins) and `config.port` is `8080` (only
+base.json sets it — same "only-explicit-fields" rule as plain `update()`). Among
+multiple includes, list order is merge order and **the last include wins** for scalar
+fields; for fields with a custom `merge=`, the callback fires once per include in list
+order and once more for the including file's own value (so a list-concatenating field
+collects every include's contribution, then the includer's). Paths in `include` resolve
+relative to the directory of the file that declares them, not the root file, so
+includes can be relocated into subdirectories without breaking references. The same
+file reached through multiple chains is loaded and merged once per chain.
 
 **`post_validate()` is not called automatically after include resolution** — call
 `cfg.post_validate()` yourself once loading is complete.

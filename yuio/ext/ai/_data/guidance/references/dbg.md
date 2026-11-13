@@ -76,6 +76,12 @@ if __name__ == "__main__":
     main.run()
 ```
 
+**Escape hatch for an app shipped with `bug_report=False`:** `App.run()` handles
+the undocumented `--yuio-bug-report--` argument before parsing anything else, so
+it prints the report regardless of the `bug_report` setting. Use it to get a
+report out of an already-released build; `--bug-report` remains the flag to
+document for users.
+
 ## See also
 
 - `@yuio.app.app(...)` params and app wiring — app-cli.md.
