@@ -279,6 +279,8 @@ Error at config.yaml, in key.subkey:
   Expected int or something, found 'value'
 ```
 
+In fact, what if we add a proper class for an issue, its notes, code listing, etc., that renders similar to rustc errors?
+
 ### SMELL-A18: widget color paths are chosen by the caller or dropped outright
 
 Two places work around the theme's path model instead of using it; both want a re-evaluation of how color paths compose before they get a real fix.
@@ -286,4 +288,66 @@ Two places work around the theme's path model instead of using it; both want a r
 - **Location:** `yuio/widget.py:1820` — the inline help bar renders a `yuio.desc.Desc` node as plain text under `menu/text/help_info:help`. The node's own `hl/value:sh-usage` and `hl/punct:sh-usage` colors are the full-strength highlighting colors, far too loud for a muted one-line bar, and there is no way to ask for "this node, but in the bar's palette". The `F1` menu keeps the node's colors.
 - **Location:** `yuio/widget.py:2618` and `yuio/widget.py:2677` — `Line` and `Text` take `decoration_color_path` because the widget cannot derive the decoration's color from `decoration_path`; `yuio/io.py:1815` and `yuio/io.py:1823` pass `menu/decoration:question` and `menu/decoration:question/error` by hand. `Input` instead hardcodes `menu/decoration:input` at `yuio/widget.py:3392`, so the two widgets disagree on who picks the color.
 - **Expected:** a theme-level answer, such as a context that re-roots `hl/*` paths under the bar's base, or a decoration-to-color mapping, so neither the stripping nor the second parameter is needed.
-- **Impact:** none for the defaults; a theme that styles `hl/value` or `menu/decoration` differently from the question's decoration has to know these two spots exist.
+- **Impact:** none for the defaults; a theme that styles `hl/value` or `menu/decoration` differently from the question's decoration has to know these two spots exist
+
+### Report-19
+
+Two candidates for your yuio feature requests, besides the colour-tag wrapping:
+- Trailing space: a wrapped And/Or list can leave a trailing space at the end of a line. It's visible above after "use promql, ".
+- Punctuation after a code span: it can start a wrapped line. That's why the refusals avoid it.
+- `<c path>` wraps, and paths wrap badly
+
+Completion generation failed with directory for .zprofile missing. Also, other tools write completions to .local/share/zsh/site-functions/
+
+### FEATURE-A20:
+
+Better API for Enum/Literal/OneOf parsers: support option help, comments, etc.
+
+### FEATURE-A21:
+
+Discover docs from base classes, for inherited fields and enum options.
+
+### FEATURE-A22:
+
+Config that tracks where each option came from: file, possibly position. Support this for configs that can do imports as well.
+
+### FEATURE-A23:
+
+Better or more widgets: non-inline help for options, custom options, choice that only shows selected options and has "add" and "add custom" commands.
+
+### FEATURE-A24:
+
+An option to select custom widget for `ask`.
+
+### ISSUE-25:
+
+`--interactive` clashes with existing CLI options, and isn't really needed. Remove it, users can disable interactivity themselves.
+
+### FEATURE-26:
+
+Support scenarios for flags like `--yes`, which switch default non-interactive answers from `False` to `True`. This is distinct
+from non-interactive mode, although most CLIs will chose to disable interactivity when `--yes` is given.
+
+### BUG-27
+
+`TERM=dumb` should be dumb even when `COLORTERM` is set.
+
+### FEATURE-28:
+
+Support explanation text under `ask`.
+
+### FEATURE-29:
+
+Ask allows gracefully quetting on `esc`. This should not interfere with widget's own `esc` binding, so a widget should be able to swallow events.
+
+### FEATURE-30:
+
+Async(-ish) widgets: redraw widget every `_update_rate_us` even if there are no events; allow computing complletions asynchronously.
+
+### BUG-31
+
+Timedelta parser parses `5:00` as 5 hours, not 5 minuts. Also, negative timedeltas parse and render hella confusing: -1d 05:00:00 is `timedelta(days=-5, hours=5)`, not `-timedelta(days=5, hours=5)`. And I'm not sure how it should work.
+
+### FEATURE-32:
+
+Add description for suffixed timedelta form: `5m`, `1d`, `3s`.

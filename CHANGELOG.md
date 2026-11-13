@@ -269,8 +269,8 @@ and run `poe lint` to replace:
   and `msg/text/details:question`, plus the `regular` style that cancels
   inherited font styles. `wait_for_user` is decorated in a widget too.
 - ✨ `yuio.widget.Text` and `yuio.widget.Line` take `decoration_path` and
-  `decoration_color_path`: the decoration goes before the text and wrapped
-  lines are indented by its width.
+  `decoration_color_path`: the decoration goes before the text and wrapped lines
+  are indented by its width.
 - 🔧 A list bound to a fixed length, such as
   `LenBound(List(Int()), lower_inclusive=3, upper_inclusive=3)`, shows
   `<int> <int> <int>` in help instead of three copies of `<int>[ ...]`.

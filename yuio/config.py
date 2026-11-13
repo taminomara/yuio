@@ -1864,8 +1864,6 @@ class Config:
 
         """
 
-        pass
-
     @classmethod
     def __to_json_schema(
         cls, ctx: yuio.json_schema.JsonSchemaContext

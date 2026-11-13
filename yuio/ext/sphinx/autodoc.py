@@ -32,6 +32,7 @@ import yuio.config
 import yuio.json_schema
 import yuio.string
 import yuio.util
+from yuio import _typing_ext as _tx
 from yuio.doc import _cmd2cfg_part
 from yuio.ext.sphinx.domain import (
     CfgPath,
@@ -362,7 +363,7 @@ class AutodocUtilsMixin(CliContextManagerMixin):
             _logger.warning(
                 "can't document python object %s: object of type %s is not supported",
                 obj_full_path(obj),
-                _t.type_repr(type(obj)),
+                _tx.type_repr(type(obj)),
                 location=self.get_source_info(),
             )
             return []
@@ -858,7 +859,7 @@ class AutodocAppObject(AutodocObject[AppWrapper], CmdObject):
                 "failed to get option %s from app %s: expected a field, got %s",
                 path,
                 obj_full_path(self.obj),
-                _t.type_repr(type(field)),
+                _tx.type_repr(type(field)),
                 location=self.get_source_info(),
             )
             return []
@@ -1356,7 +1357,7 @@ class AutodocDirective(AutodocUtilsMixin):
         if path_start == len(objects):
             raise self.error(
                 f"can't document object {obj_full_path(objects[-1])}: "
-                f"unsupported type {_t.type_repr(type(objects[-1]))}"
+                f"unsupported type {_tx.type_repr(type(objects[-1]))}"
             )
 
         parents = objects[path_start:-1]

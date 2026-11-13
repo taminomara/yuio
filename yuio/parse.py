@@ -1091,7 +1091,7 @@ class Parser(PartialParser, _t.Generic[T_co]):
         Check whether the parser can handle a particular value in its
         :meth:`~Parser.describe_value` and other methods.
 
-        This function is used to raise :class:`TypeError`\\ s in function that accept
+        This method is used to raise :class:`TypeError`\\ s in functions that accept
         unknown values. Parsers like :class:`Union` rely on :class:`TypeError`\\ s
         to dispatch values to correct sub-parsers.
 
@@ -1104,18 +1104,15 @@ class Parser(PartialParser, _t.Generic[T_co]):
             This also means that validating and mapping parsers
             can always return :data:`True`.
 
-        A method that receives a value of unknown type checks it like this::
-
-            if not self.check_type(value):
-                raise self._type_error(value)
-
-        Spelled this way, type checkers narrow the type of `value`, and the check
-        still runs under ``python -O``.
-
         :param value:
             value that needs a type check.
         :returns:
             :data:`True` if the value matches the type of this parser.
+        :example:
+            ::
+
+                if not self.check_type(value):
+                    raise self._type_error(value)
 
         """
 
@@ -1123,8 +1120,7 @@ class Parser(PartialParser, _t.Generic[T_co]):
 
     def _type_error(self, value: object, /) -> TypeError:
         """
-        Make the :class:`TypeError` to raise when :meth:`~Parser.check_type`
-        rejects a value. Subclasses use it in their own type checks.
+        Make a :class:`TypeError` that can be raised from :meth:`~Parser.check_type`.
 
         """
 
@@ -2698,7 +2694,7 @@ class Literal(_EnumBase[L, tuple[L, ...]], _t.Generic[L]):
             if not isinstance(value, (int, str, bool)):
                 raise TypeError(
                     f"literal parser doesn't support literals "
-                    f"of type {_t.type_repr(type(value))}: {orig_value!r}"
+                    f"of type {_tx.type_repr(type(value))}: {orig_value!r}"
                 )
         super().__init__(
             literal_values,
@@ -5588,12 +5584,8 @@ class WithMeta(MappingParser[T, T], _t.Generic[T]):
     :param inner:
         inner parser.
     :param desc:
-        description override, a string or a :mod:`yuio.desc` node. It will be
-        used in CLI, widgets, and completers to describe expected value. It replaces the inner description
-        everywhere, including a plain prompt over a fixed set of values; to show
-        the values there, name them in `desc` or pass ``input_description=``.
-        A selection widget still lists its options because it builds them
-        from :meth:`~Parser.options`.
+        description override. It will be used in CLI, widgets,
+        and completers to describe expected value.
     :param completer:
         completer override. Pass :data:`None` to disable completion.
 

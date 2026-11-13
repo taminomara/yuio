@@ -1720,7 +1720,6 @@ else:
 
 @dataclass(frozen=True)
 class _QuestionBlock:
-    # What a prompt shows above the input, in either mode.
     question: yuio.string.ColorizedString
     needs_colon: bool
     details: yuio.string.ColorizedString | None
@@ -2156,12 +2155,7 @@ class _Ask:
         to ask.
     :param input_description:
         description of the expected input, like ``"yes/no"`` for boolean
-        inputs. If not given, the parser describes itself; such a hint is
-        omitted when the parser's description is discardable. In the widget's
-        help bar, it is cut by whole values to the room left beside the other
-        entries, and the :kbd:`F1` menu shows it whole. At a plain line prompt,
-        a hint that doesn't fit on the question line goes under it, a set of
-        values one per line.
+        inputs.
     :param default_description:
         description of the `default_interactive` value.
     :param details:
