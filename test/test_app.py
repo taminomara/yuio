@@ -1688,7 +1688,7 @@ class _DescribeHelpConfig(yuio.config.Config):
         "region-00"
     )
     tags: Annotated[set[str], yuio.parse.Set(delimiter=",")] = set()
-    token: yuio.secret.SecretString = yuio.secret.SecretString("")
+    token: yuio.secret.SecretString = yuio.secret.SecretValue("")
 
 
 class TestShortHelp:

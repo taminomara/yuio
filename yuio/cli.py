@@ -522,7 +522,7 @@ class ArgumentError(yuio.PrettyException, ValueError):
         )
 
         msg = []
-        args = []
+        args: list[object] = []
         sep = False
 
         if self.flag and self.flag.value:
@@ -547,7 +547,7 @@ class ArgumentError(yuio.PrettyException, ValueError):
             if sep:
                 msg.append(", ")
             msg.append("in <c msg/text:code/sh-usage hl/flag:sh-usage>%s</c>")
-            args.append(yuio.parse._PathRenderer(self.path))  # pyrefly: ignore[bad-argument-type]
+            args.append(yuio.parse._PathRenderer(self.path))
 
         if sep:
             msg.insert(0, "Error ")
