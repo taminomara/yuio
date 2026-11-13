@@ -1,30 +1,30 @@
-# CLAUDE.md
+# Yuio for AI
 
-Guidance for AI agents working in this repository.
+Yuio is a dependency-free Python toolkit for CLIs, config loading, type-driven parsing/validation, terminal IO (color, progress tasks, prompts, widgets, subprocess, git), and humanized output. It aims to simplify development of development tools, CI and DevOps scripts.
 
 ## Project Discovery
 
 - Default branch: `main`
-- Docs: `docs/source` (Sphinx + furo; `by_example/`, `cookbook/`, `main_api/`, `internals/`)
+- Docs: `docs/source` (humans), `yuio/ext/ai/_data/guidance/index.md` (ai: overview, references, examples)
 - Contributing: `CONTRIBUTING.md` (setup, tasks, full-suite requirements)
-- ADRs: none tracked
 - Layout:
-  - `yuio/` — package source; ~23 modules incl. `app`, `cli`, `config`, `io`, `parse`, `theme`, `widget`, `term`, `color`, `md`, `rst`, `hl`, `doc`, `exec`, `git`, `complete`
-  - `yuio/ext/sphinx/` — bundled Sphinx extension; `yuio/_complete/` — generated bash/zsh/fish/PowerShell completion scripts
+  - `yuio/` — package source
+  - `yuio/ext/` — bundled extensions that require additional dependencies
   - `test/` — pytest suite (`test_*.py` per module); `test/regression_data/` golden files; `test/test_deps/` uv-workspace test-helper packages (`dbg_dep`, `dbg_hooks`)
   - `examples/` — runnable example scripts
   - `scripts/` — dev scripts (`check_file_headers`, `update_dist`)
 - Language: Python `>=3.10` (tested 3.10–3.14; tooling/docs groups need 3.14, dev needs 3.13+)
 - Package manager: uv (uv workspace; `uv.lock`)
-- Runtime deps: `typing-extensions` only (minimal footprint)
+- Runtime deps: `typing-extensions` only, with bundled fallback if not available (minimal footprint)
 - Frameworks/tooling: pytest (+ pytest-cov, pytest-regressions, sybil), Sphinx, pyright (strict) / ty / pyrefly, ruff, poethepoet (task runner), tox + tox-uv, prek (pre-commit)
-- Install: `uv tool install poethepoet` (poe/tox manage the uv envs)
-- Test: `poe test` (Python 3.14) · `poe test-all` (all versions) · `poe test-extra` (incl. slow)
-- Lint: `poe lint` (prek → ruff check/format + file-header check)
-- Type-check: `tox -e type-pyright` (pyright, strict) · `tox -e type-ty` · `tox -e type-pyrefly`
-- Docs: `poe doc` (build) · `poe doc-watch` (autobuild)
-- Build: `uv build`
-- CI: `poe ci`
+- Commands:
+  - Install: `uv sync && uv tool install poethepoet` (poe/tox manage the uv envs)
+  - Test: `poe test` (Python 3.14) · `poe test-all` (all versions) · `poe test-extra` (incl. slow)
+  - Lint: `poe lint` (prek → ruff check/format + file-header check)
+  - Type-check: `tox -e type-pyright` (pyright, strict) · `tox -e type-ty` · `tox -e type-pyrefly`
+  - Docs: `poe doc` (build) · `poe doc-watch` (autobuild)
+  - Build: `uv build`
+  - CI: `poe ci`
 
 ## Comment etiquette
 
