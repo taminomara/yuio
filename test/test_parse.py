@@ -3989,3 +3989,91 @@ def test_the_input_widget_help_holds_the_description_node():
     node = yuio.parse.Int().describe()
     widget = yuio.parse.Int().widget(yuio.MISSING, node, None)
     assert widget.help_data.groups["Input Format"] == [([], node)]
+
+
+class TestTypeAliasType:
+    def test_a_plain_alias_converts_to_its_value(self):
+        alias = _t.TypeAliasType("Count", int)
+        parser = yuio.parse.from_type_hint(alias)
+        assert isinstance(parser, yuio.parse.Int)
+
+    def test_a_parametrized_alias_substitutes_its_arguments(self):
+        A = _t.TypeVar("A")
+        alias = _t.TypeAliasType("Pair", tuple[A, A], type_params=(A,))
+        assert repr(yuio.parse.from_type_hint(alias[int])) == "Tuple(Int, Int)"
+
+    def test_substitution_follows_the_alias_parameter_order(self):
+        A = _t.TypeVar("A")
+        B = _t.TypeVar("B")
+        alias = _t.TypeAliasType("Swapped", tuple[B, A], type_params=(A, B))
+        assert repr(yuio.parse.from_type_hint(alias[int, str])) == "Tuple(Str, Int)"
+
+    def test_an_alias_of_a_bare_parameter_converts_to_the_argument(self):
+        A = _t.TypeVar("A")
+        alias = _t.TypeAliasType("Id", A, type_params=(A,))
+        assert isinstance(yuio.parse.from_type_hint(alias[int]), yuio.parse.Int)
+
+    def test_an_alias_nested_in_an_alias_is_substituted_too(self):
+        A = _t.TypeVar("A")
+        pair = _t.TypeAliasType("Pair", tuple[A, A], type_params=(A,))
+        nested = _t.TypeAliasType("Nested", list[pair[A]], type_params=(A,))
+        assert repr(yuio.parse.from_type_hint(nested[int])) == "List(Tuple(Int, Int))"
+
+
+class TestRegisterTypeHintConversionFor:
+    @pytest.fixture(autouse=True)
+    def isolated_registry(self, monkeypatch: pytest.MonkeyPatch):
+        monkeypatch.setattr(
+            yuio.parse,
+            "_FROM_TYPE_HINT_CALLBACKS",
+            list(yuio.parse._FROM_TYPE_HINT_CALLBACKS),
+        )
+
+    def test_a_registered_class_converts_through_its_callback(self):
+        class Foo: ...
+
+        marker = yuio.parse.Str()
+        yuio.parse.register_type_hint_conversion_for(Foo, lambda *_: marker)
+        assert yuio.parse.from_type_hint(Foo) is marker
+
+    def test_a_registered_generic_class_receives_its_arguments(self):
+        T = _t.TypeVar("T")
+
+        class Box(_t.Generic[T]): ...
+
+        seen: list[tuple[object, tuple[object, ...]]] = []
+
+        def cb(ty, origin, args):
+            seen.append((origin, args))
+            return yuio.parse.Str()
+
+        yuio.parse.register_type_hint_conversion_for(Box, cb)
+        yuio.parse.from_type_hint(Box[int])
+        assert seen == [(Box, (int,))]
+
+    def test_an_unrelated_type_does_not_reach_the_callback(self):
+        class Foo: ...
+
+        yuio.parse.register_type_hint_conversion_for(Foo, lambda *_: yuio.parse.Str())
+        assert isinstance(yuio.parse.from_type_hint(int), yuio.parse.Int)
+
+    def test_uses_delim_lets_the_callback_pick_nested_delimiters(self):
+        T = _t.TypeVar("T")
+
+        class Bag(_t.Generic[T]): ...
+
+        seen: list[str | None] = []
+
+        def cb(ty, origin, args):
+            seen.append(yuio.parse.suggest_delim_for_type_hint_conversion())
+            return yuio.parse.from_type_hint(args[0])
+
+        yuio.parse.register_type_hint_conversion_for(Bag, cb, uses_delim=True)
+        yuio.parse.from_type_hint(Bag[Bag[int]])
+        assert seen == [None, ","]
+
+    def test_a_converter_registered_for_an_alias_wins_over_unwrapping(self):
+        alias = _t.TypeAliasType("UserId", int)
+        marker = yuio.parse.Str()
+        yuio.parse.register_type_hint_conversion_for(alias, lambda *_: marker)
+        assert yuio.parse.from_type_hint(alias) is marker

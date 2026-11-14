@@ -431,6 +431,11 @@ parsers from type hints:
 
 .. autofunction:: register_type_hint_conversion(cb: Cb) -> Cb
 
+For a converter that handles a single type, :func:`register_type_hint_conversion_for`
+does the matching:
+
+.. autofunction:: register_type_hint_conversion_for
+
 When implementing a callback, you might need to specify a delimiter
 for a collection parser. Use :func:`suggest_delim_for_type_hint_conversion`:
 
@@ -559,6 +564,7 @@ __all__ = [
     "WrappingParser",
     "from_type_hint",
     "register_type_hint_conversion",
+    "register_type_hint_conversion_for",
     "suggest_delim_for_type_hint_conversion",
 ]
 
@@ -6272,6 +6278,14 @@ def _from_type_hint(ty: _t.Any, /) -> Parser[object]:
             _FROM_TYPE_HINT_DEPTH.uses_delim = prev_uses_delim
             _FROM_TYPE_HINT_DEPTH.depth -= uses_delim
 
+    # An alias with no converter of its own falls back to what it names.
+    # The subscripted form goes first: before 3.12 it is a `GenericAlias` that
+    # answers `isinstance` and `__value__` for the alias it wraps.
+    if _tx.is_type_alias(origin):
+        return from_type_hint(_tx.substitute_type_alias(origin, args))
+    if _tx.is_type_alias(ty):
+        return from_type_hint(ty.__value__)
+
     if _tx.is_union(origin):
         if is_optional := (type(None) in args):
             args = list(args)
@@ -6367,6 +6381,65 @@ def register_type_hint_conversion(
         return cb
 
     return registrar(cb) if cb is not None else registrar
+
+
+def register_type_hint_conversion_for(
+    ty: _t.Any,
+    cb: _FromTypeHintCallback,
+    /,
+    *,
+    uses_delim: bool = False,
+) -> _FromTypeHintCallback:
+    """
+    Register a converter for a single type.
+
+    The callback receives the same arguments as in
+    :func:`register_type_hint_conversion`, but it is only called when the type hint
+    is `ty` itself or `ty` with type arguments, that is, when either the hint
+    or its origin is `ty`.
+
+    :param ty:
+        type or type alias to convert.
+    :param cb:
+        a function that builds a parser from the type hint.
+    :param uses_delim:
+        indicates that callback will use
+        :func:`suggest_delim_for_type_hint_conversion`.
+    :example:
+        .. invisible-code-block: python
+
+            class MyType: ...
+            class MyTypeParser(ValueParser[MyType]):
+                def __init__(self): super().__init__(MyType)
+                def parse_with_ctx(self, ctx: StrParsingContext, /): ...
+                def parse_config_with_ctx(self, value, /): ...
+                def to_json_schema(self, ctx, /): ...
+                def to_json_value(self, value, /): ...
+
+        .. code-block:: python
+
+            register_type_hint_conversion_for(
+                MyType, lambda ty, origin, args: MyTypeParser()
+            )
+
+        ::
+
+            >>> from_type_hint(MyType)
+            MyTypeParser
+
+        .. invisible-code-block: python
+
+            del _FROM_TYPE_HINT_CALLBACKS[-1]
+
+    """
+
+    def converter(hint: _t.Any, origin: _t.Any, args: tuple[_t.Any, ...]):
+        if hint is ty or origin is ty:
+            return cb(hint, origin, args)
+        return None
+
+    register_type_hint_conversion(converter, uses_delim=uses_delim)
+    return cb
 
 
 def suggest_delim_for_type_hint_conversion() -> str | None:

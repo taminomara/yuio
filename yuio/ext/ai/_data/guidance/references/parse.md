@@ -185,6 +185,15 @@ def my_collection_conversion(ty, origin, args):
     return None
 ```
 
+`register_type_hint_conversion_for(ty, cb, *, uses_delim=False)` registers the
+same kind of callback for one type: `cb` runs only when the hint is `ty` itself
+or `ty[...]` (its origin is `ty`), so no `is` check is needed inside it.
+
+PEP 695 aliases (`type UserId = int`, `type Pair[A] = tuple[A, A]`) are offered
+to the registered converters first — a converter registered for `UserId` wins —
+and otherwise fall back to the aliased value with type arguments substituted:
+`Pair[int]` derives `Tuple(Int, Int)`.
+
 ## Pitfalls
 
 - **`Union` order matters — put unfailing parsers (`Str()`) last.** Parsers

@@ -14,6 +14,7 @@ import abc as _abc
 import re as _re
 import types as _types
 
+import typing as _typing
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -24,6 +25,40 @@ else:
 
 def is_union(origin):
     return origin is _t.Union or origin is _types.UnionType
+
+
+# `typing_extensions` ships its own `TypeAliasType` on 3.12 and 3.13,
+# while the `type` statement creates the `typing` one.
+_TYPE_ALIAS_TYPES = tuple(
+    {
+        cls
+        for cls in (
+            getattr(_typing, "TypeAliasType", None),
+            getattr(_t, "TypeAliasType", None),
+        )
+        if cls is not None
+    }
+)
+
+
+def is_type_alias(ty):
+    return isinstance(ty, _TYPE_ALIAS_TYPES)
+
+
+def substitute_type_alias(alias, args):
+    # The aliased value with `alias[args]` filled into its type parameters.
+    params = alias.__type_params__
+    if len(args) != len(params):
+        raise TypeError(
+            f"{alias.__name__} takes {len(params)} type arguments, got {len(args)}"
+        )
+    value = alias.__value__
+    mapping = dict(zip(params, args))
+    if isinstance(value, _typing.TypeVar):
+        return mapping[value]
+    if value_params := getattr(value, "__parameters__", ()):
+        return value[tuple(mapping[param] for param in value_params)]
+    return value
 
 
 if TYPE_CHECKING:
