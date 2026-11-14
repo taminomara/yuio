@@ -871,6 +871,8 @@ def _detect_color_support_from_env() -> ColorSupport:
         return detect_ci_color_support()
     elif os.name == "nt":
         return ColorSupport.NONE
+    elif term == "dumb":
+        return ColorSupport.NONE
     elif colorterm in ("truecolor", "24bit") or term in (
         "xterm-kitty",
         "xterm-ghostty",

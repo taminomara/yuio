@@ -327,6 +327,18 @@ class TestTermSplit:
         ({"TERM": "xterm"}, "posix", False, yuio.color.ColorSupport.ANSI),
         ({"TERM": "vt100-color"}, "posix", False, yuio.color.ColorSupport.ANSI),
         ({"TERM": "unknown"}, "posix", False, yuio.color.ColorSupport.NONE),
+        (
+            {"TERM": "dumb", "COLORTERM": "truecolor"},
+            "posix",
+            False,
+            yuio.color.ColorSupport.NONE,
+        ),
+        (
+            {"TERM": "dumb", "COLORTERM": "yes"},
+            "posix",
+            False,
+            yuio.color.ColorSupport.NONE,
+        ),
         ({}, "posix", False, yuio.color.ColorSupport.NONE),
     ],
 )
