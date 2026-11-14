@@ -650,6 +650,7 @@ class _IoState:
         self._policy: _TerminalPolicy | None = None
         self._palette: yuio.term.TerminalPalette | None | yuio.Missing = yuio.MISSING
         self._themes: tuple[yuio.theme.Theme, yuio.theme.Theme] | None = None
+        self._tty_channel: _StdChannel | None | yuio.Missing = yuio.MISSING
         self._adapting = False
 
     @classmethod
@@ -690,6 +691,7 @@ class _IoState:
                     channel.term = self.stderr_term
                 for channel in (self.stdout_channel, self.stdout_bypass_channel):
                     channel.term = self.stdout_term
+                self._tty_channel = yuio.MISSING
                 policy_changed = True
             if interactive is not yuio.MISSING and not _same_setting(
                 interactive, self.interactive
@@ -715,6 +717,22 @@ class _IoState:
                     policy = _TerminalPolicy.resolve(self.stderr_term, self.interactive)
                     self._policy = policy
         return policy
+
+    def tty_channel(self) -> _StdChannel | None:
+        # The controlling terminal, for prompts that `--interactive` moves there.
+        channel = self._tty_channel
+        if channel is yuio.MISSING:
+            with _IO_LOCK:
+                channel = self._tty_channel
+                if channel is yuio.MISSING:
+                    tty = yuio.term.get_tty(color_support=self.color)
+                    channel = (
+                        _StdChannel(tty, on_display=True, bypass_suspension=True)
+                        if tty is not None
+                        else None
+                    )
+                    self._tty_channel = channel
+        return channel
 
     def palette(self) -> yuio.term.TerminalPalette | None:
         with _IO_LOCK:
@@ -1531,9 +1549,9 @@ def _prompt_channel() -> _StdChannel:
     # `--interactive` moves it to the tty when there is one.
     state = _state()
     if state.interactive:
-        tty = yuio.term.get_tty(color_support=state.color)
-        if tty is not None:
-            return _StdChannel(tty, on_display=True, bypass_suspension=True)
+        channel = state.tty_channel()
+        if channel is not None:
+            return channel
     return state.stderr_bypass_channel
 
 

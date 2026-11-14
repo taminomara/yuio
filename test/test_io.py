@@ -612,6 +612,40 @@ class TestColorSetting(_RedirectedStandardStreams):
 
         assert seen == [False]
 
+    def test_a_forced_prompt_resolves_the_tty_once_per_state(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        self._redirect()
+        seen: list[object] = []
+        monkeypatch.setattr(
+            yuio.term, "get_tty", lambda *, color_support: seen.append(color_support)
+        )
+
+        yuio.io.setup(color=False, interactive=True, wrap_stdio=False)
+        for _ in range(2):
+            with pytest.raises(yuio.io.UserIoError):
+                yuio.io.ask("Region?")
+
+        assert seen == [False]
+
+    def test_a_changed_color_setting_resolves_the_tty_again(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        self._redirect()
+        seen: list[object] = []
+        monkeypatch.setattr(
+            yuio.term, "get_tty", lambda *, color_support: seen.append(color_support)
+        )
+
+        yuio.io.setup(color=False, interactive=True, wrap_stdio=False)
+        with pytest.raises(yuio.io.UserIoError):
+            yuio.io.ask("Region?")
+        yuio.io.setup(color=True, wrap_stdio=False)
+        with pytest.raises(yuio.io.UserIoError):
+            yuio.io.ask("Region?")
+
+        assert seen == [False, True]
+
     def test_a_channel_given_the_programs_setting_follows_it(self):
         self._redirect()
 
