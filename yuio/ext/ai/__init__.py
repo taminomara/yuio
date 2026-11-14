@@ -18,7 +18,6 @@ import pathlib
 import yuio._pkg_data
 import yuio.app
 import yuio.io
-import yuio.term
 from yuio.ext.ai import _resolve
 
 
@@ -50,7 +49,10 @@ def _read_bundled_skill() -> str:
 def _install_skill(target: pathlib.Path | None) -> pathlib.Path:
     if target is None:
         # TODO: offer `select` with custom options when one lands.
-        target = yuio.io.ask[pathlib.Path]("Directory to install the skill into")
+        try:
+            target = yuio.io.ask[pathlib.Path]("Directory to install the skill into")
+        except yuio.io.UserIoError as e:
+            raise yuio.app.AppError("A target directory is required: %s", e) from e
     content = _read_bundled_skill()
     try:
         target.mkdir(parents=True, exist_ok=True)

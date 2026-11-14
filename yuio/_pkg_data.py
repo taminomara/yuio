@@ -56,7 +56,9 @@ def extract_tree(rel: str, dest: pathlib.Path) -> None:
 
     """
 
-    assert isinstance(__loader__, zipimport.zipimporter)  # XXX: should support recursive copy for non-zip dists
+    assert isinstance(
+        __loader__, zipimport.zipimporter
+    )  # XXX: should support recursive copy for non-zip dists
     prefix = "yuio/" + rel.rstrip("/") + "/"
     dest = dest.resolve()
     with zipfile.ZipFile(__loader__.archive) as archive:

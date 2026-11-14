@@ -84,7 +84,7 @@ def _safe_version(version: str) -> str:
 
 def _materialize(stable: pathlib.Path) -> None:
     try:
-        stable.parent.mkdir(parents=True, exist_ok=True)
+        stable.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
         tmp = pathlib.Path(tempfile.mkdtemp(dir=stable.parent))
     except OSError as e:
         raise CannotPrepareGuidance(
@@ -95,9 +95,12 @@ def _materialize(stable: pathlib.Path) -> None:
         os.replace(tmp, stable)
     except (OSError, ValueError, zipfile.BadZipFile) as e:
         shutil.rmtree(tmp, ignore_errors=True)
-        raise CannotPrepareGuidance(
-            "Could not materialize the yuio AI guidance: %s", e
-        ) from e
+        # A tree already at `stable` came from a concurrent or an earlier call;
+        # the caller verifies its index.
+        if not stable.exists():
+            raise CannotPrepareGuidance(
+                "Could not materialize the yuio AI guidance: %s", e
+            ) from e
 
 
 def _index_if_ok(root: pathlib.Path) -> pathlib.Path | None:
