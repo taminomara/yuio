@@ -3460,6 +3460,7 @@ class TestModuleChannels:
 
 
 class TestModuleReprContext:
+    # XXX: what the fuck is this?
     def test_the_module_has_no_repr_context_factory(self):
         assert "make_repr_context" not in yuio.io.__all__
         with pytest.raises(AttributeError):

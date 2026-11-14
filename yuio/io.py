@@ -2142,10 +2142,6 @@ class _Ask:
     For example, if you're asking for an enum element,
     Yuio will show user a choice widget.
 
-    The parameter may also be a string, like an annotation; it is resolved
-    where ``ask[...]`` is written. A string nested inside a builtin generic,
-    as in ``list["Item"]``, is resolved on Python 3.11 and later.
-
     You can also supply a custom :class:`~yuio.parse.Parser`,
     which will determine the widget that is displayed to the user,
     the way autocompletion works, etc.
@@ -2230,7 +2226,6 @@ class _Ask:
     """
 
     def __getitem__(self, ty: type[S], /) -> _Asker[S]:
-        # A string in the hint resolves where `ask[...]` is written.
         frame = sys._getframe(1)
         return _Asker(ty, frame.f_globals, frame.f_locals)
 
