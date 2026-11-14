@@ -13,8 +13,8 @@ cmd = "tox -e type-pyright,type-ty,type-pyrefly,type-runtime"
 executor = { group = "ci" }
 
 [tasks.test]
-help = "Run tests on python 3.14; extra args go to pytest"
-shell = 'PYTEST_ADDOPTS="$PYTEST_ADDOPTS ${POE_EXTRA_ARGS#-- }" tox -e coverage-clean,3.14,coverage-combine'
+help = "Run tests on python 3.15; extra args go to pytest"
+shell = 'PYTEST_ADDOPTS="$PYTEST_ADDOPTS ${POE_EXTRA_ARGS#-- }" tox -e coverage-clean,3.15,coverage-combine'
 executor = { group = "ci" }
 
 [tasks.test-all]
@@ -40,7 +40,7 @@ help = "Run tests with coverage and serve HTML report on localhost:8081"
 sequence = ["test-all", "_cov-html", "_cov-html-serve"]
 
 [tasks.test-cov]
-help = "Run tests on python 3.14 with coverage and serve HTML report on localhost:8081"
+help = "Run tests on python 3.15 with coverage and serve HTML report on localhost:8081"
 sequence = ["test", "_cov-html", "_cov-html-serve"]
 
 [tasks.test-cov-extra]

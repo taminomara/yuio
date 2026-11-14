@@ -13,13 +13,13 @@ Yuio is a dependency-free Python toolkit for CLIs, config loading, type-driven p
   - `test/` — pytest suite (`test_*.py` per module); `test/regression_data/` golden files; `test/test_deps/` uv-workspace test-helper packages (`dbg_dep`, `dbg_hooks`)
   - `examples/` — runnable example scripts
   - `scripts/` — dev scripts (`check_file_headers`, `update_dist`)
-- Language: Python `>=3.10` (tested 3.10–3.14 and 3.14t; the dev, doc, lint and ci groups need 3.14, pinned in `.python-version`)
+- Language: Python `>=3.10` (tested 3.10–3.15 and 3.15t; developed on 3.15, pinned in `.python-version`; the dev, doc, lint and ci groups need 3.14+)
 - Package manager: uv (uv workspace; `uv.lock`); never `pip install`. `uv add` writes `>=X.Y.Z,<X+1` bounds; dev tools are pinned exactly
 - Runtime deps: `typing-extensions` only, with bundled fallback if not available (minimal footprint); optional extras `yaml` and `toml`
 - Frameworks/tooling: pytest (+ pytest-cov, pytest-regressions, sybil), Sphinx, pyright (strict) / ty / pyrefly, ruff, poethepoet (task runner), tox + tox-uv, prek (pre-commit)
 - Commands:
   - Install: `uv sync`, then `uv run prek install` (poe is in the dev group; `uv tool install poethepoet` also works)
-  - Test: `poe test` (Python 3.14) · `poe test-all` (lint, types, every Python, combined coverage) · `poe test-extra` (incl. slow). Extra args go to pytest: `poe test -k test_io -x`
+  - Test: `poe test` (Python 3.15) · `poe test-all` (lint, types, every Python, combined coverage) · `poe test-extra` (incl. slow). Extra args go to pytest: `poe test -k test_io -x`
   - Lint: `poe lint` (prek → ruff check/format + file-header check)
   - Type-check: `poe type` → `tox -e type-pyright,type-ty,type-pyrefly,type-runtime`. Checkers target Python 3.10; `examples/` is checked separately at 3.14; `type-runtime` runs ty over `yuio` with only the runtime deps and extras installed
   - Docs: `poe doc` (build) · `poe doc-watch` (autobuild)

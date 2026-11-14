@@ -1,6 +1,7 @@
 requires = ["tox>=4", "tox-uv>=1.36"]
 env_list = [
-    "3.14t",
+    "3.15t",
+    "3.15",
     "3.14",
     "3.13",
     "3.12",
@@ -148,7 +149,8 @@ package = "skip"
 dependency_groups = ["test"]
 commands = [["coverage", "combine"]]
 depends = [
-    "3.14t",
+    "3.15t",
+    "3.15",
     "3.14",
     "3.13",
     "3.12",
