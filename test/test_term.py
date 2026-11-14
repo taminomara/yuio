@@ -339,6 +339,13 @@ class TestTermSplit:
             False,
             yuio.color.ColorSupport.NONE,
         ),
+        (
+            {"TERM": "unknown", "COLORTERM": "truecolor"},
+            "posix",
+            False,
+            yuio.color.ColorSupport.NONE,
+        ),
+        ({"TERM": "alacritty"}, "posix", False, yuio.color.ColorSupport.ANSI),
         ({}, "posix", False, yuio.color.ColorSupport.NONE),
     ],
 )

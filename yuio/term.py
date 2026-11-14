@@ -871,7 +871,7 @@ def _detect_color_support_from_env() -> ColorSupport:
         return detect_ci_color_support()
     elif os.name == "nt":
         return ColorSupport.NONE
-    elif term == "dumb":
+    elif term in ("dumb", "unknown"):
         return ColorSupport.NONE
     elif colorterm in ("truecolor", "24bit") or term in (
         "xterm-kitty",
@@ -883,7 +883,9 @@ def _detect_color_support_from_env() -> ColorSupport:
             return ColorSupport.ANSI_TRUE
         else:
             return ColorSupport.ANSI_256
-    elif "linux" in term or "color" in term or "ansi" in term or "xterm" in term:
+    elif term:
+        # Any other named terminal is an emulator, and emulators render SGR colors
+        # whatever their terminfo entry claims.
         return ColorSupport.ANSI
 
     return ColorSupport.NONE

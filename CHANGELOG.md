@@ -378,6 +378,9 @@ and run `poe lint` to replace:
   positions, such as `--color=t-r-u-e` or `--color=y_e_s`. The scan that
   resolves colors now accepts the same spellings argument parsing does.
 
+- 🔧 A `TERM` yuio doesn't recognize by name, such as `alacritty`, `foot`, or
+  `wezterm`, gets basic ANSI colors instead of none.
+
 - 🐛 A plain prompt wraps its question with the `question` decoration and a
   matching continuation indent, measures the hint against the last line of a
   multiline question, writes the listing while output is suspended, and
@@ -506,7 +509,8 @@ and run `poe lint` to replace:
   rejected by argument parsing. The color level was applied and the program
   exited with an error anyway. Both now accept these spellings.
 
-- 🐛 Colors are off under `TERM=dumb` even when `COLORTERM` is set.
+- 🐛 Colors are off under `TERM=dumb` or `TERM=unknown` even when `COLORTERM` is
+  set.
 
 - 🐛 Installing Zsh completions creates the directory `ZDOTDIR` points to before
   appending to `.zprofile`.
