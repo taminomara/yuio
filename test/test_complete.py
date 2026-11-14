@@ -1,5 +1,6 @@
 import os.path
 import pathlib
+import types
 
 import pytest
 
@@ -568,3 +569,36 @@ def test_option_dump_writes_metavar_nodes_as_plain_text():
     )
     line = serializer.dump(yuio.complete._OptionSerializer.Choice(["a"]))
     assert line.split("\t")[3] == "<a> b\\Sc"
+
+
+@pytest.mark.skipif(
+    os.name == "nt", reason="zsh completions are not installed on windows"
+)
+class TestZshScript:
+    def test_a_missing_zdotdir_is_created_for_zprofile(
+        self, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        zhome = tmp_path / "zdot" / "missing"
+        data_home = tmp_path / "data"
+
+        def fake_exec(*args: str, **kwargs):
+            if "ZDOTDIR" in args[-1]:
+                return types.SimpleNamespace(stdout=str(zhome))
+            return types.SimpleNamespace(stdout="")
+
+        monkeypatch.setattr("yuio.exec.exec", fake_exec)
+        monkeypatch.setattr("shutil.which", lambda _: "/bin/zsh")
+
+        yuio.complete._write_zsh_script(
+            "prog",
+            "prog",
+            True,
+            tmp_path / "compdata",
+            data_home,
+            tmp_path / "cache",
+            tmp_path / "config",
+        )
+
+        assert (zhome / ".zprofile").read_text() == (
+            f"\nfpath=({data_home / 'zsh/site-functions'} $fpath)\n"
+        )
