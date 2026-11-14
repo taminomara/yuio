@@ -22,7 +22,7 @@ classifiers = [
     "Environment :: Console",
     "Typing :: Typed",
 ]
-dependencies = ["typing-extensions>=4.13,<5"]
+dependencies = ["typing-extensions>=4.16,<5"]
 
 [dependency-groups]
 dev = [
