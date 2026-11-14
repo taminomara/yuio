@@ -652,6 +652,13 @@ class TestLoadFromFile:
             _ = c.b
         assert c.c == 5
 
+    def test_a_field_loads_from_its_config_key(self):
+        class MyConfig(yuio.config.Config):
+            condition: str | None = yuio.config.field(default=None, config_key="if")
+
+        c = MyConfig.load_from_parsed_file({"if": "x > 1"})
+        assert c.condition == "x > 1"
+
     def test_load_from_parsed_file_root_type_mismatch(self):
         class MyConfig(yuio.config.Config):
             a: int
@@ -2094,3 +2101,87 @@ class TestIncludableConfig:
         # b -> c resolved against sub/, not against a.json's directory.
         assert c.deep == "found"
         assert c.name == "a"
+
+
+class TestConfigKey:
+    def test_the_attribute_name_is_not_a_file_key(self):
+        class MyConfig(yuio.config.Config):
+            condition: str | None = yuio.config.field(default=None, config_key="if")
+
+        with pytest.raises(yuio.parse.ParsingError, match=r"Unknown field condition"):
+            MyConfig.load_from_parsed_file({"condition": "x > 1"})
+
+    def test_a_nested_config_loads_from_its_config_key(self):
+        class Sub(yuio.config.Config):
+            x: int = 1
+
+        class MyConfig(yuio.config.Config):
+            sub: Sub = yuio.config.field(config_key="s")
+
+        assert MyConfig.load_from_parsed_file({"s": {"x": 5}}).sub.x == 5
+
+    def test_json_value_uses_the_config_key(self):
+        class MyConfig(yuio.config.Config):
+            condition: str | None = yuio.config.field(default=None, config_key="if")
+
+        assert MyConfig(condition="x > 1").to_json_value() == {"if": "x > 1"}
+
+    def test_json_schema_lists_the_config_key(self):
+        class MyConfig(yuio.config.Config):
+            condition: str = yuio.config.field(default="x", config_key="if")
+
+        ctx = yuio.json_schema.JsonSchemaContext()
+        ref = MyConfig.to_json_schema(ctx)
+        assert isinstance(ref, yuio.json_schema.Ref)
+        schema = ctx.render(ref)["$defs"][ref.name]
+        assert "if" in schema["properties"]
+        assert "condition" not in schema["properties"]
+        assert schema["default"] == {"if": "x"}
+
+    def test_a_parsing_error_names_the_config_key(self):
+        class MyConfig(yuio.config.Config):
+            condition: str = yuio.config.field(default="x", config_key="if")
+
+        with pytest.raises(yuio.parse.ParsingError, match=r"In \$\.if:"):
+            MyConfig.load_from_parsed_file({"if": 5})
+
+    def test_environment_variables_keep_the_field_name(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        class MyConfig(yuio.config.Config):
+            condition: str = yuio.config.field(default="x", config_key="if")
+
+        monkeypatch.setenv("CONDITION", "from env")
+        assert MyConfig.load_from_env().condition == "from env"
+
+    def test_an_unknown_nested_key_is_reported_under_the_config_key(self):
+        class Sub(yuio.config.Config):
+            x: int = 1
+
+        class MyConfig(yuio.config.Config):
+            sub: Sub = yuio.config.field(config_key="s")
+
+        with pytest.raises(yuio.parse.ParsingError, match=r"Unknown field s\.bogus"):
+            MyConfig.load_from_parsed_file({"s": {"bogus": 1}})
+
+    def test_post_validation_errors_name_the_config_key(self):
+        class Sub(yuio.config.Config):
+            x: int = 1
+
+            def _post_validate(self):
+                raise yuio.parse.ParsingError("bad sub")
+
+        class MyConfig(yuio.config.Config):
+            sub: Sub = yuio.config.field(config_key="s")
+
+        config = MyConfig.load_from_parsed_file({"s": {}})
+        with pytest.raises(yuio.parse.ParsingError, match=r"In \$\.s:"):
+            config.post_validate(ctx=yuio.parse.ConfigParsingContext({}))
+
+    def test_two_fields_sharing_a_config_key_are_rejected(self):
+        class MyConfig(yuio.config.Config):
+            a: int = yuio.config.field(default=1, config_key="x")
+            b: int = yuio.config.field(default=2, config_key="x")
+
+        with pytest.raises(TypeError, match=r"config key"):
+            MyConfig()
