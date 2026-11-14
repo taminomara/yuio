@@ -22,7 +22,7 @@ classifiers = [
     "Environment :: Console",
     "Typing :: Typed",
 ]
-dependencies = ["typing-extensions>=4.13,<5"]
+dependencies = ["typing-extensions>=4.16,<5"]
 
 [project.optional-dependencies]
 toml = ["toml>=0.10.2,<1; python_version < '3.11'"]

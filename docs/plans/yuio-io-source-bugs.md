@@ -8,6 +8,18 @@ Every item below is grounded in a `file:line` citation against the current worki
 
 Priorities are the reporter's estimate: **P1** = crash or silently wrong behavior on ordinary input; **P2** = documented behavior that does not happen, or a documented extension point that does not work; **P3** = structural cleanup with no user-visible symptom.
 
+## Verification status
+
+Every item was re-verified against `main` at `a408af2` on 2026-11-13; results and the
+grouping into units of work are in [yuio-source-bugs-units.md](yuio-source-bugs-units.md).
+In short: BUG-A1, A2, A3, A4, and A11 are fixed by the channels merge; the deadlock
+(BUG-A12), the `set_status` print under the lock (BUG-A13), and everything from A5
+onward still reproduce or stand as described, except that FEATURE-28 already exists as
+`ask(details=...)`. BUG-31 is confirmed: the current reading is pinned by tests from 2023 but
+was never intended. The architecture the
+P1 entries describe (`_IoManager`, `make_repr_context`, `_REPR_CONTEXT_FACTORY`) no
+longer exists; the units file carries current citations.
+
 ## Why these are listed separately from the channels feature
 
 All of these were found while specifying that feature, and none of them is caused by it. Each is independently reproducible against the current tree and independently fixable. They are recorded here rather than folded into the feature so that a fix lands as a fix, visible on its own in the changelog, instead of being indistinguishable from a migration requirement in a release that already breaks the output API.
@@ -181,6 +193,15 @@ Two related items are deliberately **not** here because the feature does resolve
 - **Actual:** a public mutation races a background reader. The one in-repo caller (`yuio/theme.py:1847`) runs during construction, before the theme is published, so no failure has been observed.
 - **Suggested fix:** document the invariant — a theme handed to `setup()` is not mutated afterwards — rather than adding a lock to the hottest read path in the render loop.
 - **Priority:** P3. Failure mode is a stale cached colour, not corruption. Revisit if free-threaded builds enter the support matrix.
+
+### BUG-33: `Theme`'s recursion sentinel misfires when two threads first read the same colour path
+
+- **Location:** `yuio/theme.py` — `Theme.__get_color` writes `None` into `__color_cache` before resolving a path, so a re-entrant lookup of the same path detects recursion (`warnings.warn(f"recursive color path {path!r}", RecursiveThemeWarning)` and `Color.NONE`). The resolution itself (`__parse_path`, `__get_color_in_loc`) runs Python code, so the interpreter can switch threads between the sentinel write and the final write.
+- **Affected surface:** the adapted stderr theme is shared by the render thread (`yuio_io_task_refresh`) and whichever thread formats a message, so the first lookup of a path can race between them.
+- **Expected:** a concurrent first read of the same path waits for or recomputes the colour.
+- **Actual:** the second reader sees the `None` sentinel, emits a spurious `RecursiveThemeWarning`, and renders that one read without colour. Reproduction needs an interpreter switch inside the resolution window; none has been captured, the failure mode is derived from reading the code.
+- **Fix direction:** store the resolving thread's identity instead of `None`, so only a same-thread re-entry counts as recursion and another thread computes the colour itself (the cache write is idempotent). No lock on the read path.
+- **Priority:** P3 — rare, and the visible symptom is one uncoloured line plus a warning. Related to BUG-A8, which covers mutation through `set_color`.
 
 ### BUG-A9: `get_tty()` rebuilds a `Term` on every call over cached streams
 

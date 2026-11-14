@@ -612,6 +612,40 @@ class TestColorSetting(_RedirectedStandardStreams):
 
         assert seen == [False]
 
+    def test_a_forced_prompt_resolves_the_tty_once_per_state(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        self._redirect()
+        seen: list[object] = []
+        monkeypatch.setattr(
+            yuio.term, "get_tty", lambda *, color_support: seen.append(color_support)
+        )
+
+        yuio.io.setup(color=False, interactive=True, wrap_stdio=False)
+        for _ in range(2):
+            with pytest.raises(yuio.io.UserIoError):
+                yuio.io.ask("Region?")
+
+        assert seen == [False]
+
+    def test_a_changed_color_setting_resolves_the_tty_again(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        self._redirect()
+        seen: list[object] = []
+        monkeypatch.setattr(
+            yuio.term, "get_tty", lambda *, color_support: seen.append(color_support)
+        )
+
+        yuio.io.setup(color=False, interactive=True, wrap_stdio=False)
+        with pytest.raises(yuio.io.UserIoError):
+            yuio.io.ask("Region?")
+        yuio.io.setup(color=True, wrap_stdio=False)
+        with pytest.raises(yuio.io.UserIoError):
+            yuio.io.ask("Region?")
+
+        assert seen == [False, True]
+
     def test_a_channel_given_the_programs_setting_follows_it(self):
         self._redirect()
 
@@ -3428,6 +3462,7 @@ class TestModuleChannels:
 
 
 class TestModuleReprContext:
+    # XXX: what the fuck is this?
     def test_the_module_has_no_repr_context_factory(self):
         assert "make_repr_context" not in yuio.io.__all__
         with pytest.raises(AttributeError):
@@ -4210,6 +4245,26 @@ class TestAsk:
 
         with io_mocker.mock():
             assert yuio.io.ask[list[int]]("Enter some numbers") == [123, 456]
+
+
+class TestAskStringHints:
+    @pytest.fixture(autouse=True)
+    def capture_parser(self, monkeypatch: pytest.MonkeyPatch):
+        monkeypatch.setattr(yuio.io, "_ask", lambda *args, **kwargs: kwargs["parser"])
+
+    def test_a_string_hint_resolves_a_local_name(self):
+        Count = int  # noqa: F841
+
+        assert isinstance(yuio.io.ask["Count"]("Q"), yuio.parse.Int)
+
+    @pytest.mark.skipif(
+        sys.version_info < (3, 11),
+        reason="strings inside builtin generics are evaluated since 3.11",
+    )
+    def test_a_nested_string_resolves_a_module_name(self):
+        parser = yuio.io.ask[list["pathlib.Path"]]("Q")
+
+        assert repr(parser) == "List(Path)"
 
 
 class TestAskTyping:

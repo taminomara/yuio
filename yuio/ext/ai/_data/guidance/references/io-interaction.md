@@ -90,7 +90,9 @@ ask[T](msg: LiteralString, /, *args,
   `<c ...>` color tags.
 - There is no destination argument. The prompt goes where `interactive()`
   decides (see above).
-- `ask[T](...)` derives `parser` from the subscript via `yuio.parse.from_type_hint`.
+- `ask[T](...)` derives `parser` from the subscript via `yuio.parse.from_type_hint`. A string
+  subscript is resolved like an annotation, in the namespace where `ask[...]`
+  is written (a string nested in a builtin generic, `list["Item"]`, needs 3.11+).
   Bare `ask(msg)` (no subscript) parses as `str`. Passing `parser=` explicitly
   bypasses the subscript hint entirely, so `ask(msg, parser=my_parser)` works
   without ever subscripting `ask`.

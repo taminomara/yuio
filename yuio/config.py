@@ -506,6 +506,7 @@ class _FieldSettings:
     help: str | yuio.Disabled | None = None
     help_group: HelpGroup | yuio.Collapse | None | yuio.Missing = yuio.MISSING
     metavar: str | None = None
+    config_key: str | None = None
     usage: yuio.Collapse | bool | None = None
     default_desc: str | None = None
     show_if_inherited: bool | None = None
@@ -680,6 +681,7 @@ class _FieldSettings:
         return _Field(
             name=name,
             qualname=qualname,
+            config_key=self.config_key if self.config_key is not None else name,
             default=default,
             parser=parser,
             env=env,
@@ -703,6 +705,7 @@ class _FieldSettings:
 class _Field:
     name: str
     qualname: str
+    config_key: str
     default: _t.Any
     parser: yuio.parse.Parser[_t.Any] | None
     env: str | yuio.Disabled
@@ -732,6 +735,7 @@ def field(
     help: str | yuio.Disabled | None = None,
     help_group: HelpGroup | yuio.Collapse | None | yuio.Missing = yuio.MISSING,
     metavar: str | None = None,
+    config_key: str | None = None,
     usage: yuio.Collapse | bool | None = None,
     default_desc: str | None = None,
     show_if_inherited: bool | None = None,
@@ -751,6 +755,7 @@ def field(
     help: str | yuio.Disabled | None = None,
     help_group: HelpGroup | yuio.Collapse | None | yuio.Missing = yuio.MISSING,
     metavar: str | None = None,
+    config_key: str | None = None,
     usage: yuio.Collapse | bool | None = None,
     default_desc: str | None = None,
     show_if_inherited: bool | None = None,
@@ -770,6 +775,7 @@ def field(
     help: str | yuio.Disabled | None = None,
     help_group: HelpGroup | yuio.Collapse | None | yuio.Missing = yuio.MISSING,
     metavar: str | None = None,
+    config_key: str | None = None,
     usage: yuio.Collapse | bool | None = None,
     default_desc: str | None = None,
     show_if_inherited: bool | None = None,
@@ -789,6 +795,7 @@ def field(
     help: str | yuio.Disabled | None = None,
     help_group: HelpGroup | yuio.Collapse | None | yuio.Missing = yuio.MISSING,
     metavar: str | None = None,
+    config_key: str | None = None,
     usage: yuio.Collapse | bool | None = None,
     default_desc: str | None = None,
     show_if_inherited: bool | None = None,
@@ -813,6 +820,7 @@ def field(
     help: str | yuio.Disabled | None = None,
     help_group: HelpGroup | yuio.Collapse | None | yuio.Missing = yuio.MISSING,
     metavar: str | None = None,
+    config_key: str | None = None,
     usage: yuio.Collapse | bool | None = None,
     default_desc: str | None = None,
     show_if_inherited: bool | None = None,
@@ -837,6 +845,7 @@ def field(
     help: str | yuio.Disabled | None = None,
     help_group: HelpGroup | yuio.Collapse | None | yuio.Missing = yuio.MISSING,
     metavar: str | None = None,
+    config_key: str | None = None,
     usage: yuio.Collapse | bool | None = None,
     default_desc: str | None = None,
     show_if_inherited: bool | None = None,
@@ -855,6 +864,7 @@ def field(
     help: str | yuio.Disabled | None = None,
     help_group: HelpGroup | yuio.Collapse | None | yuio.Missing = yuio.MISSING,
     metavar: str | None = None,
+    config_key: str | None = None,
     usage: yuio.Collapse | bool | None = None,
     default_desc: str | None = None,
     show_if_inherited: bool | None = None,
@@ -912,6 +922,9 @@ def field(
     :param metavar:
         value description that will be used for CLI help messages. Using this option
         is equivalent to overriding `desc` with :class:`yuio.parse.WithMeta`.
+    :param config_key:
+        key under which this field is stored in a config file. Defaults to the
+        field's name. Does not affect environment variables or CLI flags.
     :param usage:
         controls how this field renders in CLI usage section.
 
@@ -984,6 +997,7 @@ def field(
         help=help,
         help_group=help_group,
         metavar=metavar,
+        config_key=config_key,
         usage=usage,
         default_desc=default_desc,
         show_if_inherited=show_if_inherited,
@@ -1184,6 +1198,16 @@ class Config:
                 cls.__allow_positionals,
                 cut_help,
             )
+
+        names_by_key: dict[str, str] = {}
+        for name, field in fields.items():
+            other = names_by_key.setdefault(field.config_key, name)
+            if other != name:
+                raise TypeError(
+                    f"error in {cls.__qualname__}: fields {other} and {name} "
+                    f"share config key {field.config_key!r}"
+                )
+
         cls.__fields = fields
 
         return fields
@@ -1682,24 +1706,26 @@ class Config:
         fields = {}
 
         if not ignore_unknown_fields:
-            for name in value:
-                if name not in cls.__get_fields() and name != "$schema":
+            known_keys = {field.config_key for field in cls.__get_fields().values()}
+            for key in value:
+                if key not in known_keys and key != "$schema":
                     raise yuio.parse.ParsingError(
-                        "Unknown field `%s`", f"{field_prefix}{name}", ctx=ctx
+                        "Unknown field `%s`", f"{field_prefix}{key}", ctx=ctx
                     )
 
         for name, field in cls.__get_fields().items():
-            if name in value:
+            key = field.config_key
+            if key in value:
                 if field.is_subconfig:
                     fields[name] = field.ty.__load_from_parsed_file(  # ty: ignore[unresolved-attribute]
-                        ctx.descend(value[name], name),  # ty: ignore[invalid-argument-type]
+                        ctx.descend(value[key], key),  # ty: ignore[invalid-argument-type]
                         ignore_unknown_fields,
-                        field_prefix=name + ".",
+                        field_prefix=key + ".",
                     )
                 else:
                     assert field.parser is not None
                     fields[name] = field.parser.parse_config_with_ctx(
-                        ctx.descend(value[name], name)  # ty: ignore[invalid-argument-type]
+                        ctx.descend(value[key], key)  # ty: ignore[invalid-argument-type]
                     )
 
         return cls(**fields)
@@ -1749,7 +1775,7 @@ class Config:
                     include_defaults=include_defaults
                 )
                 if value:
-                    data[name] = value
+                    data[field.config_key] = value
             else:
                 assert field.parser
                 try:
@@ -1757,7 +1783,7 @@ class Config:
                 except AttributeError:
                     pass
                 else:
-                    data[name] = field.parser.to_json_value(value)
+                    data[field.config_key] = field.parser.to_json_value(value)
         return data
 
     def post_validate(
@@ -1809,7 +1835,9 @@ class Config:
                         sub = getattr(self, name)
                     except AttributeError:
                         continue
-                    child_ctx = ctx.descend(sub, name) if ctx is not None else None
+                    child_ctx = (
+                        ctx.descend(sub, field.config_key) if ctx is not None else None
+                    )
                     sub.post_validate(ctx=child_ctx)
                 else:
                     assert field.parser is not None
@@ -1818,7 +1846,7 @@ class Config:
                     except AttributeError:
                         continue
                     child_ctx = (
-                        ctx.descend(value, name)
+                        ctx.descend(value, field.config_key)
                         if ctx is not None
                         else yuio.parse.ConfigParsingContext(value)
                     )
@@ -1874,9 +1902,10 @@ class Config:
 
         properties["$schema"] = yuio.json_schema.String()
 
-        for name, field in cls.__get_fields().items():
+        for field in cls.__get_fields().values():
+            key = field.config_key
             if field.is_subconfig:
-                properties[name] = field.ty.to_json_schema(ctx)  # ty: ignore[unresolved-attribute]
+                properties[key] = field.ty.to_json_schema(ctx)  # ty: ignore[unresolved-attribute]
             else:
                 assert field.parser
                 field_schema = field.parser.to_json_schema(ctx)
@@ -1884,10 +1913,10 @@ class Config:
                     field_schema = yuio.json_schema.Meta(
                         field_schema, description=field.help
                     )
-                properties[name] = field_schema
+                properties[key] = field_schema
                 if field.default is not yuio.MISSING:
                     try:
-                        defaults[name] = field.parser.to_json_value(field.default)
+                        defaults[key] = field.parser.to_json_value(field.default)
                     except TypeError:
                         pass
 
@@ -1921,6 +1950,8 @@ class IncludableConfig(Config):
 
     Override the hooks :meth:`_include_paths`, :meth:`_load_one`,
     :meth:`_on_missing`, and :meth:`_on_cycle` to customize behavior.
+    To store the include list under another key in the file, redeclare the field
+    with :func:`field` and ``config_key``.
 
     .. automethod:: load_with_includes
 

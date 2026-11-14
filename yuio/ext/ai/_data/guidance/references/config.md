@@ -233,6 +233,12 @@ be positional, required, or carry a `parser=`/`merge=`/`mutex_group=`/`option_ct
 file structure always mirrors the Python attribute nesting regardless of `inline()`;
 there's no way to flatten a nested config in a config *file*.
 
+`field(config_key="if")` renames a field's key in config *files* only — loading,
+`to_json_value`, the JSON schema, and `$.`-style error paths use the key, while the
+Python attribute, env var, and CLI flags keep the field name. It works on nested-config
+fields too (`sub: Sub = field(config_key="s")`). Two fields can't share a key; the
+class raises `TypeError` on first use.
+
 `field(help_group=yuio.COLLAPSE)` (nested-config fields only) collapses the whole
 sub-config into one `--help` group: the group's title comes from the sub-config
 field's docstring first paragraph and its help from the rest, and the group's flags

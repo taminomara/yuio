@@ -903,6 +903,10 @@ class Theme(metaclass=_ThemeMeta):
     way to modify it is by using :meth:`~Theme.set_color`
     or :meth:`~Theme._set_color_if_not_overridden`.
 
+    A theme is not synchronized. Set its colors before passing it
+    to :func:`yuio.io.setup`: from then on the output layer reads it from
+    a background thread, and it must not change.
+
     """
 
     __expected_source: type[Theme] | None = None

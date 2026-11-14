@@ -13,10 +13,12 @@ from fractions import Fraction
 import jsonschema
 import pytest
 
+import yuio.complete
 import yuio.desc
 import yuio.json_schema
 import yuio.parse
 import yuio.secret
+import yuio.ty
 import yuio.widget
 
 import typing
@@ -1936,8 +1938,10 @@ class TestFile:
             str(parser.parse(tmpdir.join("file.cfg").strpath))
             == tmpdir.join("file.cfg").strpath
         )
-        with pytest.raises(yuio.parse.ParsingError, match=r"doesn't exist"):
-            parser.parse(tmpdir.join("file.txt").strpath)
+        assert (
+            str(parser.parse(tmpdir.join("file.txt").strpath))
+            == tmpdir.join("file.txt").strpath
+        )
         with pytest.raises(yuio.parse.ParsingError, match=r"is not a file"):
             parser.parse(tmpdir.strpath)
 
@@ -1946,8 +1950,10 @@ class TestFile:
             str(parser.parse(tmpdir.join("file.cfg").strpath))
             == tmpdir.join("file.cfg").strpath
         )
-        with pytest.raises(yuio.parse.ParsingError, match=r"doesn't exist"):
-            parser.parse(tmpdir.join("file.txt").strpath)
+        assert (
+            str(parser.parse(tmpdir.join("file.txt").strpath))
+            == tmpdir.join("file.txt").strpath
+        )
         with pytest.raises(
             yuio.parse.ParsingError, match=r"should have extension \.cfg or \.txt"
         ):
@@ -1960,6 +1966,55 @@ class TestFile:
         assert isinstance(parser, yuio.parse.File)
 
 
+class TestExistingFile:
+    def test_parse(self, tmpdir):
+        tmpdir.join("file.cfg").write("hi!")
+
+        parser = yuio.parse.ExistingFile()
+        assert (
+            str(parser.parse(tmpdir.join("file.cfg").strpath))
+            == tmpdir.join("file.cfg").strpath
+        )
+        with pytest.raises(yuio.parse.ParsingError, match=r"doesn't exist"):
+            parser.parse(tmpdir.join("file.txt").strpath)
+        with pytest.raises(yuio.parse.ParsingError, match=r"is not a file"):
+            parser.parse(tmpdir.strpath)
+
+        parser = yuio.parse.ExistingFile(extensions=[".cfg"])
+        with pytest.raises(
+            yuio.parse.ParsingError, match=r"should have extension \.cfg"
+        ):
+            parser.parse(tmpdir.join("file.sql").strpath)
+
+    def test_from_type_hint_annotated(self):
+        parser = yuio.parse.from_type_hint(
+            _t.Annotated[pathlib.Path, yuio.parse.ExistingFile()]
+        )
+        assert isinstance(parser, yuio.parse.ExistingFile)
+
+
+class TestNonExistentFile:
+    def test_parse(self, tmpdir):
+        tmpdir.join("file.cfg").write("hi!")
+
+        parser = yuio.parse.NonExistentFile()
+        assert (
+            str(parser.parse(tmpdir.join("file.txt").strpath))
+            == tmpdir.join("file.txt").strpath
+        )
+        with pytest.raises(yuio.parse.ParsingError, match=r"already exists"):
+            parser.parse(tmpdir.join("file.cfg").strpath)
+
+    def test_completes_files(self):
+        assert isinstance(yuio.parse.NonExistentFile().completer(), yuio.complete.File)
+
+    def test_from_type_hint_annotated(self):
+        parser = yuio.parse.from_type_hint(
+            _t.Annotated[pathlib.Path, yuio.parse.NonExistentFile()]
+        )
+        assert isinstance(parser, yuio.parse.NonExistentFile)
+
+
 class TestDir:
     def test_parse(self, tmpdir):
         tmpdir.join("file.cfg").write("hi!")
@@ -1967,14 +2022,63 @@ class TestDir:
         parser = yuio.parse.Dir()
         assert str(parser.parse("~")) == os.path.expanduser("~")
         assert str(parser.parse(tmpdir.strpath)) == tmpdir.strpath
-        with pytest.raises(yuio.parse.ParsingError, match=r"doesn't exist"):
-            parser.parse(tmpdir.join("subdir").strpath)
+        assert (
+            str(parser.parse(tmpdir.join("subdir").strpath))
+            == tmpdir.join("subdir").strpath
+        )
         with pytest.raises(yuio.parse.ParsingError, match=r"is not a directory"):
             parser.parse(tmpdir.join("file.cfg").strpath)
 
     def test_from_type_hint_annotated(self):
         parser = yuio.parse.from_type_hint(_t.Annotated[pathlib.Path, yuio.parse.Dir()])
         assert isinstance(parser, yuio.parse.Dir)
+
+
+class TestExistingDir:
+    def test_parse(self, tmpdir):
+        tmpdir.join("file.cfg").write("hi!")
+
+        parser = yuio.parse.ExistingDir()
+        assert str(parser.parse(tmpdir.strpath)) == tmpdir.strpath
+        with pytest.raises(yuio.parse.ParsingError, match=r"doesn't exist"):
+            parser.parse(tmpdir.join("subdir").strpath)
+        with pytest.raises(yuio.parse.ParsingError, match=r"is not a directory"):
+            parser.parse(tmpdir.join("file.cfg").strpath)
+
+    def test_from_type_hint_annotated(self):
+        parser = yuio.parse.from_type_hint(
+            _t.Annotated[pathlib.Path, yuio.parse.ExistingDir()]
+        )
+        assert isinstance(parser, yuio.parse.ExistingDir)
+
+
+class TestNonExistentDir:
+    def test_parse(self, tmpdir):
+        parser = yuio.parse.NonExistentDir()
+        assert (
+            str(parser.parse(tmpdir.join("subdir").strpath))
+            == tmpdir.join("subdir").strpath
+        )
+        with pytest.raises(yuio.parse.ParsingError, match=r"already exists"):
+            parser.parse(tmpdir.strpath)
+
+    def test_completes_directories(self):
+        assert isinstance(yuio.parse.NonExistentDir().completer(), yuio.complete.Dir)
+
+    def test_from_type_hint_annotated(self):
+        parser = yuio.parse.from_type_hint(
+            _t.Annotated[pathlib.Path, yuio.parse.NonExistentDir()]
+        )
+        assert isinstance(parser, yuio.parse.NonExistentDir)
+
+
+class TestPathAliases:
+    @pytest.mark.parametrize(
+        "name", ["ExistingDir", "NonExistentDir", "ExistingFile", "NonExistentFile"]
+    )
+    def test_an_alias_resolves_to_its_parser(self, name):
+        parser = yuio.parse.from_type_hint(getattr(yuio.ty, name))
+        assert isinstance(parser, getattr(yuio.parse, name))
 
 
 class TestGitRepo:
@@ -3989,3 +4093,136 @@ def test_the_input_widget_help_holds_the_description_node():
     node = yuio.parse.Int().describe()
     widget = yuio.parse.Int().widget(yuio.MISSING, node, None)
     assert widget.help_data.groups["Input Format"] == [([], node)]
+
+
+class TestTypeAliasType:
+    def test_a_plain_alias_converts_to_its_value(self):
+        alias = _t.TypeAliasType("Count", int)
+        parser = yuio.parse.from_type_hint(alias)
+        assert isinstance(parser, yuio.parse.Int)
+
+    def test_a_parametrized_alias_substitutes_its_arguments(self):
+        A = _t.TypeVar("A")
+        alias = _t.TypeAliasType("Pair", tuple[A, A], type_params=(A,))
+        assert repr(yuio.parse.from_type_hint(alias[int])) == "Tuple(Int, Int)"
+
+    def test_substitution_follows_the_alias_parameter_order(self):
+        A = _t.TypeVar("A")
+        B = _t.TypeVar("B")
+        alias = _t.TypeAliasType("Swapped", tuple[B, A], type_params=(A, B))
+        assert repr(yuio.parse.from_type_hint(alias[int, str])) == "Tuple(Str, Int)"
+
+    def test_an_alias_of_a_bare_parameter_converts_to_the_argument(self):
+        A = _t.TypeVar("A")
+        alias = _t.TypeAliasType("Id", A, type_params=(A,))
+        assert isinstance(yuio.parse.from_type_hint(alias[int]), yuio.parse.Int)
+
+    def test_an_alias_nested_in_an_alias_is_substituted_too(self):
+        A = _t.TypeVar("A")
+        pair = _t.TypeAliasType("Pair", tuple[A, A], type_params=(A,))
+        nested = _t.TypeAliasType("Nested", list[pair[A]], type_params=(A,))
+        assert repr(yuio.parse.from_type_hint(nested[int])) == "List(Tuple(Int, Int))"
+
+    def test_a_missing_argument_takes_the_parameter_default(self):
+        T = _t.TypeVar("T", default=int)
+        alias = _t.TypeAliasType("Items", list[T], type_params=(T,))
+        assert repr(yuio.parse.from_type_hint(alias)) == "List(Int)"
+        assert repr(yuio.parse.from_type_hint(alias[str])) == "List(Str)"
+
+    def test_a_default_may_refer_to_an_earlier_parameter(self):
+        A = _t.TypeVar("A")
+        B = _t.TypeVar("B", default=list[A])
+        alias = _t.TypeAliasType("Pair", tuple[A, B], type_params=(A, B))
+        assert repr(yuio.parse.from_type_hint(alias[int])) == "Tuple(Int, List(Int))"
+
+    def test_a_default_may_be_an_earlier_parameter_itself(self):
+        A = _t.TypeVar("A")
+        B = _t.TypeVar("B", default=A)
+        alias = _t.TypeAliasType("Pair", tuple[A, B], type_params=(A, B))
+        assert repr(yuio.parse.from_type_hint(alias[int])) == "Tuple(Int, Int)"
+
+    def test_a_default_of_none_is_a_default(self):
+        T = _t.TypeVar("T", default=None)
+        alias = _t.TypeAliasType("Maybe", int | T, type_params=(T,))
+        assert repr(yuio.parse.from_type_hint(alias)) == "Optional(Int)"
+
+    def test_a_bare_generic_alias_without_defaults_names_the_alias(self):
+        A = _t.TypeVar("A")
+        alias = _t.TypeAliasType("Pair", tuple[A, A], type_params=(A,))
+        with pytest.raises(TypeError, match=r"Pair takes 1 type argument"):
+            yuio.parse.from_type_hint(alias)
+
+    @pytest.mark.skipif(
+        sys.version_info < (3, 11), reason="generic aliases can't unpack before 3.11"
+    )
+    def test_a_type_var_tuple_packs_the_remaining_arguments(self):
+        K = _t.TypeVar("K")
+        Ts = _t.TypeVarTuple("Ts")
+        row = _t.TypeAliasType("Row", tuple[_t.Unpack[Ts]], type_params=(Ts,))
+        assert repr(yuio.parse.from_type_hint(row[int, str])) == "Tuple(Int, Str)"
+        table = _t.TypeAliasType(
+            "Table", dict[K, tuple[_t.Unpack[Ts]]], type_params=(K, Ts)
+        )
+        assert (
+            repr(yuio.parse.from_type_hint(table[str, int, int]))
+            == "Dict(_DictElementParser(Str, Tuple(Int, Int)))"
+        )
+
+
+class TestRegisterTypeHintConversionFor:
+    @pytest.fixture(autouse=True)
+    def isolated_registry(self, monkeypatch: pytest.MonkeyPatch):
+        monkeypatch.setattr(
+            yuio.parse,
+            "_FROM_TYPE_HINT_CALLBACKS",
+            list(yuio.parse._FROM_TYPE_HINT_CALLBACKS),
+        )
+
+    def test_a_registered_class_converts_through_its_callback(self):
+        class Foo: ...
+
+        marker = yuio.parse.Str()
+        yuio.parse.register_type_hint_conversion_for(Foo, lambda *_: marker)
+        assert yuio.parse.from_type_hint(Foo) is marker
+
+    def test_a_registered_generic_class_receives_its_arguments(self):
+        T = _t.TypeVar("T")
+
+        class Box(_t.Generic[T]): ...
+
+        seen: list[tuple[object, tuple[object, ...]]] = []
+
+        def cb(ty, origin, args):
+            seen.append((origin, args))
+            return yuio.parse.Str()
+
+        yuio.parse.register_type_hint_conversion_for(Box, cb)
+        yuio.parse.from_type_hint(Box[int])
+        assert seen == [(Box, (int,))]
+
+    def test_an_unrelated_type_does_not_reach_the_callback(self):
+        class Foo: ...
+
+        yuio.parse.register_type_hint_conversion_for(Foo, lambda *_: yuio.parse.Str())
+        assert isinstance(yuio.parse.from_type_hint(int), yuio.parse.Int)
+
+    def test_uses_delim_lets_the_callback_pick_nested_delimiters(self):
+        T = _t.TypeVar("T")
+
+        class Bag(_t.Generic[T]): ...
+
+        seen: list[str | None] = []
+
+        def cb(ty, origin, args):
+            seen.append(yuio.parse.suggest_delim_for_type_hint_conversion())
+            return yuio.parse.from_type_hint(args[0])
+
+        yuio.parse.register_type_hint_conversion_for(Bag, cb, uses_delim=True)
+        yuio.parse.from_type_hint(Bag[Bag[int]])
+        assert seen == [None, ","]
+
+    def test_a_converter_registered_for_an_alias_wins_over_unwrapping(self):
+        alias = _t.TypeAliasType("UserId", int)
+        marker = yuio.parse.Str()
+        yuio.parse.register_type_hint_conversion_for(alias, lambda *_: marker)
+        assert yuio.parse.from_type_hint(alias) is marker

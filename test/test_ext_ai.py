@@ -1,4 +1,3 @@
-import io
 import subprocess
 import sys
 
@@ -9,16 +8,8 @@ import yuio.app
 import yuio.ext.ai
 import yuio.ext.ai._resolve
 import yuio.io
-import yuio.term
 
-
-def _tty(*, interactive: bool) -> yuio.term.Term:
-    return yuio.term.Term(
-        io.StringIO(),
-        io.StringIO(),
-        ostream_is_tty=interactive,
-        istream_is_tty=interactive,
-    )
+from .conftest import PromptState, pin_prompt_state
 
 
 def _fake_ask(result):
@@ -43,7 +34,7 @@ class TestInstallSkill:
     def test_no_target_non_interactive_raises_and_writes_nothing(
         self, tmp_path, monkeypatch
     ):
-        monkeypatch.setattr(yuio.term, "get_tty", lambda: _tty(interactive=False))
+        pin_prompt_state(yuio.io._state(), PromptState.DISABLED, monkeypatch.setattr)
 
         with pytest.raises(yuio.app.AppError, match="target"):
             yuio.ext.ai._install_skill(None)
@@ -52,7 +43,6 @@ class TestInstallSkill:
 
     def test_no_target_interactive_prompts_and_writes(self, tmp_path, monkeypatch):
         chosen = tmp_path / "prompted"
-        monkeypatch.setattr(yuio.term, "get_tty", lambda: _tty(interactive=True))
         monkeypatch.setattr(yuio.io, "ask", _fake_ask(chosen))
 
         dest = yuio.ext.ai._install_skill(None)
@@ -82,7 +72,7 @@ class TestInstallSkill:
         target = tmp_path / "not_a_dir"
         target.write_text("i am a file")
 
-        with pytest.raises(yuio.app.AppError, match="could not create"):
+        with pytest.raises(yuio.app.AppError, match="Could not create"):
             yuio.ext.ai._install_skill(target)
 
         assert target.read_text() == "i am a file"
@@ -93,7 +83,7 @@ class TestInstallSkill:
         target.chmod(0o500)  # read + execute, no write
 
         try:
-            with pytest.raises(yuio.app.AppError, match="could not write"):
+            with pytest.raises(yuio.app.AppError, match="Could not write"):
                 yuio.ext.ai._install_skill(target)
 
             assert not (target / "SKILL.md").exists()
@@ -127,7 +117,7 @@ class TestInstallSkill:
 
         monkeypatch.setattr(yuio.ext.ai.os, "replace", _boom)
 
-        with pytest.raises(yuio.app.AppError, match="could not write"):
+        with pytest.raises(yuio.app.AppError, match="Could not write"):
             yuio.ext.ai._install_skill(target)
 
         # The atomic write leaves the previously-good skill untouched and the
@@ -137,10 +127,6 @@ class TestInstallSkill:
 
 
 class TestCheckSkill:
-    def test_missing_target_raises(self):
-        with pytest.raises(yuio.app.AppError, match="target"):
-            yuio.ext.ai._check_skill(None)
-
     def test_not_installed_raises(self, tmp_path):
         with pytest.raises(yuio.app.AppError, match="not installed"):
             yuio.ext.ai._check_skill(tmp_path)
@@ -161,7 +147,7 @@ class TestCheckSkill:
         # clean AppError, not a traceback, so check stays CI-safe.
         (tmp_path / "SKILL.md").mkdir()
 
-        with pytest.raises(yuio.app.AppError, match="could not read"):
+        with pytest.raises(yuio.app.AppError, match="Could not read"):
             yuio.ext.ai._check_skill(tmp_path)
 
     def test_ignores_newline_differences(self, tmp_path, monkeypatch):

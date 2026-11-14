@@ -6,18 +6,18 @@ Bugs and gaps in the **yuio library source** (not the docs or the agent skill), 
 
 Priorities are the reporter's estimate, not yuio's: **P1** = crash/incorrect output on ordinary input; **P2** = misleading docstring or untested behavior; **P3** = cosmetic or a documented limitation.
 
-## Resolution status (uncommitted)
+## Resolution status
 
-Everything except BUG-10 is fixed in the current uncommitted changes (`yuio/md.py`,
-`yuio/doc.py`, `yuio/rst.py`, `yuio/parse.py`, `yuio/io.py`, plus tests):
+Everything except BUG-10 is fixed and committed on `main` (verified at `a408af2`; see
+[yuio-source-bugs-units.md](yuio-source-bugs-units.md) for per-item evidence):
 
 - **Fixed:** BUG-1 (images render as a link with alt text), BUG-2 (`RstParser`
   docstring now says ReStructuredText), BUG-3 (`doc_inline` docstring scoped to JSON
   schema, "does not affect Sphinx"), BUG-4 (`yuio.md`/`io.md`/`io.rst` docstrings
   corrected — most CommonMark; tables/raw HTML/autolinks unsupported, hard break =
-  trailing backslash), BUG-5 / BUG-7 / BUG-8 (tests added for `doc_format`,
-  conditional directives, md images), BUG-9 (unknown-directive title no longer uses
-  RST syntax), BUG-6 (`__yuio_short_help__` test) reported fixed as well.
+  trailing backslash), BUG-5 / BUG-6 / BUG-7 / BUG-8 (tests added for `doc_format`,
+  `__yuio_short_help__`, conditional directives, md images), BUG-9 (unknown-directive
+  title no longer uses RST syntax).
 - **Open:** BUG-10 (RST substitutions and inline internal targets parsed but inert —
   a documented limitation).
 

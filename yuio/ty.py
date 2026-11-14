@@ -158,6 +158,8 @@ else:
 
 __all__ = [
     "Dir",
+    "ExistingDir",
+    "ExistingFile",
     "ExistingPath",
     "File",
     "GitRepo",
@@ -167,6 +169,8 @@ __all__ = [
     "NonEmptyList",
     "NonEmptySet",
     "NonEmptyStr",
+    "NonExistentDir",
+    "NonExistentFile",
     "NonExistentPath",
     "NonNegFloat",
     "NonNegInt",
@@ -270,13 +274,37 @@ Filepath pointing to an existing file or directory.
 
 File: _t.TypeAlias = _t.Annotated[Path, yuio.parse.File()]
 """
+Filepath pointing to a regular file, which may not exist yet.
+
+"""
+
+ExistingFile: _t.TypeAlias = _t.Annotated[Path, yuio.parse.ExistingFile()]
+"""
 Filepath pointing to an existing regular file.
+
+"""
+
+NonExistentFile: _t.TypeAlias = _t.Annotated[Path, yuio.parse.NonExistentFile()]
+"""
+Filepath pointing to a regular file that doesn't exist yet.
 
 """
 
 Dir: _t.TypeAlias = _t.Annotated[Path, yuio.parse.Dir()]
 """
+Filepath pointing to a directory, which may not exist yet.
+
+"""
+
+ExistingDir: _t.TypeAlias = _t.Annotated[Path, yuio.parse.ExistingDir()]
+"""
 Filepath pointing to an existing directory.
+
+"""
+
+NonExistentDir: _t.TypeAlias = _t.Annotated[Path, yuio.parse.NonExistentDir()]
+"""
+Filepath pointing to a directory that doesn't exist yet.
 
 """
 

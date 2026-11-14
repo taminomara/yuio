@@ -1636,13 +1636,8 @@ def _write_zsh_script(
 
     needs_cache_cleanup = False
 
-    zsh_completions_home = data_home / "zsh/completions"
-
-    if not zsh_completions_home.exists():
-        zsh_completions_home.mkdir(parents=True)
-        # Completions home needs rwxr-xr-x, otherwise zsh will not load
-        # our completion scripts.
-        zsh_completions_home.chmod(mode=0o755)
+    zsh_completions_home = data_home / "zsh/site-functions"
+    zsh_completions_home.mkdir(mode=0o755, parents=True, exist_ok=True)
 
     script_dest = zsh_completions_home / ("_" + true_prog)
 
@@ -1684,6 +1679,7 @@ def _write_zsh_script(
 
     if install:
         if str(zsh_completions_home) not in fpath:
+            zprofile_path.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
             with open(zprofile_path, "a") as f:
                 f.write(zprofile_append_text)
             yuio.io.info(
@@ -1823,7 +1819,7 @@ def _write_pwsh_script(
         return
 
     profile_path = pathlib.Path(profile_s).expanduser().resolve()
-    profile_path.parent.mkdir(exist_ok=True, parents=True)
+    profile_path.parent.mkdir(mode=0o755, exist_ok=True, parents=True)
 
     data_dir = data_home / "yuio/pwsh"
     loader_path = data_dir / "LoadCompletions.ps1"
@@ -1889,9 +1885,10 @@ def _write_script(
         .replace("@version@", yuio.__version__)
     )
 
-    path.parent.mkdir(exist_ok=True, parents=True)
-    path.write_text(script)
+    path.parent.mkdir(mode=0o755, exist_ok=True, parents=True)
+    path.touch(mode=0o755)
     path.chmod(0o755)
+    path.write_text(script)
 
 
 def _write_pwsh_loader(loader_path: pathlib.Path, data_dir: pathlib.Path):

@@ -863,6 +863,13 @@ def _query_term(ostream: _t.TextIO, istream: _t.TextIO, query: str) -> str | Non
         ostream.flush()
 
 
+# Emulators with a `TERM` entry of their own that have only ever rendered
+# 24-bit color, for when `COLORTERM` was dropped by `ssh` or `sudo`.
+_TRUECOLOR_TERMS = frozenset(
+    {"xterm-kitty", "xterm-ghostty", "alacritty", "foot", "wezterm", "rio", "contour"}
+)
+
+
 def _detect_color_support_from_env() -> ColorSupport:
     term = os.environ.get("TERM", "").lower()
     colorterm = os.environ.get("COLORTERM", "").lower()
@@ -871,9 +878,16 @@ def _detect_color_support_from_env() -> ColorSupport:
         return detect_ci_color_support()
     elif os.name == "nt":
         return ColorSupport.NONE
-    elif colorterm in ("truecolor", "24bit") or term in (
-        "xterm-kitty",
-        "xterm-ghostty",
+    elif term in ("dumb", "unknown"):
+        return ColorSupport.NONE
+    elif (
+        colorterm in ("truecolor", "24bit")
+        or term in _TRUECOLOR_TERMS
+        # ncurses' RGB entries (`xterm-direct`, `tmux-direct256`, ...) and
+        # the hand-made `xterm-24bit`/`eat-truecolor` kind.
+        or "-direct" in term
+        or "truecolor" in term
+        or "24bit" in term
     ):
         return ColorSupport.ANSI_TRUE
     elif colorterm in ("yes", "true") or "256color" in term or term == "screen":
@@ -881,7 +895,9 @@ def _detect_color_support_from_env() -> ColorSupport:
             return ColorSupport.ANSI_TRUE
         else:
             return ColorSupport.ANSI_256
-    elif "linux" in term or "color" in term or "ansi" in term or "xterm" in term:
+    elif term:
+        # Any other named terminal is an emulator, and emulators render SGR colors
+        # whatever their terminfo entry claims.
         return ColorSupport.ANSI
 
     return ColorSupport.NONE

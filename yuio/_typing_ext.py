@@ -13,6 +13,7 @@ import abc as _abc
 import re as _re
 import types as _types
 
+import typing as _typing
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -23,6 +24,95 @@ else:
 
 def is_union(origin):
     return origin is _t.Union or origin is _types.UnionType
+
+
+# `typing_extensions` ships its own `TypeAliasType` on 3.12 and 3.13,
+# while the `type` statement creates the `typing` one.
+_TYPE_ALIAS_TYPES = tuple(
+    {
+        cls
+        for cls in (
+            getattr(_typing, "TypeAliasType", None),
+            getattr(_t, "TypeAliasType", None),
+        )
+        if cls is not None
+    }
+)
+
+
+def is_type_alias(ty):
+    return isinstance(ty, _TYPE_ALIAS_TYPES)
+
+
+_TYPE_VAR_TUPLE_TYPES = tuple(
+    {
+        cls
+        for cls in (
+            getattr(_typing, "TypeVarTuple", None),
+            getattr(_t, "TypeVarTuple", None),
+        )
+        if cls is not None
+    }
+)
+
+
+def substitute_type_alias(alias, args):
+    # The aliased value with `alias[args]` filled into its type parameters.
+    return _fill_type_params(alias.__value__, _bind_type_params(alias, args))
+
+
+def _is_type_var_tuple(param):
+    return isinstance(param, _TYPE_VAR_TUPLE_TYPES)
+
+
+def _bind_type_params(alias, args):
+    # Each parameter gets an argument, its default, or, for a `TypeVarTuple`,
+    # the arguments the parameters after it leave over.
+    params = alias.__type_params__
+    rest = list(args)
+    bound = {}
+    for i, param in enumerate(params):
+        if _is_type_var_tuple(param):
+            n = len(rest) - (len(params) - i - 1)
+            if n < 0:
+                raise _arity_error(alias, args)
+            bound[param], rest = tuple(rest[:n]), rest[n:]
+        elif rest:
+            bound[param] = rest.pop(0)
+        else:
+            default = getattr(param, "__default__", _t.NoDefault)
+            if default is _t.NoDefault:
+                raise _arity_error(alias, args)
+            bound[param] = _fill_type_params(default, bound)
+    if rest:
+        raise _arity_error(alias, args)
+    return bound
+
+
+def _fill_type_params(hint, bound):
+    # `hint` with its type parameters replaced by what they are bound to.
+    if isinstance(hint, _typing.TypeVar):
+        return bound[hint]
+    params = getattr(hint, "__parameters__", ())
+    if not params:
+        return hint
+    filled = []
+    for param in params:
+        if _is_type_var_tuple(param):
+            filled.extend(bound[param])
+        else:
+            filled.append(bound[param])
+    return hint[tuple(filled)]
+
+
+def _arity_error(alias, args):
+    params = alias.__type_params__
+    n = sum(not _is_type_var_tuple(p) for p in params)
+    bound = "at least " if n < len(params) else ""
+    return TypeError(
+        f"{alias.__name__} takes {bound}{n} type argument{'s' if n != 1 else ''}, "
+        f"got {len(args)}"
+    )
 
 
 if TYPE_CHECKING:
