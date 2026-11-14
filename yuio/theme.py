@@ -772,7 +772,7 @@ class _ThemeMeta(type):
                 finally:
                     self._Theme__expected_source = prev_expected_source
 
-            setattr(cls, "__init__", _wrapped_init)
+            setattr(cls, "__init__", _wrapped_init)  # noqa: B010
 
         # Patch `for_term` so that it handles `__expected_source`.
         if for_term := cls.__dict__.get("for_term", None):
@@ -793,7 +793,7 @@ class _ThemeMeta(type):
                 result._Theme__expected_source = prev_expected_source
                 return result
 
-            setattr(cls, "for_term", _wrapped_for_term)
+            setattr(cls, "for_term", _wrapped_for_term)  # noqa: B010
 
         return cls
 

@@ -51,14 +51,14 @@ async def install_async(packages: list[str]):
 
         with yuio.io.Task(pkg, persistent=True) as pkg_task:  # [1]_
             pkg_task.comment("downloading")
-            for i in range(20):
-                pkg_task.progress((i + 1) / 20)
+            for step in range(20):
+                pkg_task.progress((step + 1) / 20)
                 await asyncio.sleep(0.2)
             pkg_task.comment("installing")
             await asyncio.sleep(0.5)
 
     with yuio.io.Task("Installing packages") as task:
-        time.sleep(2)
+        await asyncio.sleep(2)
 
         task.progress(0)
 

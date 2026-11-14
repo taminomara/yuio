@@ -270,10 +270,17 @@ if sys.version_info >= (3, 14):
 else:
 
     class _Interpolation:
+        value: object
+        expression: str
+        conversion: _t.Literal["a", "r", "s"] | None
+        format_spec: str
+
         def __class_getitem__(cls, item):
             return cls
 
-    class _Template: ...
+    class _Template:
+        strings: tuple[str, ...]
+        interpolations: tuple[_Interpolation, ...]
 
     _Interpolation.__module__ = "string.templatelib"
     _Interpolation.__name__ = "Interpolation"
@@ -490,7 +497,7 @@ def repr_from_rich(cls: type[RichReprProtocolT], /) -> type[RichReprProtocolT]:
 
     """
 
-    setattr(cls, "__repr__", _repr_from_rich_impl)
+    cls.__repr__ = _repr_from_rich_impl
     return cls
 
 
@@ -1489,8 +1496,7 @@ def _unwrap_base_color(x, theme: yuio.theme.Theme):
             color = color | base_color
         else:
             color = base_color
-    else:
-        return x, color
+    return x, color
 
 
 def _percent_format_repl_str(
@@ -1644,13 +1650,12 @@ def _apply_format(
 
 
 __TAG_RE = re.compile(
-    r"""
+    rf"""
           <c (?P<tag_open>[a-z0-9 _/@:-]+)>         # _Color tag open.
         | </c>                                      # _Color tag close.
-        | \\(?P<punct>[%(punct)s])                  # Escape character.
+        | \\(?P<punct>[{re.escape(string.punctuation)}])  # Escape character.
         | (?<!`)(`+)(?!`)(?P<code>.*?)(?<!`)\3(?!`) # Inline code block (backticks).
-    """
-    % {"punct": re.escape(string.punctuation)},
+    """,
     re.VERBOSE | re.MULTILINE,
 )
 __NEG_NUM_RE = re.compile(r"^-(0x[0-9a-fA-F]+|0b[01]+|\d+(e[+-]?\d+)?)$")
@@ -1814,25 +1819,24 @@ _NOWHITESPACE = r"[^ \r\n\t\v\b\f]"
 
 # Copied from textwrap with some modifications in newline handling
 _WORDSEP_RE = re.compile(
-    r"""
+    rf"""
     ( # newlines and line feeds are matched one-by-one
         (?:\r\n|\r|\n|\v\r\n|\v\r|\v\n|\v)
     | # any whitespace
         [ \t\b\f]+
     | # em-dash between words
-        (?<=%(wp)s) -{2,} (?=\w)
+        (?<={_WORD_PUNCT}) -{{2,}} (?=\w)
     | # word, possibly hyphenated
-        %(nws)s+? (?:
+        {_NOWHITESPACE}+? (?:
         # hyphenated word
-            -(?: (?<=%(lt)s{2}-) | (?<=%(lt)s-%(lt)s-))
-            (?= %(lt)s -? %(lt)s)
+            -(?: (?<={_LETTER}{{2}}-) | (?<={_LETTER}-{_LETTER}-))
+            (?= {_LETTER} -? {_LETTER})
         | # end of word
             (?=[ \r\n\t\v\b\f]|\Z)
         | # em-dash
-            (?<=%(wp)s) (?=-{2,}\w)
+            (?<={_WORD_PUNCT}) (?=-{{2,}}\w)
         )
-    )"""
-    % {"wp": _WORD_PUNCT, "lt": _LETTER, "nws": _NOWHITESPACE},
+    )""",
     re.VERBOSE,
 )
 _WORDSEP_NL_RE = re.compile(r"(\r\n|\r|\n|\v\r\n|\v\r|\v\n|\v)")
@@ -2999,7 +3003,7 @@ class ReprContext:
         self._state = _ReprContextState.NORMAL
 
     def _print_rich_repr(self, value):
-        rich_repr = getattr(value, "__rich_repr__")
+        rich_repr = value.__rich_repr__
         angular = getattr(rich_repr, "angular", False)
 
         if angular:

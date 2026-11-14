@@ -2755,16 +2755,16 @@ class TestGrid:
                 lambda widget: widget.get_option(),
                 None,
             )
-        for event, index in events:
+        for event, expected_index in events:
             widget_checker.keyboard_event(event)
             widget_checker.expect_widget_eq(
                 lambda widget: widget.index,
-                index,
+                expected_index,
             )
-            if index is not None:
+            if expected_index is not None:
                 widget_checker.expect_widget_eq(
                     lambda widget: widget.get_option().value,  # pyright:ignore[reportOptionalMemberAccess]
-                    index,
+                    expected_index,
                 )
             else:
                 widget_checker.expect_widget_eq(

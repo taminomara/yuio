@@ -30,7 +30,6 @@ def git_env(monkeypatch):
     monkeypatch.setenv("GIT_COMMITTER_NAME", "committer")
     monkeypatch.setenv("GIT_COMMITTER_EMAIL", "committer@example.com")
     monkeypatch.setenv("GIT_COMMITTER_DATE", "2020-01-02T00:00:00Z")
-    pass
 
 
 @pytest.fixture

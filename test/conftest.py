@@ -154,13 +154,13 @@ def make_term(
     ostream: _t.TextIO, istream: _t.TextIO, **overrides: _t.Any
 ) -> yuio.term.InteractiveTerm:
     # A full-featured terminal unless `overrides` says otherwise.
-    kwargs: dict[str, _t.Any] = dict(
-        color_support=yuio.term.ColorSupport.ANSI_TRUE,
-        ostream_is_tty=True,
-        istream_is_tty=True,
-        is_same_device=True,
-        is_unicode=True,
-    )
+    kwargs: dict[str, _t.Any] = {
+        "color_support": yuio.term.ColorSupport.ANSI_TRUE,
+        "ostream_is_tty": True,
+        "istream_is_tty": True,
+        "is_same_device": True,
+        "is_unicode": True,
+    }
     kwargs.update(overrides)
     return yuio.term.InteractiveTerm(ostream, istream, **kwargs)
 
@@ -521,6 +521,7 @@ def run_isolated_snippet(
     script.write_text(textwrap.dedent(snippet), encoding="utf-8")
     proc = subprocess.run(
         [sys.executable, str(script)],
+        check=False,
         env=clean_child_env(extra_env),
         cwd=tmp_path,
         capture_output=True,
@@ -602,6 +603,7 @@ def run_on_a_terminal(
     env.update({"TERM": "xterm-256color", **(extra_env or {})})
     proc = subprocess.run(
         [sys.executable, "emulator.py", "script.py", stdin],
+        check=False,
         cwd=tmp_path,
         env=env,
         capture_output=True,
@@ -627,6 +629,7 @@ def _pyright_diagnostics(workdir: pathlib.Path) -> set[Diagnostic]:
     )
     proc = subprocess.run(
         [exe, "--outputjson", "snippet.py"],
+        check=False,
         cwd=workdir,
         capture_output=True,
         text=True,
@@ -656,6 +659,7 @@ def _ty_diagnostics(workdir: pathlib.Path) -> set[Diagnostic]:
             "concise",
             "snippet.py",
         ],
+        check=False,
         cwd=workdir,
         capture_output=True,
         text=True,
@@ -688,6 +692,7 @@ def _pyrefly_diagnostics(workdir: pathlib.Path) -> set[Diagnostic]:
             "json",
             "snippet.py",
         ],
+        check=False,
         cwd=workdir,
         capture_output=True,
         text=True,
@@ -880,7 +885,7 @@ class _KeyboardEventStream:
     ) -> tuple[traceback.StackSummary, T]:
         stack_summary, event = self._next_any()
         if not isinstance(event, expected_event_kind):
-            raise AssertionError(
+            raise AssertionError(  # noqa: TRY004
                 f"expected {expected_event_kind.__name__}, got {event}"
             )
         return stack_summary, event
@@ -958,7 +963,7 @@ class _KeyboardEventStream:
         except Exception as e:
             stack_summary_text = "".join(stack_summary.format())
             e.args = (f"{e}\n\nAssertion origin:\n\n{stack_summary_text}",)
-            raise e
+            raise
 
 
 _CURRENT_IOSTREAM_MOCK: _KeyboardEventStream | None = None

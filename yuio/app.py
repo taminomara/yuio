@@ -638,7 +638,7 @@ class CommandInfo:
         self,
         name: str,
         command: App[_t.Any],
-        namespace: yuio.cli.ConfigNamespace["_CommandConfig"],
+        namespace: yuio.cli.ConfigNamespace[_CommandConfig],
     ):
         self.name = name
         """
@@ -1014,10 +1014,10 @@ class App(_t.Generic[C]):
 
         @functools.wraps(command)
         def wrapped_command(*args, **kwargs):
-            a_params: list[str] = getattr(self._config_type, "_a_params")
-            a_kw_params: list[str] = getattr(self._config_type, "_a_kw_params")
-            var_a_param: str | None = getattr(self._config_type, "_var_a_param")
-            kw_params: list[str] = getattr(self._config_type, "_kw_params")
+            a_params: list[str] = self._config_type._a_params
+            a_kw_params: list[str] = self._config_type._a_kw_params
+            var_a_param: str | None = self._config_type._var_a_param
+            kw_params: list[str] = self._config_type._kw_params
 
             i = 0
 
@@ -1300,7 +1300,7 @@ class App(_t.Generic[C]):
         except yuio.cli.ArgumentError as e:
             yuio.io.raw(e, add_newline=True, wrap=True)
             sys.exit(1)
-        except (AppError, yuio.cli.ArgumentError, yuio.parse.ParsingError) as e:
+        except (AppError, yuio.parse.ParsingError) as e:
             yuio.io.failure(e)
             sys.exit(1)
         except KeyboardInterrupt:
@@ -1383,13 +1383,13 @@ class App(_t.Generic[C]):
 
     def _invoke(
         self,
-        namespace: yuio.cli.ConfigNamespace["_CommandConfig"],
+        namespace: yuio.cli.ConfigNamespace[_CommandConfig],
         command_info: CommandInfo,
     ) -> bool | None:
         return self._callback(namespace.config, command_info)
 
     def _get_subcommand(
-        self, namespace: yuio.cli.ConfigNamespace["_CommandConfig"]
+        self, namespace: yuio.cli.ConfigNamespace[_CommandConfig]
     ) -> CommandInfo | None:
         config = namespace.config
         if config._subcommand is None:

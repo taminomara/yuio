@@ -81,8 +81,10 @@ class ApiRefTransform(SphinxPostTransform):
     ):
         nodes = bullet_list("")
         children = [name for name in object if not name.startswith("@")]
-        for name in sorted(children, key=lambda name: sortkey(name, object[name])):
-            nodes += self.make_object_ref(object[name], name, f"{path}.{name}", filter)
+        for child in sorted(children, key=lambda c: sortkey(c, object[c])):
+            nodes += self.make_object_ref(
+                object[child], child, f"{path}.{child}", filter
+            )
         return nodes
 
 

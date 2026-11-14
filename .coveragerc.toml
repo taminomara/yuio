@@ -1,16 +1,16 @@
 [run]
-patch = ["subprocess"]
-relative_files = true
-
-[report]
-include = ["yuio/**/*.py"]
+data_file = ".coverage/data"
+source = ["yuio"]
 omit = [
     "yuio/_version.py",
     "yuio/_typing.py",
     "yuio/_typing_ext.py",
     "yuio/_dist/**/*.py",
-    "test/**/*.py",
 ]
+patch = ["subprocess"]
+relative_files = true
+
+[report]
 exclude_also = [
     "def __repr__",
     "def __rich_repr__",

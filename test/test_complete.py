@@ -133,9 +133,7 @@ class TestCollector:
             collector.add(c)
 
         result = [(c.iprefix, c.completion, c.isuffix) for c in collector.finalize()]
-        expected = list(
-            sorted([c for c in completions.values() if c], key=lambda x: x[1])
-        )
+        expected = sorted([c for c in completions.values() if c], key=lambda x: x[1])
         assert result == expected
 
     @pytest.mark.parametrize(
@@ -458,22 +456,20 @@ def test_tuple():
 
 
 def _get_file_completions(base: str, l: list[yuio.complete.Completion]):
-    return list(
-        sorted(
-            [
-                (
-                    c.iprefix.replace(base, "__base__"),
-                    c.completion.replace(base, "__base__"),
-                    c.isuffix.replace(base, "__base__"),
-                    c.rsuffix,
-                    c.rsymbols,
-                    c.dprefix,
-                    c.dsuffix,
-                    c.comment,
-                )
-                for c in l
-            ]
-        )
+    return sorted(
+        [
+            (
+                c.iprefix.replace(base, "__base__"),
+                c.completion.replace(base, "__base__"),
+                c.isuffix.replace(base, "__base__"),
+                c.rsuffix,
+                c.rsymbols,
+                c.dprefix,
+                c.dsuffix,
+                c.comment,
+            )
+            for c in l
+        ]
     )
 
 

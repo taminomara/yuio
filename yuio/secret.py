@@ -43,11 +43,11 @@ __all__ = [
     "SecretValue",
 ]
 
-T = _t.TypeVar("T", covariant=True)
+T_co = _t.TypeVar("T_co", covariant=True)
 
 
 @dataclass(frozen=True, unsafe_hash=True, slots=True)
-class SecretValue(_t.Generic[T]):
+class SecretValue(_t.Generic[T_co]):
     """
     A simple wrapper that prevents inner value from accidentally leaking to logs
     or messages: it returns ``"***"`` when converted to string via
@@ -55,7 +55,7 @@ class SecretValue(_t.Generic[T]):
 
     """
 
-    data: T
+    data: T_co
     """
     Secret data.
 

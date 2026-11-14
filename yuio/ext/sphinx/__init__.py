@@ -600,6 +600,10 @@ from __future__ import annotations
 
 from sphinx.application import Sphinx
 
+__all__ = [
+    "setup",
+]
+
 
 def setup(app: Sphinx):
     import yuio.ext.sphinx._setup

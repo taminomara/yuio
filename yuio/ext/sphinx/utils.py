@@ -28,6 +28,17 @@ if TYPE_CHECKING:
 else:
     from yuio import _typing as _t
 
+__all__ = [
+    "CfgPath",
+    "CmdPath",
+    "cmd2cfg",
+    "parse_cfg_path",
+    "parse_cmd_path",
+    "patch_document_title_ids",
+    "read_parenthesized_until",
+    "type_to_nodes",
+]
+
 
 _logger = sphinx.util.logging.getLogger("yuio.ext.sphinx")
 

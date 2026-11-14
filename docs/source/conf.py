@@ -123,11 +123,11 @@ class TypeAliasForwardRef(inspect.TypeAliasForwardRef):
 
     def __or__(self, value):
         import typing
-        return typing.Union[self, value]
+        return typing.Union[self, value]  # noqa: UP007
 
     def __ror__(self, value):
         import typing
-        return typing.Union[value, self]
+        return typing.Union[value, self]  # noqa: UP007
 
 inspect.TypeAliasForwardRef = TypeAliasForwardRef
 del TypeAliasForwardRef

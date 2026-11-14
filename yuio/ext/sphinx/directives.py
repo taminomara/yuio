@@ -13,6 +13,14 @@ from docutils import nodes
 from docutils.transforms.misc import CallBack
 from sphinx.util.docutils import SphinxDirective
 
+__all__ = [
+    "CutIfNotSphinx",
+    "IfNotOptDoc",
+    "IfNotSphinx",
+    "IfOptDoc",
+    "IfSphinx",
+]
+
 
 class IfSphinx(SphinxDirective):
     has_content = True

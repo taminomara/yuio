@@ -1102,7 +1102,7 @@ class TestLiteral:
     def test_enum_by_name_and_to_dash_case_magic(self):
         class LogLevel(enum.Enum):
             __yuio_by_name__ = True
-            __yuio_to_dash_case__ = True
+            __yuio_to_dash_case__ = True  # noqa: PIE796
 
             DEBUG_VERBOSE = 0
             INFO = 1
@@ -1146,7 +1146,7 @@ class TestDecimal:
     def test_parse(self):
         parser = yuio.parse.Decimal()
         assert parser.parse("1.5") == Decimal("1.5")
-        assert parser.parse("-10") == Decimal("-10")
+        assert parser.parse("-10") == Decimal(-10)
         assert parser.parse_config(1.0) == Decimal("1.0")
         assert parser.parse_config("1.5") == Decimal("1.5")
         with pytest.raises(yuio.parse.ParsingError, match=r"Can't parse"):
@@ -1288,7 +1288,7 @@ class TestJson:
             assert parser.parse_many(["1", "2", "3"])
         assert parser.describe().is_discardable()
         assert str(parser.describe()) == "<json>"
-        assert parser.describe_value(dict(a=0)) == "{'a': 0}"
+        assert parser.describe_value({"a": 0}) == "{'a': 0}"
 
     def test_unstructured(self):
         parser = yuio.parse.Json()
@@ -1306,7 +1306,7 @@ class TestJson:
             parser.to_json_schema(yuio.json_schema.JsonSchemaContext())
             == yuio.json_schema.Any()
         )
-        assert parser.to_json_value([1, dict(a=0)]) == [1, dict(a=0)]
+        assert parser.to_json_value([1, {"a": 0}]) == [1, {"a": 0}]
 
     def test_structured(self):
         parser = yuio.parse.Json(yuio.parse.List(yuio.parse.Int()))
@@ -1325,7 +1325,7 @@ class TestJson:
         ) == yuio.json_schema.Array(yuio.json_schema.Integer())
         assert parser.to_json_value([1, 2, 3]) == [1, 2, 3]
         with pytest.raises(TypeError):
-            parser.to_json_value([1, dict(a=10)])
+            parser.to_json_value([1, {"a": 10}])
 
     def test_from_type_hint_annotated_unstructured(self):
         parser = yuio.parse.from_type_hint(
@@ -3979,7 +3979,7 @@ def test_type_checks_still_raise_under_optimized_python():
         "        print('raised')\n"
     )
     res = subprocess.run(
-        [sys.executable, "-O", "-c", code], capture_output=True, text=True
+        [sys.executable, "-O", "-c", code], check=False, capture_output=True, text=True
     )
     assert res.returncode == 0, res.stderr
     assert res.stdout.split() == ["raised"] * 4

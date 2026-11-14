@@ -94,9 +94,9 @@ T = _t.TypeVar("T", str, bytes)
 
 Handler: _t.TypeAlias = (
     _t.Callable[..., None]
-    | "yuio.io.MessageChannelBase"
+    | "yuio.io.MessageChannelBase"  # noqa: TC010
     | logging.Logger
-    | "logging.LoggerAdapter[_t.Any]"
+    | "logging.LoggerAdapter[_t.Any]"  # noqa: TC010
     | str
 )
 """Anything that can receive a line of subprocess output.
@@ -300,9 +300,9 @@ def exec(
     input: str | None = None,
     capture_io: _t.Literal[True] = True,
     stdout: Handler | _t.Iterable[Handler] | None = None,
-    stderr: Handler | _t.Iterable[Handler] | None | "yuio.Missing" = yuio.MISSING,
+    stderr: Handler | _t.Iterable[Handler] | None | yuio.Missing = yuio.MISSING,
     text: _t.Literal[True] = True,
-) -> "ExecResult[str]": ...
+) -> ExecResult[str]: ...
 @_t.overload
 def exec(
     *args: str | pathlib.Path,
@@ -311,9 +311,9 @@ def exec(
     input: bytes | None = None,
     capture_io: _t.Literal[True] = True,
     stdout: Handler | _t.Iterable[Handler] | None = None,
-    stderr: Handler | _t.Iterable[Handler] | None | "yuio.Missing" = yuio.MISSING,
+    stderr: Handler | _t.Iterable[Handler] | None | yuio.Missing = yuio.MISSING,
     text: _t.Literal[False],
-) -> "ExecResult[bytes]": ...
+) -> ExecResult[bytes]: ...
 @_t.overload
 def exec(
     *args: str | pathlib.Path,
@@ -330,9 +330,9 @@ def exec(
     input: str | bytes | None = None,
     capture_io: bool = True,
     stdout: Handler | _t.Iterable[Handler] | None = None,
-    stderr: (Handler | _t.Iterable[Handler] | None | "yuio.Missing") = yuio.MISSING,
+    stderr: (Handler | _t.Iterable[Handler] | None | yuio.Missing) = yuio.MISSING,
     text: bool = True,
-) -> "ExecResult[str] | ExecResult[bytes] | None":
+) -> ExecResult[str] | ExecResult[bytes] | None:
     """Run an executable and return its captured output.
 
     :param args:

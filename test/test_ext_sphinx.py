@@ -3,7 +3,7 @@ import pytest
 # Sphinx is only available in the `doc` dependency group, not in `test`.
 pytest.importorskip("sphinx")
 
-from sphinx.application import Sphinx  # noqa: E402
+from sphinx.application import Sphinx
 
 CONF_PY = """
 import os

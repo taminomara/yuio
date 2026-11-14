@@ -7,7 +7,7 @@ import pytest
 
 import yuio
 import yuio._pkg_data
-import yuio.ext.ai._resolve as _resolve
+from yuio.ext.ai import _resolve
 
 _ROOT = _resolve._GUIDANCE_ROOT  # "ext/ai/_data/guidance"
 

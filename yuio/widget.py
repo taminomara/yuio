@@ -721,15 +721,13 @@ class RenderContext:
             self._frame_w = width
         else:
             self._frame_w -= x
-        if self._frame_w < 0:
-            self._frame_w = 0
+        self._frame_w = max(self._frame_w, 0)
 
         if height is not None:
             self._frame_h = height
         else:
             self._frame_h -= y
-        if self._frame_h < 0:
-            self._frame_h = 0
+        self._frame_h = max(self._frame_h, 0)
 
         self._frame_cursor_x = 0
         self._frame_cursor_y = 0
@@ -2026,8 +2024,8 @@ class _Binding:
 
     def __call__(self, fn: T, /) -> T:
         if not hasattr(fn, "__yuio_keybindings__"):
-            setattr(fn, "__yuio_keybindings__", [])
-        getattr(fn, "__yuio_keybindings__").append(self)
+            setattr(fn, "__yuio_keybindings__", [])  # noqa: B010
+        getattr(fn, "__yuio_keybindings__").append(self)  # noqa: B009
 
         return fn
 
@@ -2122,7 +2120,7 @@ class _Help:
                 else getattr(fn, "__doc__", None)
             ),
         )
-        setattr(fn, "__yuio_help__", h)
+        setattr(fn, "__yuio_help__", h)  # noqa: B010
 
         return fn
 
@@ -2967,8 +2965,7 @@ class Input(Widget[str]):
     def text(self, text: str, /):
         self.__text = text
         self.__wrapped_text = None
-        if self.pos > len(text):
-            self.pos = len(text)
+        self.pos = min(self.pos, len(text))
         self.__err_region = None
 
     @property
@@ -4717,8 +4714,8 @@ class Task(Widget[_t.Never]):
     @_t.overload
     def progress(
         self,
-        done: float | int,
-        total: float | int,
+        done: float,
+        total: float,
         /,
         *,
         unit: str = "",
@@ -4727,7 +4724,7 @@ class Task(Widget[_t.Never]):
 
     def progress(
         self,
-        *args: float | int | None,
+        *args: float | None,
         unit: str = "",
         ndigits: int | None = None,
     ):
@@ -4765,21 +4762,21 @@ class Task(Widget[_t.Never]):
             done *= 100
             unit = "%"
 
-        done_str = "%.*f" % (ndigits, done)
+        done_str = f"{done:.{ndigits}f}"
         if total is None:
             self._progress = progress
             self._progress_done = done_str + unit
             self._progress_total = None
         else:
-            total_str = "%.*f" % (ndigits, total)
+            total_str = f"{total:.{ndigits}f}"
             self._progress = done / total if total else 0
             self._progress_done = done_str
             self._progress_total = total_str + unit
 
     def progress_size(
         self,
-        done: float | int,
-        total: float | int,
+        done: float,
+        total: float,
         /,
         *,
         ndigits: int = 2,
@@ -4797,8 +4794,8 @@ class Task(Widget[_t.Never]):
             done_unit = ""
 
         self._progress = progress
-        self._progress_done = "%.*f%s" % (ndigits, done, done_unit)
-        self._progress_total = "%.*f%s" % (ndigits, total, total_unit)
+        self._progress_done = f"{done:.{ndigits}f}{done_unit}"
+        self._progress_total = f"{total:.{ndigits}f}{total_unit}"
 
     @staticmethod
     def __size(n):
@@ -4810,8 +4807,8 @@ class Task(Widget[_t.Never]):
 
     def progress_scale(
         self,
-        done: float | int,
-        total: float | int,
+        done: float,
+        total: float,
         /,
         *,
         unit: str = "",
@@ -4831,8 +4828,8 @@ class Task(Widget[_t.Never]):
             total_unit += unit
 
         self._progress = progress
-        self._progress_done = "%.*f%s" % (ndigits, done, done_unit)
-        self._progress_total = "%.*f%s" % (ndigits, total, total_unit)
+        self._progress_done = f"{done:.{ndigits}f}{done_unit}"
+        self._progress_total = f"{total:.{ndigits}f}{total_unit}"
 
     @staticmethod
     def __unit(n: float) -> tuple[float, str]:
@@ -5024,7 +5021,7 @@ class Task(Widget[_t.Never]):
                 rc.theme.get_color("task/progressbar/done/end"),
             )
 
-            for i in range(0, done_width):
+            for i in range(done_width):
                 rc.set_color(done_color(i / (total_width - 1)))
                 rc.write(progress_bar_done_symbol)
 

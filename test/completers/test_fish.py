@@ -52,13 +52,13 @@ def test_fish(test_cases, data_regression):
                 stderr=subprocess.STDOUT,
             ).decode()
         except subprocess.CalledProcessError as e:
-            results.append(dict(cmd=orig, err=e.output.decode()))
+            results.append({"cmd": orig, "err": e.output.decode()})
         else:
             results.append(
-                dict(
-                    cmd=orig,
-                    results=extract_results(result),
-                )
+                {
+                    "cmd": orig,
+                    "results": extract_results(result),
+                }
             )
 
     data_regression.check(results)

@@ -1,4 +1,3 @@
-# noqa: INP001
 import yuio.app
 import yuio.dbg
 

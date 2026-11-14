@@ -1,0 +1,102 @@
+# The team's python-template ruff policy, plus yuio's own settings.
+
+extend-exclude = ["examples/docs/*", "yuio/_dist/*"]
+
+[per-file-target-version]
+"test/**/*_314.py" = "py314"
+"examples/**/*" = "py314"
+"docs/**/*" = "py314"
+
+[lint]
+extend-select = [
+    "E4",     # Imports: one per line
+    "E7",     # Statements: `== None`, `== True`, `not x in y`, `type(a) == type(b)`
+    "E9",     # Syntax and I/O errors
+    "F",      # Pyflakes: undefined names, unused imports and variables, star imports
+    "I",      # Sorted imports; required `from __future__ import annotations`
+    "T20",    # No `print` / `pprint`
+    "PT",     # pytest style: fixtures, `parametrize`, `raises`
+    "RET",    # Consistent `return` statements
+    "SIM",    # Simplifiable `if`, `with`, `try`, comparisons
+    "SLOT",   # `__slots__` on subclasses of `str`, `tuple` and namedtuples
+    "RUF022", # Sorted `__all__`
+]
+ignore = [
+    "E402",   # Module level import not at top of file
+    "E722",   # Do not use bare `except`
+    "E741",   # Ambiguous variable name
+    "E731",   # Do not assign a `lambda` expression, use a `def`
+    "PT015",  # Assertion is always `False`
+    "PT011",  # Too broad error type
+    "PT012",  # `pytest.raises()` block should contain a single simple statement
+    "PT017",  # Found assertion on exception `e` in `except` block
+    "RET505", # Unnecessary `else` after `return` statement
+    "RET506", # Unnecessary `else` after `raise` statement
+    "RET507", # Unnecessary `else` after `continue` statement
+    "RET508", # Unnecessary `else` after `break` statement
+    "SIM103", # Return the negated condition directly
+    "SIM105", # Use `contextlib.suppress` instead of `try`-`except`-`pass`
+    "SIM108", # Use ternary operator instead of `if`-`else`-block
+    "SIM114", # Combine `if` branches using logical `or` operator
+    "SIM118", # Use `key in dict` instead of `key in dict.keys()`
+    "INP001", # Allow implicit packages.
+    "RUF012", # Mutable class default: we treat such defaults as read-only
+    "S110",   # `try`-`except`-`pass`
+    "PYI034", # `__enter__` should return `Self`: test doubles return the scripted object on purpose
+    "BLE001", # Do not catch blind exception
+]
+extend-safe-fixes = [
+    "RUF022", # Sort `__all__`.
+    "PT006",  # Rewrite arguments for `pytest.mark.parametrize`.
+]
+future-annotations = true
+typing-modules = ["yuio._typing"]
+
+[lint.per-file-ignores]
+"test/**/*" = ["T20", "I002", "SIM102", "SIM117", "UP037"]
+"examples/**/*" = ["T20", "I002"]
+"docs/**/*" = ["T20", "I002"]
+
+[lint.flake8-bugbear]
+# yuio declares a field by calling these in the parameter default.
+extend-immutable-calls = [
+    "yuio.app.bool_option",
+    "yuio.app.collect_option",
+    "yuio.app.count_option",
+    "yuio.app.field",
+    "yuio.app.inline",
+    "yuio.app.parse_many_option",
+    "yuio.app.parse_one_option",
+    "yuio.app.positional",
+    "yuio.app.store_const_option",
+    "yuio.app.store_false_option",
+    "yuio.app.store_true_option",
+    "yuio.config.bool_option",
+    "yuio.config.collect_option",
+    "yuio.config.count_option",
+    "yuio.config.field",
+    "yuio.config.inline",
+    "yuio.config.parse_many_option",
+    "yuio.config.parse_one_option",
+    "yuio.config.positional",
+    "yuio.config.store_const_option",
+    "yuio.config.store_false_option",
+    "yuio.config.store_true_option",
+]
+
+[lint.isort]
+required-imports = ["from __future__ import annotations"]
+section-order = [
+    "future",
+    "standard-library",
+    "third-party",
+    "first-party",
+    "local-folder",
+    "typing",
+]
+
+[lint.isort.sections]
+typing = ["typing", "typing_extensions", "yuio._typing_ext", "yuio._typing"]
+
+[format]
+docstring-code-format = true

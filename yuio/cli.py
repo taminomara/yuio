@@ -215,7 +215,7 @@ else:
 if TYPE_CHECKING:
     import yuio.app
     import yuio.config
-    import yuio.dbg
+    import yuio.dbg  # noqa: TC004
 
 __all__ = [
     "ARGS_GROUP",
@@ -252,7 +252,7 @@ __all__ = [
 ]
 
 T = _t.TypeVar("T")
-T_cov = _t.TypeVar("T_cov", covariant=True)
+T_co = _t.TypeVar("T_co", covariant=True)
 
 _SHORT_FLAG_RE = r"^-[a-zA-Z0-9]$"
 _LONG_FLAG_RE = r"^--[a-zA-Z0-9_+/.-]+$"
@@ -765,7 +765,7 @@ class MutuallyExclusiveGroup:
 
 
 @dataclass(eq=False, kw_only=True)
-class Option(abc.ABC, _t.Generic[T_cov]):
+class Option(abc.ABC, _t.Generic[T_co]):
     """
     Base class for a CLI option.
 
@@ -1922,14 +1922,14 @@ class VersionOption(Option[_t.Never]):
         self,
         *,
         version: str,
-        flags: list[str] = ["-V", "--version"],
+        flags: _t.Sequence[str] = ("-V", "--version"),
         usage: yuio.Collapse | bool = yuio.COLLAPSE,
         help: str | yuio.Disabled = "Print program version and exit.",
         help_group: HelpGroup | None = MISC_GROUP,
         allow_abbrev: bool = True,
     ):
         super().__init__(
-            flags=flags,
+            flags=list(flags),
             allow_inline_arg=False,
             allow_implicit_inline_arg=False,
             nargs=0,
@@ -1988,14 +1988,14 @@ class BugReportOption(Option[_t.Never]):
         *,
         settings: yuio.dbg.ReportSettings | bool | None = None,
         app: yuio.app.App[_t.Any] | None = None,
-        flags: list[str] = ["--bug-report"],
+        flags: _t.Sequence[str] = ("--bug-report",),
         usage: yuio.Collapse | bool = yuio.COLLAPSE,
         help: str | yuio.Disabled = "Print environment data for bug report and exit.",
         help_group: HelpGroup | None = MISC_GROUP,
         allow_abbrev: bool = True,
     ):
         super().__init__(
-            flags=flags,
+            flags=list(flags),
             allow_inline_arg=False,
             allow_implicit_inline_arg=False,
             nargs=0,
@@ -2046,7 +2046,7 @@ class CompletionOption(Option[_t.Never]):
     def __init__(
         self,
         *,
-        flags: list[str] = ["--completions"],
+        flags: _t.Sequence[str] = ("--completions",),
         usage: yuio.Collapse | bool = yuio.COLLAPSE,
         help: str | yuio.Disabled | None = None,
         help_group: HelpGroup | None = MISC_GROUP,
@@ -2059,7 +2059,7 @@ class CompletionOption(Option[_t.Never]):
                 f"Supported shells: {shells}."
             )
         super().__init__(
-            flags=flags,
+            flags=list(flags),
             allow_inline_arg=True,
             allow_implicit_inline_arg=True,
             nargs=1,
@@ -2210,14 +2210,14 @@ class HelpOption(Option[_t.Never]):
     def __init__(
         self,
         *,
-        flags: list[str] = ["-h", "--help"],
+        flags: _t.Sequence[str] = ("-h", "--help"),
         usage: yuio.Collapse | bool = yuio.COLLAPSE,
         help: str | yuio.Disabled = "Print this message and exit.",
         help_group: HelpGroup | None = MISC_GROUP,
         allow_abbrev: bool = True,
     ):
         super().__init__(
-            flags=flags,
+            flags=list(flags),
             allow_inline_arg=True,
             allow_implicit_inline_arg=True,
             nargs=0,

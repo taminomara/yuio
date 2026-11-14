@@ -206,8 +206,8 @@ class TestBasics:
             sub: SubConfig
             x: int
 
-        c = MyConfig(sub=dict(b="2"))
-        c.update(dict(x=2, sub=dict(a="a.2")))
+        c = MyConfig(sub={"b": "2"})
+        c.update({"x": 2, "sub": {"a": "a.2"}})
 
         assert c.x == 2
         assert c.sub.a == "a.2"
@@ -234,7 +234,7 @@ class TestBasics:
         x: "TestBasics.SubConfig"
 
     def test_resolve(self):
-        c = TestBasics.ResolveConfig(x=dict(y=10))
+        c = TestBasics.ResolveConfig(x={"y": 10})
         assert c.x.y == 10
 
     def test_resolve_locals(self):
@@ -386,12 +386,12 @@ class TestBasics:
             x: int
 
         with pytest.raises(yuio.parse.ParsingError, match=r"Expected int"):
-            assert MyConfig1.load_from_parsed_file(dict(x=None))
+            assert MyConfig1.load_from_parsed_file({"x": None})
 
         class MyConfig2(yuio.config.Config):
             x: int = None  # type: ignore
 
-        assert MyConfig2.load_from_parsed_file(dict(x=None)).x is None
+        assert MyConfig2.load_from_parsed_file({"x": None}).x is None
 
         class MyConfig3(yuio.config.Config):
             x: int = yuio.config.field(
@@ -399,19 +399,19 @@ class TestBasics:
                 default=None,
             )  # type: ignore
 
-        assert MyConfig3.load_from_parsed_file(dict(x=None)).x is None
+        assert MyConfig3.load_from_parsed_file({"x": None}).x is None
 
         class MyConfig4(yuio.config.Config):
             x: int | None = yuio.config.field(
                 parser=yuio.parse.Int(),
             )
 
-        assert MyConfig4.load_from_parsed_file(dict(x=None)).x is None
+        assert MyConfig4.load_from_parsed_file({"x": None}).x is None
 
         class MyConfig5(yuio.config.Config):
             x: typing.Annotated[int, "some annotation"] = None  # type: ignore
 
-        assert MyConfig5.load_from_parsed_file(dict(x=None)).x is None
+        assert MyConfig5.load_from_parsed_file({"x": None}).x is None
 
     def test_inline(self, monkeypatch: pytest.MonkeyPatch):
         class SubConfig(yuio.config.Config):
@@ -641,12 +641,12 @@ class TestLoadFromFile:
             b: int
             c: int = 5
 
-        c = MyConfig.load_from_parsed_file(dict(a="abc", b=10, c=11))
+        c = MyConfig.load_from_parsed_file({"a": "abc", "b": 10, "c": 11})
         assert c.a == "abc"
         assert c.b == 10
         assert c.c == 11
 
-        c = MyConfig.load_from_parsed_file(dict(a="abc"))
+        c = MyConfig.load_from_parsed_file({"a": "abc"})
         assert c.a == "abc"
         with pytest.raises(AttributeError, match=r"is not configured"):
             _ = c.b
@@ -666,7 +666,7 @@ class TestLoadFromFile:
             c: int = 5
 
         with pytest.raises(ValueError, match=r"Unknown field x"):
-            MyConfig.load_from_parsed_file(dict(a="abc", b=10, x=11))
+            MyConfig.load_from_parsed_file({"a": "abc", "b": 10, "x": 11})
 
     def test_load_from_parsed_file_unknown_fields_ignored(self):
         class MyConfig(yuio.config.Config):
@@ -674,7 +674,7 @@ class TestLoadFromFile:
             b: int
 
         c = MyConfig.load_from_parsed_file(
-            dict(a="abc", x=10), ignore_unknown_fields=True
+            {"a": "abc", "x": 10}, ignore_unknown_fields=True
         )
         assert c.a == "abc"
         with pytest.raises(AttributeError, match=r"is not configured"):
@@ -685,7 +685,7 @@ class TestLoadFromFile:
             a: str
 
         with pytest.raises(yuio.parse.ParsingError, match=r"Expected str"):
-            MyConfig.load_from_parsed_file(dict(a=10))
+            MyConfig.load_from_parsed_file({"a": 10})
 
     def test_load_from_parsed_file_subconfig(self):
         class SubConfig(yuio.config.Config):
@@ -695,12 +695,12 @@ class TestLoadFromFile:
             b: str
             c: SubConfig
 
-        c = MyConfig.load_from_parsed_file(dict(b="abc", c=dict(a="cde")))
+        c = MyConfig.load_from_parsed_file({"b": "abc", "c": {"a": "cde"}})
         assert c.b == "abc"
         assert c.c.a == "cde"
 
         with pytest.raises(ValueError, match=r"Unknown field c\.x"):
-            MyConfig.load_from_parsed_file(dict(b="abc", c=dict(x="cde")))
+            MyConfig.load_from_parsed_file({"b": "abc", "c": {"x": "cde"}})
 
     def test_load_from_json_file(self, tmp_path):
         class MyConfig(yuio.config.Config):
@@ -868,10 +868,10 @@ class TestMerge:
         c = self.MyConfig()
         assert c.x == 1
 
-        c.update(dict(x=2))
+        c.update({"x": 2})
         assert c.x == 2
 
-        c.update(dict(x=1))
+        c.update({"x": 1})
         assert c.x == 3
 
 

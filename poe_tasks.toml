@@ -7,30 +7,25 @@ help = "Run pre-commit linters"
 cmd = "prek run --all-files"
 executor = { group = "lint" }
 
-[tasks.test]
-help = "Run tests"
-cmd = "tox -e 3.14,coverage-combine --"
+[tasks.type]
+help = "Run type checks (pyright, ty, pyrefly, ty over runtime deps alone)"
+cmd = "tox -e type-pyright,type-ty,type-pyrefly,type-runtime"
 executor = { group = "ci" }
 
-[tasks.type]
-help = "Run type checks (pyright, ty, pyrefly)"
-cmd = "tox -e type-pyright,type-ty,type-pyrefly"
+[tasks.test]
+help = "Run tests on python 3.14; extra args go to pytest"
+shell = 'PYTEST_ADDOPTS="$PYTEST_ADDOPTS ${POE_EXTRA_ARGS#-- }" tox -e coverage-clean,3.14,coverage-combine'
 executor = { group = "ci" }
 
 [tasks.test-all]
-help = "Run tests for all pythons"
-cmd = "tox p --"
+help = "Run lint, type and the tests on every supported Python, then report combined coverage; extra args go to pytest"
+shell = 'PYTEST_ADDOPTS="$PYTEST_ADDOPTS ${POE_EXTRA_ARGS#-- }" tox p && coverage report'
 executor = { group = "ci" }
 
 [tasks.test-extra]
-help = "Run tests for all pythons, including slow tests"
-cmd = "tox p -- -m ''"
+help = "Like test-all, but also run slow tests; extra args go to pytest"
+shell = '''PYTEST_ADDOPTS="$PYTEST_ADDOPTS -m '' ${POE_EXTRA_ARGS#-- }" tox p && coverage report'''
 executor = { group = "ci" }
-
-[tasks.cov-clear]
-help = "Erase coverage data (use this if you stop tests mid-flight)"
-cmd = "coverage erase"
-executor = { group = "test" }
 
 [tasks._cov-html]
 cmd = "coverage html -d htmlcov"
@@ -40,13 +35,13 @@ executor = { group = "test" }
 cmd = "python -m http.server -b localhost 8081"
 cwd = "htmlcov"
 
-[tasks.test-cov]
+[tasks.cov-report]
 help = "Run tests with coverage and serve HTML report on localhost:8081"
-sequence = ["test", "_cov-html", "_cov-html-serve"]
-
-[tasks.test-cov-all]
-help = "Run tests for all pythons with coverage and serve HTML report on localhost:8081"
 sequence = ["test-all", "_cov-html", "_cov-html-serve"]
+
+[tasks.test-cov]
+help = "Run tests on python 3.14 with coverage and serve HTML report on localhost:8081"
+sequence = ["test", "_cov-html", "_cov-html-serve"]
 
 [tasks.test-cov-extra]
 help = "Run tests for all pythons with coverage, including slow tests, and serve HTML report on localhost:8081"
@@ -54,7 +49,7 @@ sequence = ["test-extra", "_cov-html", "_cov-html-serve"]
 
 [tasks.ci]
 help = "For CI job"
-cmd = "tox --colored yes p --skip-env lint -- -m ''"
+shell = '''PYTEST_ADDOPTS="$PYTEST_ADDOPTS -m '' --color=yes" tox --colored yes p --skip-env lint'''
 executor = { group = "ci" }
 
 [tasks.doc]

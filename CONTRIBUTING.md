@@ -9,8 +9,8 @@ We use [`uv`] and [`poe`] to run tasks, but it is possible to use pure pip as we
 
 ### Using pip
 
-1. Create a virtual environment with python `3.13` or newer
-   (some of dev tools don't work with older pythons).
+1. Create a virtual environment with python `3.14` or newer
+   (dev tools are pinned for it, see `.python-version`).
 
 2. Make sure your pip is up to date:
 
@@ -18,25 +18,18 @@ We use [`uv`] and [`poe`] to run tasks, but it is possible to use pure pip as we
    pip install -U pip
    ```
 
-2. Install Yuio in development mode, and install dev dependencies:
+3. Install Yuio in development mode, and install dev dependencies
+   (they include `poe`):
 
    ```shell
    pip install -e . --group dev
    ```
 
-3. Install pre-commit hooks:
+4. Install pre-commit hooks:
 
    ```shell
    prek install
    ```
-
-4. [Install `poe`], either globally or in virtual environment:
-
-   ```shell
-   pip install poethepoet
-   ```
-
-[Install `poe`]: https://poethepoet.natn.io/installation.html
 
 ### Using uv
 
@@ -52,11 +45,14 @@ We use [`uv`] and [`poe`] to run tasks, but it is possible to use pure pip as we
    uv run prek install
    ```
 
-3. [Install `poe`] if you don't have it already:
+3. Run `poe` through uv, or [install `poe`] globally:
 
    ```shell
+   uv run poe --help
    uv tool install poethepoet
    ```
+
+[install `poe`]: https://poethepoet.natn.io/installation.html
 
 
 ## Run commands
@@ -65,10 +61,19 @@ We use `poe` for most of the tasks:
 
 ```shell
 poe lint  # Lint and fix code style.
+poe type  # Run type checkers.
 poe test  # Run tests.
-poe test-all  # Run tests for all pythons.
-poe test-extra  # Run tests for all pythons, including slow tests.
+poe test-all  # Run lint, type checkers, and tests for all pythons.
+poe test-extra  # Same as test-all, including slow tests.
 ```
+
+Extra arguments to `test`, `test-all` and `test-extra` go to pytest:
+
+```shell
+poe test -k test_io -x
+```
+
+Note: `prek` skips untracked files, track new files with `git add -N` first.
 
 You can see all commands in `poe`'s help:
 

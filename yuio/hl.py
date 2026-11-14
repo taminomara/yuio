@@ -519,9 +519,11 @@ _PY_STRING_ESCAPES = ReSyntaxHighlighter(
 _PY_HIGHLIGHTER_INNER = ReSyntaxHighlighter(
     [
         (
-            r"\b(?:and|as|assert|async|await|break|class|continue|def|del|elif|else|except"
-            r"|finally|for|from|global|if|import|in|is|lambda|nonlocal|not|or|pass|raise"
-            r"|return|try|while|with|yield)\b",
+            (
+                r"\b(?:and|as|assert|async|await|break|class|continue|def|del|elif|else|except"
+                r"|finally|for|from|global|if|import|in|is|lambda|nonlocal|not|or|pass|raise"
+                r"|return|try|while|with|yield)\b"
+            ),
             "kwd",
         ),
         (
@@ -565,8 +567,10 @@ _PY_HIGHLIGHTER_INNER = ReSyntaxHighlighter(
             "lit/builtin",
         ),
         (
-            r"\b(?:str|int|float|complex|list|tuple|range|dict|set|frozenset|bool"
-            r"|bytes|bytearray|memoryview)\b",
+            (
+                r"\b(?:str|int|float|complex|list|tuple|range|dict|set|frozenset|bool"
+                r"|bytes|bytearray|memoryview)\b"
+            ),
             "type/builtin",
         ),
         (
@@ -664,8 +668,10 @@ register_highlighter(
     ReSyntaxHighlighter(
         [
             (
-                r"\b(?:if|then|elif|else|fi|time|for|in|until|while|do|done|case|"
-                r"esac|coproc|select|function)\b",
+                (
+                    r"\b(?:if|then|elif|else|fi|time|for|in|until|while|do|done|case|"
+                    r"esac|coproc|select|function)\b"
+                ),
                 "kwd",
             ),
             (
@@ -725,8 +731,10 @@ register_highlighter(
     ReSyntaxHighlighter(
         [
             (
-                r"\b(?:if|then|elif|else|fi|time|for|in|until|while|do|done|case|"
-                r"esac|coproc|select|function)\b",
+                (
+                    r"\b(?:if|then|elif|else|fi|time|for|in|until|while|do|done|case|"
+                    r"esac|coproc|select|function)\b"
+                ),
                 "kwd",
             ),
             (

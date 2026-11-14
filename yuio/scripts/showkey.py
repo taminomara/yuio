@@ -12,6 +12,10 @@ import yuio.io
 import yuio.term
 import yuio.widget
 
+__all__ = [
+    "main",
+]
+
 
 @yuio.app.app
 def main(

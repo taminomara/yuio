@@ -587,9 +587,7 @@ class CompletionCollector:
                 )
             ):
                 # If all completions have the same `iprefix` and `isuffix`...
-                common_prefix = _commonprefix(
-                    list(c.completion for c in self._completions)
-                )
+                common_prefix = _commonprefix([c.completion for c in self._completions])
                 if common_prefix and len(iprefix) + len(common_prefix) > len(
                     self.iprefix
                 ) + len(self.prefix):
@@ -961,8 +959,7 @@ class List(Completer):
                 collector.iprefix.split(self._delimiter)
                 + collector.isuffix.split(self._delimiter)
             )
-            if collector.text in dedup_words:
-                dedup_words.remove(collector.text)
+            dedup_words.discard(collector.text)
             collector.dedup_words = frozenset(dedup_words)
         else:
             collector.dedup_words = frozenset()
@@ -1421,7 +1418,7 @@ class _ProgramSerializer:
                 ),
             )
 
-        for _, (serializer, _, _) in self._subcommands.items():
+        for serializer, _, _ in self._subcommands.values():
             self._lines.extend(serializer._dump())
 
         return self._lines

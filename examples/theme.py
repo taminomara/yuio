@@ -40,6 +40,6 @@ if __name__ == "__main__":
     with yuio.io.Task("Doing something") as task:
         time.sleep(4)
 
-        for progress in range(0, 101):
+        for progress in range(101):
             task.progress(progress / 100)
             time.sleep(0.05)

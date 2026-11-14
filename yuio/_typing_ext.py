@@ -6,7 +6,6 @@
 # just keep this copyright line please :3
 
 # pyright: reportDeprecated=false
-# ruff: noqa: F403, F405, I002
 
 from __future__ import annotations
 

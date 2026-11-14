@@ -2424,6 +2424,7 @@ def edit(
             with SuspendOutput():
                 res = subprocess.run(
                     args,
+                    check=False,
                     shell=shell,
                     stdin=tty_in,
                     stdout=tty_out,
@@ -2650,6 +2651,7 @@ def shell(
         with SuspendOutput():
             subprocess.run(
                 args,
+                check=False,
                 env=env,
                 stdin=tty_in,
                 stdout=tty_out,
@@ -3997,8 +3999,8 @@ class Task(TaskBase):
     @_t.overload
     def progress(
         self,
-        done: float | int,
-        total: float | int,
+        done: float,
+        total: float,
         /,
         *,
         unit: str = "",
@@ -4007,7 +4009,7 @@ class Task(TaskBase):
 
     def progress(
         self,
-        *args: float | int | None,
+        *args: float | None,
         unit: str = "",
         ndigits: int | None = None,
     ):
@@ -4062,8 +4064,8 @@ class Task(TaskBase):
 
     def progress_size(
         self,
-        done: float | int,
-        total: float | int,
+        done: float,
+        total: float,
         /,
         *,
         ndigits: int = 2,
@@ -4097,8 +4099,8 @@ class Task(TaskBase):
 
     def progress_scale(
         self,
-        done: float | int,
-        total: float | int,
+        done: float,
+        total: float,
         /,
         *,
         unit: str = "",
@@ -5077,7 +5079,7 @@ class Formatter(logging.Formatter):
             msg = str(record.msg)
             if record.args:
                 msg = ColorizedString(msg).percent_format(record.args, ctx)
-            setattr(record, "colMessage", msg)
+            record.colMessage = msg
 
         if defaults := self._style._defaults:  # type: ignore
             data = defaults | record.__dict__

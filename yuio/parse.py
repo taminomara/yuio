@@ -574,7 +574,6 @@ Cmp = _t.TypeVar("Cmp", bound=_tx.SupportsLt[_t.Any])
 E = _t.TypeVar("E", bound=enum.Enum)
 L = _t.TypeVar("L", bound=enum.Enum | int | str | bool | None)
 TU = _t.TypeVar("TU", bound=tuple[object, ...])
-P = _t.TypeVar("P", bound="Parser[_t.Any]")
 Params = _t.ParamSpec("Params")
 
 
@@ -815,11 +814,13 @@ class PartialParser(abc.ABC):
                 self.__orig_traceback.format()
             )
             e.args = (
-                f"{e}\n\nThe above error happened because of "
-                f"this type hint:\n\n{stack_summary_text}",
+                (
+                    f"{e}\n\nThe above error happened because of "
+                    f"this type hint:\n\n{stack_summary_text}"
+                ),
             )
-            setattr(e, "__yuio_stack_summary_text__", stack_summary_text)
-            raise e
+            setattr(e, "__yuio_stack_summary_text__", stack_summary_text)  # noqa: B010
+            raise
 
     @abc.abstractmethod
     def wrap(self, parser: Parser[_t.Any]) -> Parser[_t.Any]:
@@ -1361,7 +1362,7 @@ class ValueParser(Parser[T], PartialParser, _t.Generic[T]):
 
         """
 
-    def wrap(self: P, parser: Parser[_t.Any]) -> P:
+    def wrap(self, parser: Parser[_t.Any]) -> _t.Self:
         typehint = getattr(parser, "_Parser__typehint", None)
         if typehint is None:
             with self._patch_stack_summary():
@@ -1392,7 +1393,7 @@ class ValueParser(Parser[T], PartialParser, _t.Generic[T]):
                     "    field: typing.Annotated[pathlib.Path, Path(extensions=[...])]\n"
                     "                                          ^^^^^^^^^^^^^^^^^^^^^^"
                 )
-        return super().wrap(parser)  # pyright: ignore[reportReturnType]  # ty: ignore[invalid-super-argument] # pyrefly: ignore[bad-return]
+        return super().wrap(parser)  # pyright: ignore[reportReturnType]  # pyrefly: ignore[bad-return]
 
     def parse_many_with_ctx(self, ctxs: _t.Sequence[StrParsingContext], /) -> T:
         raise RuntimeError("unable to parse multiple values")
@@ -2268,7 +2269,7 @@ class _EnumBase(WrappingParser[T, U], ValueParser[T], _t.Generic[T, U]):
     def __init__(self, inner: U | None = None, ty: type[T] | None = None, /):
         super().__init__(inner, ty)
 
-    def wrap(self, parser: Parser[_t.Any]) -> Parser[_t.Any]:
+    def wrap(self, parser: Parser[_t.Any]) -> _t.Self:
         result = super().wrap(parser)
         result._inner = parser._inner  # type: ignore
         result._value_type = parser._value_type  # type: ignore
@@ -2416,7 +2417,7 @@ class _EnumBase(WrappingParser[T, U], ValueParser[T], _t.Generic[T, U]):
     def to_json_schema(
         self, ctx: yuio.json_schema.JsonSchemaContext, /
     ) -> yuio.json_schema.JsonSchemaType:
-        items = [self._value_to_json((e)) for e in self._get_items()]
+        items = [self._value_to_json(e) for e in self._get_items()]
         docs = self._get_docs()
 
         descriptions = [docs.get(e) for e in self._get_items()]
@@ -2701,7 +2702,7 @@ class Literal(_EnumBase[L, tuple[L, ...]], _t.Generic[L]):
             _LiteralType(literal_values),  # type: ignore
         )
 
-    def wrap(self, parser: Parser[_t.Any]) -> Parser[_t.Any]:
+    def wrap(self, parser: Parser[_t.Any]) -> _t.Self:
         with self._patch_stack_summary():
             raise TypeError(f"annotating a type with {self} is not supported")
 
@@ -2946,7 +2947,7 @@ class Json(WrappingParser[T, Parser[T]], ValueParser[T], _t.Generic[T]):
     ):
         super().__init__(inner, object)
 
-    def wrap(self, parser: Parser[_t.Any]) -> Parser[_t.Any]:
+    def wrap(self, parser: Parser[_t.Any]) -> _t.Self:
         result = _copy(self)
         result._inner = parser
         return result
@@ -3776,8 +3777,8 @@ class CollectionParser(
 
         super().__init__(inner, ty)
 
-    def wrap(self: P, parser: Parser[_t.Any]) -> P:
-        result = super().wrap(parser)  # ty: ignore[invalid-super-argument]
+    def wrap(self, parser: Parser[_t.Any]) -> _t.Self:
+        result = super().wrap(parser)
         result._inner = parser._inner  # type: ignore
         return result  # pyrefly: ignore[bad-return]
 
@@ -4109,7 +4110,7 @@ class Dict(CollectionParser[dict[K, V], tuple[K, V]], _t.Generic[K, V]):
             delimiter=delimiter,
         )
 
-    def wrap(self, parser: Parser[_t.Any]) -> Parser[_t.Any]:
+    def wrap(self, parser: Parser[_t.Any]) -> _t.Self:
         result = super().wrap(parser)
         result._inner._delimiter = self._pair_delimiter  # pyright: ignore[reportAttributeAccessIssue]  # pyrefly: ignore[missing-attribute]
         return result
@@ -4347,7 +4348,7 @@ class Tuple(
         self._delimiter = delimiter
         super().__init__(parsers or None, tuple)
 
-    def wrap(self, parser: Parser[_t.Any]) -> Parser[_t.Any]:
+    def wrap(self, parser: Parser[_t.Any]) -> _t.Self:
         result = super().wrap(parser)
         result._inner = parser._inner  # type: ignore
         return result
@@ -4817,7 +4818,7 @@ class Union(WrappingParser[T, tuple[Parser[T], ...]], ValueParser[T], _t.Generic
     def __init__(self, *parsers: Parser[_t.Any]):
         super().__init__(parsers or None, object)
 
-    def wrap(self, parser: Parser[_t.Any]) -> Parser[_t.Any]:
+    def wrap(self, parser: Parser[_t.Any]) -> _t.Self:
         result = super().wrap(parser)
         result._inner = parser._inner  # type: ignore
         return result
@@ -5060,7 +5061,7 @@ class _BoundImpl(ValidatingParser[T], _t.Generic[T, Cmp]):
         if self._lower_bound is not None:
             desc += repr(self._lower_bound)
             desc += " <= " if self._lower_bound_is_inclusive else " < "
-        mapper_name = getattr(self.__mapper, "__name__")
+        mapper_name = getattr(self.__mapper, "__name__")  # noqa: B009
         if mapper_name and mapper_name != "<lambda>":
             desc += mapper_name
         else:
@@ -6242,7 +6243,7 @@ def from_type_hint(ty: _t.Any, /) -> Parser[object]:
     """
 
     result = _from_type_hint(ty)
-    setattr(result, "_Parser__typehint", ty)
+    setattr(result, "_Parser__typehint", ty)  # noqa: B010
     return result
 
 

@@ -1366,7 +1366,7 @@ class RefCompleter(yuio.complete.Completer):
         self, *, is_many: bool = False
     ) -> yuio.complete._OptionSerializer.Model:
         return yuio.complete._OptionSerializer.Git(
-            "".join(sorted(list(m.value for m in self._modes)))
+            "".join(sorted(m.value for m in self._modes))
         )
 
 

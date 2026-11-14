@@ -276,6 +276,7 @@ class TestCli:
 
         result = subprocess.run(
             [sys.executable, "-m", "yuio.ext.ai", "install", str(target)],
+            check=False,
             capture_output=True,
         )
 
@@ -287,6 +288,7 @@ class TestCli:
     def test_resolve_prints_only_the_index_path_to_stdout(self):
         result = subprocess.run(
             [sys.executable, "-m", "yuio.ext.ai", "resolve"],
+            check=False,
             capture_output=True,
             text=True,
         )

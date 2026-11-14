@@ -211,17 +211,17 @@ class _LinkResolver:
         self,
         targets: dict[str, _Hyperlink],
         anonymous_links: list[_Hyperlink],
-        auto_numbered_footnotes: list[str] = [],
-        auto_character_footnotes: list[str] = [],
+        auto_numbered_footnotes: _t.Sequence[str] = (),
+        auto_character_footnotes: _t.Sequence[str] = (),
     ) -> None:
         self._targets: dict[str, _Hyperlink] = targets
 
         self._anonymous_links: list[_Hyperlink] = anonymous_links
         self._current_anonymous_link = 0
 
-        self._auto_numbered_footnotes: list[str] = auto_numbered_footnotes
+        self._auto_numbered_footnotes: _t.Sequence[str] = auto_numbered_footnotes
         self._current_auto_numbered_footnote = 0
-        self._auto_character_footnotes: list[str] = auto_character_footnotes
+        self._auto_character_footnotes: _t.Sequence[str] = auto_character_footnotes
         self._current_auto_character_footnote = 0
 
     def find_link(self, title: str, target: str | None, is_anonymous: bool):

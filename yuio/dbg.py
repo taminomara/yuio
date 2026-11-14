@@ -385,10 +385,8 @@ def print_report(
         ("Terminal and CLI", _terminal),
     ]
     all_collectors.extend(
-        (
-            (_collector_name(collector), collector)
-            for collector in settings.collectors or []
-        )
+        (_collector_name(collector), collector)
+        for collector in settings.collectors or []
     )
     all_collectors.extend(_get_env_collectors())
 
@@ -426,12 +424,12 @@ def print_report(
                     key, value = data
                 if key:
                     if position == AFTER_LONG_ITEM:
-                        print("", file=dest)
+                        print(file=dest)
                     print(f"{key:>{col_width}}: {value}", file=dest)
                     position = AFTER_ITEM
                 else:
                     if position in [AFTER_ITEM, AFTER_LONG_ITEM]:
-                        print("", file=dest)
+                        print(file=dest)
                     print(textwrap.indent(value, indent), file=dest)
                     position = AFTER_LONG_ITEM
         except Exception:
@@ -442,7 +440,7 @@ def print_report(
                 print(indent + "~" * len(name) + "\n", file=dest)
                 position = AFTER_TITLE
             if position in [AFTER_ITEM, AFTER_LONG_ITEM]:
-                print("", file=dest)
+                print(file=dest)
             print(indent + "Error when collecting information:", file=dest)
             print(
                 textwrap.indent(traceback.format_exc(), indent).strip("\n"), file=dest

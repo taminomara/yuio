@@ -13,6 +13,12 @@ from docutils import nodes
 from sphinx import addnodes
 from sphinx.util.docutils import SphinxRole
 
+__all__ = [
+    "FLAG_CLASSES",
+    "Flag",
+    "suppress_auto_ref_warnings",
+]
+
 
 def suppress_auto_ref_warnings(
     app: sphinx.application.Sphinx,

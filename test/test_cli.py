@@ -42,13 +42,13 @@ def make_command(
 
 
 def str_option(
-    flags: list[str] | yuio.Positional = ["--name"],
+    flags: list[str] | yuio.Positional | None = None,
     dest: str = "name",
     required: bool = False,
     **kwargs,
 ) -> yuio.cli.ParseOneOption[str]:
     return yuio.cli.ParseOneOption(
-        flags=flags,
+        flags=["--name"] if flags is None else flags,
         parser=yuio.parse.Str(),
         required=required,
         dest=dest,
@@ -57,14 +57,14 @@ def str_option(
 
 
 def int_option(
-    flags: list[str] | yuio.Positional = ["--count"],
+    flags: list[str] | yuio.Positional | None = None,
     dest: str = "count",
     metavar: str = "<n>",
     required: bool = False,
     **kwargs,
 ) -> yuio.cli.ParseOneOption[int]:
     return yuio.cli.ParseOneOption(
-        flags=flags,
+        flags=["--count"] if flags is None else flags,
         parser=yuio.parse.Int(),
         required=required,
         dest=dest,
@@ -73,13 +73,13 @@ def int_option(
 
 
 def float_option(
-    flags: list[str] | yuio.Positional = ["--value"],
+    flags: list[str] | yuio.Positional | None = None,
     dest: str = "value",
     required: bool = False,
     **kwargs,
 ) -> yuio.cli.ParseOneOption[float]:
     return yuio.cli.ParseOneOption(
-        flags=flags,
+        flags=["--value"] if flags is None else flags,
         parser=yuio.parse.Float(),
         required=required,
         dest=dest,
@@ -88,15 +88,15 @@ def float_option(
 
 
 def bool_option(
-    pos_flags: list[str] = ["--verbose", "-v"],
-    neg_flags: list[str] = ["--no-verbose"],
+    pos_flags: list[str] | None = None,
+    neg_flags: list[str] | None = None,
     dest: str = "verbose",
     required: bool = False,
     **kwargs,
 ) -> yuio.cli.BoolOption:
     return yuio.cli.BoolOption(
-        pos_flags=pos_flags,
-        neg_flags=neg_flags,
+        pos_flags=["--verbose", "-v"] if pos_flags is None else pos_flags,
+        neg_flags=["--no-verbose"] if neg_flags is None else neg_flags,
         required=required,
         dest=dest,
         **kwargs,
@@ -104,13 +104,13 @@ def bool_option(
 
 
 def store_true_option(
-    flags: list[str] = ["--flag"],
+    flags: list[str] | None = None,
     dest: str = "flag",
     required: bool = False,
     **kwargs,
 ) -> yuio.cli.StoreTrueOption:
     return yuio.cli.StoreTrueOption(
-        flags=flags,
+        flags=["--flag"] if flags is None else flags,
         required=required,
         dest=dest,
         **kwargs,
@@ -118,13 +118,13 @@ def store_true_option(
 
 
 def store_false_option(
-    flags: list[str] = ["--no-flag"],
+    flags: list[str] | None = None,
     dest: str = "flag",
     required: bool = False,
     **kwargs,
 ) -> yuio.cli.StoreFalseOption:
     return yuio.cli.StoreFalseOption(
-        flags=flags,
+        flags=["--no-flag"] if flags is None else flags,
         required=required,
         dest=dest,
         **kwargs,
@@ -132,13 +132,13 @@ def store_false_option(
 
 
 def count_option(
-    flags: list[str] = ["-v", "--verbose"],
+    flags: list[str] | None = None,
     dest: str = "verbosity",
     required: bool = False,
     **kwargs,
 ) -> yuio.cli.CountOption:
     return yuio.cli.CountOption(
-        flags=flags,
+        flags=["-v", "--verbose"] if flags is None else flags,
         required=required,
         dest=dest,
         **kwargs,
@@ -146,7 +146,7 @@ def count_option(
 
 
 def list_option(
-    flags: list[str] | yuio.Positional = ["--files"],
+    flags: list[str] | yuio.Positional | None = None,
     dest: str = "files",
     nargs: yuio.cli.NArgs = "+",
     allow_no_args: bool = True,
@@ -154,7 +154,7 @@ def list_option(
     **kwargs,
 ) -> yuio.cli.ParseManyOption[list[str]]:
     opt = yuio.cli.ParseManyOption(
-        flags=flags,
+        flags=["--files"] if flags is None else flags,
         parser=yuio.parse.List(yuio.parse.Str()),
         required=required,
         dest=dest,
@@ -167,7 +167,7 @@ def list_option(
 
 def tuple_option(
     *parsers: yuio.parse.Parser[_t.Any],
-    flags: list[str] | yuio.Positional = ["--coords"],
+    flags: list[str] | yuio.Positional | None = None,
     dest: str = "coords",
     required: bool = False,
     **kwargs,
@@ -175,7 +175,7 @@ def tuple_option(
     if not parsers:
         parsers = (yuio.parse.Int(), yuio.parse.Int())
     return yuio.cli.ParseManyOption(
-        flags=flags,
+        flags=["--coords"] if flags is None else flags,
         parser=yuio.parse.Tuple(*parsers),
         required=required,
         dest=dest,
@@ -185,13 +185,13 @@ def tuple_option(
 
 def const_option(
     const: _t.Any,
-    flags: list[str] = ["--const"],
+    flags: list[str] | None = None,
     dest: str = "const",
     required: bool = False,
     **kwargs,
 ) -> yuio.cli.StoreConstOption[_t.Any]:
     return yuio.cli.StoreConstOption(
-        flags=flags,
+        flags=["--const"] if flags is None else flags,
         const=const,
         required=required,
         dest=dest,

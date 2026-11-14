@@ -55,6 +55,46 @@ if TYPE_CHECKING:
 else:
     from yuio import _typing as _t
 
+__all__ = [
+    "AppWrapper",
+    "AutodocAppObject",
+    "AutodocBaseFieldObject",
+    "AutodocConfigObject",
+    "AutodocDirective",
+    "AutodocEnumObject",
+    "AutodocEnumeratorObject",
+    "AutodocFieldObject",
+    "AutodocObject",
+    "AutodocOptObject",
+    "AutodocUtilsMixin",
+    "CfgPath",
+    "CliContextManagerMixin",
+    "CliObject",
+    "CmdObject",
+    "CmdPath",
+    "CmdXRefRole",
+    "ConfigObject",
+    "DocstringTitleConverter",
+    "FieldObject",
+    "OptObject",
+    "can_document",
+    "config_getattr",
+    "extract_command_root_and_path",
+    "find_module",
+    "isapp",
+    "isappwrapper",
+    "isconfig",
+    "isconfigfield",
+    "join_cmd_path",
+    "move_to_subcommand",
+    "obj_full_path",
+    "obj_module",
+    "parse_cfg_path",
+    "patch_document_title_ids",
+    "resolve",
+    "type_to_nodes",
+]
+
 
 T = _t.TypeVar("T")
 
@@ -140,7 +180,7 @@ def config_getattr(obj: _t.Any, name: str):
 
     try:
         if isinstance(obj, type) and issubclass(obj, yuio.config.Config):
-            res = getattr(obj, "_Config__get_fields")()[name]
+            res = obj._Config__get_fields()[name]
         else:
             res = getattr(obj, name)
     except (AttributeError, KeyError):
@@ -598,11 +638,9 @@ class AutodocAppObject(AutodocObject[AppWrapper], CmdObject):
         inherited_options: list[yuio.cli.Option[_t.Any]] = []
         for subcommand in subcommands[:-1]:
             inherited_options.extend(
-                (
-                    option
-                    for option in subcommand.options
-                    if option.flags is not yuio.POSITIONAL
-                )
+                option
+                for option in subcommand.options
+                if option.flags is not yuio.POSITIONAL
             )
         self._inherited_options = inherited_options
 
@@ -1149,7 +1187,7 @@ class AutodocConfigObject(
         if help := self.obj.__doc__:
             help = yuio.util.dedent(help)
             content_node += self.nested_parse_docstring(help, self.obj, "docstring")
-        for name, field in getattr(self.obj, "_Config__get_fields")().items():
+        for name, field in self.obj._Config__get_fields().items():
             if field.help is not yuio.DISABLED:
                 content_node += self.render_child(name, field)
         return super().transform_content(content_node)

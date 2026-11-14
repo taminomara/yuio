@@ -567,68 +567,68 @@ class Color:
         res += ">"
         return res
 
-    NONE: _ClassVar[Color] = dict()  # type: ignore
+    NONE: _ClassVar[Color] = {}  # type: ignore
     """
     No color.
 
     """
 
-    STYLE_BOLD: _ClassVar[Color] = dict(bold=True)  # type: ignore
+    STYLE_BOLD: _ClassVar[Color] = {"bold": True}  # type: ignore
     """
     Bold font style.
 
     """
 
-    STYLE_DIM: _ClassVar[Color] = dict(dim=True)  # type: ignore
+    STYLE_DIM: _ClassVar[Color] = {"dim": True}  # type: ignore
     """
     Dim font style.
 
     """
 
-    STYLE_ITALIC: _ClassVar[Color] = dict(italic=True)  # type: ignore
+    STYLE_ITALIC: _ClassVar[Color] = {"italic": True}  # type: ignore
     """
     Italic font style.
 
     """
 
-    STYLE_UNDERLINE: _ClassVar[Color] = dict(underline=True)  # type: ignore
+    STYLE_UNDERLINE: _ClassVar[Color] = {"underline": True}  # type: ignore
     """
     Underline font style.
 
     """
 
-    STYLE_INVERSE: _ClassVar[Color] = dict(inverse=True)  # type: ignore
+    STYLE_INVERSE: _ClassVar[Color] = {"inverse": True}  # type: ignore
     """
     Swaps foreground and background colors.
 
     """
 
-    STYLE_BLINK: _ClassVar[Color] = dict(blink=True)  # type: ignore
+    STYLE_BLINK: _ClassVar[Color] = {"blink": True}  # type: ignore
     """
     Makes the text blink.
 
     """
 
-    STYLE_NORMAL: _ClassVar[Color] = dict(  # pyrefly: ignore[bad-assignment]
-        bold=False,
-        dim=False,
-        underline=False,
-        italic=False,
-        inverse=False,
-        blink=False,
-    )  # type: ignore
+    STYLE_NORMAL: _ClassVar[Color] = {  # pyrefly: ignore[bad-assignment]
+        "bold": False,
+        "dim": False,
+        "underline": False,
+        "italic": False,
+        "inverse": False,
+        "blink": False,
+    }  # type: ignore
     """
     Normal style.
 
     """
 
-    FORE_NORMAL: _ClassVar[Color] = dict(fore=ColorValue(9))  # type: ignore
+    FORE_NORMAL: _ClassVar[Color] = {"fore": ColorValue(9)}  # type: ignore
     """
     Normal foreground color.
 
     """
 
-    FORE_NORMAL_DIM: _ClassVar[Color] = dict(fore=ColorValue("2"))  # type: ignore
+    FORE_NORMAL_DIM: _ClassVar[Color] = {"fore": ColorValue("2")}  # type: ignore
     """
     Normal foreground color rendered with dim setting.
 
@@ -637,7 +637,7 @@ class Color:
 
     """
 
-    FORE_BLACK: _ClassVar[Color] = dict(fore=ColorValue(0))  # type: ignore
+    FORE_BLACK: _ClassVar[Color] = {"fore": ColorValue(0)}  # type: ignore
     """
     Black foreground color.
 
@@ -648,43 +648,43 @@ class Color:
 
     """
 
-    FORE_RED: _ClassVar[Color] = dict(fore=ColorValue(1))  # type: ignore
+    FORE_RED: _ClassVar[Color] = {"fore": ColorValue(1)}  # type: ignore
     """
     Red foreground color.
 
     """
 
-    FORE_GREEN: _ClassVar[Color] = dict(fore=ColorValue(2))  # type: ignore
+    FORE_GREEN: _ClassVar[Color] = {"fore": ColorValue(2)}  # type: ignore
     """
     Green foreground color.
 
     """
 
-    FORE_YELLOW: _ClassVar[Color] = dict(fore=ColorValue(3))  # type: ignore
+    FORE_YELLOW: _ClassVar[Color] = {"fore": ColorValue(3)}  # type: ignore
     """
     Yellow foreground color.
 
     """
 
-    FORE_BLUE: _ClassVar[Color] = dict(fore=ColorValue(4))  # type: ignore
+    FORE_BLUE: _ClassVar[Color] = {"fore": ColorValue(4)}  # type: ignore
     """
     Blue foreground color.
 
     """
 
-    FORE_MAGENTA: _ClassVar[Color] = dict(fore=ColorValue(5))  # type: ignore
+    FORE_MAGENTA: _ClassVar[Color] = {"fore": ColorValue(5)}  # type: ignore
     """
     Magenta foreground color.
 
     """
 
-    FORE_CYAN: _ClassVar[Color] = dict(fore=ColorValue(6))  # type: ignore
+    FORE_CYAN: _ClassVar[Color] = {"fore": ColorValue(6)}  # type: ignore
     """
     Cyan foreground color.
 
     """
 
-    FORE_WHITE: _ClassVar[Color] = dict(fore=ColorValue(7))  # type: ignore
+    FORE_WHITE: _ClassVar[Color] = {"fore": ColorValue(7)}  # type: ignore
     """
     White foreground color.
 
@@ -695,55 +695,55 @@ class Color:
 
     """
 
-    BACK_NORMAL: _ClassVar[Color] = dict(back=ColorValue(9))  # type: ignore
+    BACK_NORMAL: _ClassVar[Color] = {"back": ColorValue(9)}  # type: ignore
     """
     Normal background color.
 
     """
 
-    BACK_BLACK: _ClassVar[Color] = dict(back=ColorValue(0))  # type: ignore
+    BACK_BLACK: _ClassVar[Color] = {"back": ColorValue(0)}  # type: ignore
     """
     Black background color.
 
     """
 
-    BACK_RED: _ClassVar[Color] = dict(back=ColorValue(1))  # type: ignore
+    BACK_RED: _ClassVar[Color] = {"back": ColorValue(1)}  # type: ignore
     """
     Red background color.
 
     """
 
-    BACK_GREEN: _ClassVar[Color] = dict(back=ColorValue(2))  # type: ignore
+    BACK_GREEN: _ClassVar[Color] = {"back": ColorValue(2)}  # type: ignore
     """
     Green background color.
 
     """
 
-    BACK_YELLOW: _ClassVar[Color] = dict(back=ColorValue(3))  # type: ignore
+    BACK_YELLOW: _ClassVar[Color] = {"back": ColorValue(3)}  # type: ignore
     """
     Yellow background color.
 
     """
 
-    BACK_BLUE: _ClassVar[Color] = dict(back=ColorValue(4))  # type: ignore
+    BACK_BLUE: _ClassVar[Color] = {"back": ColorValue(4)}  # type: ignore
     """
     Blue background color.
 
     """
 
-    BACK_MAGENTA: _ClassVar[Color] = dict(back=ColorValue(5))  # type: ignore
+    BACK_MAGENTA: _ClassVar[Color] = {"back": ColorValue(5)}  # type: ignore
     """
     Magenta background color.
 
     """
 
-    BACK_CYAN: _ClassVar[Color] = dict(back=ColorValue(6))  # type: ignore
+    BACK_CYAN: _ClassVar[Color] = {"back": ColorValue(6)}  # type: ignore
     """
     Cyan background color.
 
     """
 
-    BACK_WHITE: _ClassVar[Color] = dict(back=ColorValue(7))  # type: ignore
+    BACK_WHITE: _ClassVar[Color] = {"back": ColorValue(7)}  # type: ignore
     """
     White background color.
 

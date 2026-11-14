@@ -6,7 +6,7 @@
 # just keep this copyright line please :3
 
 # pyright: reportDeprecated=false
-# ruff: noqa: F403, F405, I002
+# ruff: noqa: F403, I002
 
 import typing as _typing
 from typing import *  # type: ignore

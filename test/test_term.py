@@ -142,8 +142,8 @@ def mock_term_io(
     o_ctty: bool | None = None,
     should_query_osc: bool = False,
     is_foreground: bool = False,
-    env: dict[str, str] = {},
-    args: list[str] = [],
+    env: dict[str, str] | None = None,
+    args: list[str] | None = None,
     osc_response: str | None = "",
     enable_vt_processing: bool = False,
 ):
@@ -152,10 +152,10 @@ def mock_term_io(
 
     old_env = os.environ.copy()
     os.environ.clear()
-    os.environ.update(env)
+    os.environ.update(env or {})
 
     old_args = sys.argv[1:]
-    sys.argv[1:] = args
+    sys.argv[1:] = args or []
 
     old_read_keycode, yuio.term._read_keycode = (
         yuio.term._read_keycode,
@@ -262,7 +262,11 @@ class TestTermSplit:
 
     def test_an_interactive_term_derives_is_tty_from_three_facts(self):
         out, inp = io.StringIO(), io.StringIO()
-        kwargs = dict(ostream_is_tty=True, istream_is_tty=True, is_same_device=True)
+        kwargs = {
+            "ostream_is_tty": True,
+            "istream_is_tty": True,
+            "is_same_device": True,
+        }
         assert yuio.term.InteractiveTerm(out, inp, **kwargs).is_tty
         for missing in kwargs:
             assert not yuio.term.InteractiveTerm(
@@ -1014,8 +1018,8 @@ class TestQueryTerminalPalette:
     @pytest.mark.parametrize(
         "change",
         [
-            dict(is_same_device=False),
-            dict(color_support=yuio.color.ColorSupport.NONE),
+            {"is_same_device": False},
+            {"color_support": yuio.color.ColorSupport.NONE},
         ],
         ids=["split", "colorless"],
     )

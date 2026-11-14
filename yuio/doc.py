@@ -1222,8 +1222,7 @@ def _process_ref(
     if join_path is None:
         join_path = lambda p: ".".join(p)
 
-    if text.startswith("!"):
-        text = text[1:]
+    text = text.removeprefix("!")
 
     match = _CROSSREF_RE.match(text)
     if not match:  # pragma: no cover

@@ -844,7 +844,7 @@ class TestInteractiveFlag:
 class TestListArguments:
     def test_list_multiple_values(self, results):
         @app
-        def main(files: list[str] = []):
+        def main(files: list[str] = []):  # noqa: B006
             results["files"] = files
 
         with pytest.raises(SystemExit) as exc_info:
@@ -854,7 +854,7 @@ class TestListArguments:
 
     def test_list_inline_value(self, results):
         @app
-        def main(files: list[str] = []):
+        def main(files: list[str] = []):  # noqa: B006
             results["files"] = files
 
         with pytest.raises(SystemExit) as exc_info:
@@ -864,7 +864,7 @@ class TestListArguments:
 
     def test_list_empty(self, results):
         @app
-        def main(files: list[str] = []):
+        def main(files: list[str] = []):  # noqa: B006
             results["files"] = files
 
         with pytest.raises(SystemExit) as exc_info:
@@ -874,7 +874,7 @@ class TestListArguments:
 
     def test_list_specified_two_times(self, results):
         @app
-        def main(files: list[str] = []):
+        def main(files: list[str] = []):  # noqa: B006
             results["files"] = files
 
         with pytest.raises(SystemExit) as exc_info:
@@ -1011,7 +1011,6 @@ class TestAppSettings:
         @app
         def main():
             """This is the app description."""
-            pass
 
         assert main.description is not None
         assert "app description" in main.description
@@ -1325,7 +1324,7 @@ class TestAppWrapped:
     def test_wrapped_callable(self, sig, args, kwargs, expected):
         ns = {}
 
-        exec(
+        exec(  # noqa: S102
             textwrap.dedent(
                 f"""
                 ns = locals()["ns"]
@@ -1429,7 +1428,7 @@ class TestLazySubcommand:
             def lazy_cmd():
                 results["lazy_called"] = True
 
-            setattr(mock_module, "lazy_cmd", lazy_cmd)
+            mock_module.lazy_cmd = lazy_cmd
             mock_importlib.modules["fake_module"] = mock_module
 
             @app
@@ -1498,7 +1497,7 @@ class TestLazySubcommand:
                 """Help me!"""
                 assert False
 
-            setattr(mock_module, "lazy_cmd", lazy_cmd)
+            mock_module.lazy_cmd = lazy_cmd
             mock_importlib.modules["some.module"] = mock_module
 
             @app
@@ -1579,7 +1578,7 @@ class TestLazySubcommand:
         ):
             mock_module = types.ModuleType("mymodule")
             mock_class = type("MyClass", (), {})()
-            setattr(mock_module, "MyClass", mock_class)
+            mock_module.MyClass = mock_class
             mock_importlib.modules["mymodule"] = mock_module
 
             @app
@@ -1605,7 +1604,7 @@ class TestLazySubcommand:
             def plain_function():
                 results["plain_called"] = True
 
-            setattr(mock_module, "plain_function", plain_function)
+            mock_module.plain_function = plain_function
             mock_importlib.modules["func_module"] = mock_module
 
             @app
@@ -1627,7 +1626,7 @@ class TestLazySubcommand:
             def existing_app():
                 results["app_called"] = True
 
-            setattr(mock_module, "existing_app", existing_app)
+            mock_module.existing_app = existing_app
             mock_importlib.modules["app_module"] = mock_module
 
             @app

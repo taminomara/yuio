@@ -3,32 +3,34 @@ import time
 
 import yuio.io
 
+logger = logging.getLogger(__name__)
+
 
 def download(package):
-    logging.debug("%s: fetching versions", package)
+    logger.debug("%s: fetching versions", package)
     time.sleep(0.7)
-    logging.debug("%s: will use latest version", package)
+    logger.debug("%s: will use latest version", package)
     time.sleep(0.4)
-    logging.debug("%s: downloading package...", package)
+    logger.debug("%s: downloading package...", package)
     time.sleep(0.9)
-    logging.info("%s: download successful", package)
+    logger.info("%s: download successful", package)
     time.sleep(0.1)
 
 
 def install(package):
-    logging.debug("%s: unpacking %s.tar.gz into %s", package, package, package)
+    logger.debug("%s: unpacking %s.tar.gz into %s", package, package, package)
     time.sleep(0.4)
-    logging.debug("%s: running `configure`", package)
+    logger.debug("%s: running `configure`", package)
     time.sleep(0.4)
-    logging.debug("%s: `configure` successful", package)
+    logger.debug("%s: `configure` successful", package)
     time.sleep(0.2)
-    logging.debug("%s: building a package", package)
+    logger.debug("%s: building a package", package)
     time.sleep(1.2)
-    logging.debug("%s: build successful", package)
+    logger.debug("%s: build successful", package)
     time.sleep(0.2)
-    logging.debug("%s: installing a package to `/usr/local`", package)
+    logger.debug("%s: installing a package to `/usr/local`", package)
     time.sleep(0.3)
-    logging.info("%s: install successful", package)
+    logger.info("%s: install successful", package)
     time.sleep(0.1)
 
 

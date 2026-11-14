@@ -35,7 +35,7 @@ def test_bash(test_cases, data_regression):
                 ],
             ).decode()
         except subprocess.CalledProcessError as e:
-            results.append(dict(cmd=orig, err=str(e)))
+            results.append({"cmd": orig, "err": str(e)})
         else:
-            results.append(dict(cmd=orig, results=extract_results(result)))
+            results.append({"cmd": orig, "results": extract_results(result)})
     data_regression.check(results)

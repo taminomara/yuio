@@ -431,6 +431,7 @@ import copy
 import json
 import os
 import pathlib
+import sys
 import textwrap
 import types
 import warnings
@@ -1156,7 +1157,7 @@ class Config:
 
         for base in reversed(cls.__mro__):
             if base is not cls and hasattr(base, "_Config__get_fields"):
-                fields.update(getattr(base, "_Config__get_fields")())
+                fields.update(getattr(base, "_Config__get_fields")())  # noqa: B009
 
         try:
             types = _t.get_type_hints(cls, include_extras=True)
@@ -1583,9 +1584,9 @@ class Config:
         try:
             import toml
         except ImportError:
-            try:
+            if sys.version_info >= (3, 11):
                 import tomllib as toml
-            except ImportError:
+            else:
                 raise ImportError("toml is not available")
 
         return cls.__load_from_file(

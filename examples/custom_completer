@@ -12,9 +12,12 @@ class Completer(yuio.complete.Completer):
         collector.add("baz", comment="comment for baz")
 
 
+COMPLETER = Completer()
+
+
 @yuio.app.app
 def main(
-    args: list[str] = yuio.app.field(completer=Completer()),
+    args: list[str] = yuio.app.field(completer=COMPLETER),
     /,
 ):
     yuio.io.info("args = `%#r`", args)

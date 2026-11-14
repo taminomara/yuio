@@ -235,10 +235,10 @@ class TestSetup:
 
         assert yuio.io.streams_wrapped()
         assert sys.stdout is not ostream
-        assert getattr(sys.stdout, "_wrapped") is ostream
+        assert sys.stdout._wrapped is ostream
         assert yuio.io.orig_stderr() is ostream
         assert sys.stderr is not ostream
-        assert getattr(sys.stderr, "_wrapped") is ostream
+        assert sys.stderr._wrapped is ostream
         assert yuio.io.orig_stdout() is ostream
 
         yuio.io.restore_streams()
@@ -306,8 +306,8 @@ class TestSetup:
 
         with yuio.io.Task("Task"):
             assert yuio.io.streams_wrapped()
-            assert getattr(sys.stdout, "_wrapped") is ostream
-            assert getattr(sys.stderr, "_wrapped") is ostream
+            assert sys.stdout._wrapped is ostream
+            assert sys.stderr._wrapped is ostream
 
     def test_a_message_on_the_terminal_without_setup_wraps_the_streams(
         self, monkeypatch: pytest.MonkeyPatch, ostream
@@ -318,7 +318,7 @@ class TestSetup:
         yuio.io.info("meow")
 
         assert yuio.io.streams_wrapped()
-        assert getattr(sys.stdout, "_wrapped") is ostream
+        assert sys.stdout._wrapped is ostream
 
     def test_setup_leaves_the_streams_as_they_are_unless_told(
         self, monkeypatch: pytest.MonkeyPatch, ostream
@@ -357,7 +357,7 @@ class TestSetup:
             assert not yuio.io.streams_wrapped()
 
         yuio.io.setup(wrap_stdio=True)
-        assert getattr(sys.stdout, "_wrapped") is ostream
+        assert sys.stdout._wrapped is ostream
 
     def test_no_wrap_streams_on_a_cold_process(
         self, monkeypatch: pytest.MonkeyPatch, ostream
@@ -688,7 +688,7 @@ class TestStateSideEffects(_RedirectedStandardStreams):
     def test_reading_a_module_channel_wraps_nothing(self):
         self._redirect()
 
-        yuio.io.stderr
+        _ = yuio.io.stderr
         assert self._unwrapped()
         assert yuio.io._state().display is None
 
@@ -835,7 +835,7 @@ class TestThemeAdaptation:
 
         yuio.io.get_term()
         yuio.io.interactive()
-        yuio.io.stderr.term
+        _ = yuio.io.stderr.term
         assert self.queries == []
         yuio.io.info("x")
         assert len(self.queries) == 1
@@ -2337,14 +2337,16 @@ def _assert_silent(*streams: io.StringIO):
 
 
 # `make_term` overrides for a redirected default channel.
-_NOT_A_TERMINAL = dict(
-    color_support=yuio.term.ColorSupport.NONE,
-    ostream_is_tty=False,
-    istream_is_tty=False,
-)
-_REDIRECTED_OUTPUT = dict(
-    color_support=yuio.term.ColorSupport.NONE, ostream_is_tty=False, is_unicode=False
-)
+_NOT_A_TERMINAL = {
+    "color_support": yuio.term.ColorSupport.NONE,
+    "ostream_is_tty": False,
+    "istream_is_tty": False,
+}
+_REDIRECTED_OUTPUT = {
+    "color_support": yuio.term.ColorSupport.NONE,
+    "ostream_is_tty": False,
+    "is_unicode": False,
+}
 
 
 class _SeparateDestinations:
@@ -3079,32 +3081,32 @@ class TestWhichConditionTheReportNames(_SeparateDestinations):
         ("run", "destination", "reason"),
         [
             pytest.param(
-                dict(console=False),
-                dict(istream_is_tty=False),
+                {"console": False},
+                {"istream_is_tty": False},
                 "no console is attached",
                 id="no-console-over-redirect",
             ),
             pytest.param(
-                dict(in_ci=True),
-                dict(istream_is_tty=False),
+                {"in_ci": True},
+                {"istream_is_tty": False},
                 "continuous integration",
                 id="ci-over-redirect",
             ),
             pytest.param(
-                dict(console=False, in_ci=True),
+                {"console": False, "in_ci": True},
                 {},
                 "no console is attached",
                 id="no-console-over-ci",
             ),
             pytest.param(
                 {},
-                dict(ostream_is_tty=False),
+                {"ostream_is_tty": False},
                 "the output stream is not a terminal",
                 id="redirected-stderr",
             ),
             pytest.param(
                 {},
-                dict(is_same_device=False),
+                {"is_same_device": False},
                 "the input and the output streams are different devices",
                 id="two-terminals",
             ),
@@ -3415,7 +3417,7 @@ class TestModuleChannels:
 
     def test_a_misspelled_module_attribute_raises(self):
         with pytest.raises(AttributeError):
-            yuio.io.stdotu  # type: ignore[attr-defined]
+            _ = yuio.io.stdotu  # type: ignore[attr-defined]
 
     def test_the_module_channels_are_listed_in_dir(self):
         names = dir(yuio.io)
@@ -3429,7 +3431,7 @@ class TestModuleReprContext:
     def test_the_module_has_no_repr_context_factory(self):
         assert "make_repr_context" not in yuio.io.__all__
         with pytest.raises(AttributeError):
-            yuio.io.make_repr_context  # type: ignore[attr-defined]
+            _ = yuio.io.make_repr_context  # type: ignore[attr-defined]
         assert not hasattr(yuio.io, "_make_repr_context")
 
 
@@ -7070,7 +7072,6 @@ class TestDetectEditor:
     def setup_env(self, monkeypatch):
         monkeypatch.delenv("EDITOR", raising=False)
         monkeypatch.delenv("VISUAL", raising=False)
-        return
 
     @pytest.mark.linux
     @pytest.mark.darwin
@@ -7282,7 +7283,6 @@ class TestDetectShell:
     @pytest.fixture(autouse=True)
     def setup_env(self, monkeypatch):
         monkeypatch.delenv("SHELL", raising=False)
-        return
 
     @pytest.mark.linux
     @pytest.mark.darwin
@@ -8407,8 +8407,7 @@ class TestTask:
         io_mocker.expect_screen([])
 
         def gen():
-            for i in range(4):
-                yield i
+            yield from range(4)
 
         with io_mocker.mock():
             with yuio.io.Task("task") as task:
@@ -8905,8 +8904,8 @@ class TestTask:
             )
             if priority is not None:
                 task._get_priority = lambda: priority
-            for msg, priority, status, children in children:
-                create_task(msg, priority, status, children, parent=task)
+            for child in children:
+                create_task(*child, parent=task)
 
         io_mocker.expect_screen(expected)
         io_mocker.expect_mark()

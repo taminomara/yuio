@@ -18,8 +18,14 @@ import pathlib
 import yuio._pkg_data
 import yuio.app
 import yuio.io
-import yuio.term
 from yuio.ext.ai import _resolve
+
+__all__ = [
+    "check",
+    "install",
+    "main",
+    "resolve",
+]
 
 
 def _normalize_newlines(text: str) -> str:
