@@ -42,11 +42,13 @@ Value parsers, zero-arg constructors unless noted:
   on the enum, overridable via these kwargs. Full marker mechanics — the
   *Enum & `Config` class-level markers* section below.
 - `Path(*, extensions=None)`, `NonExistentPath`, `ExistingPath` — all return
-  `pathlib.Path`. `File` extends `ExistingPath` (adds an is-file check, keeps
-  the inherited `extensions` param — e.g. `File(extensions=[".json"])`). `Dir`
-  also extends `ExistingPath` but overrides `__init__` to drop `extensions`
-  (adds an is-dir check); `GitRepo` extends `Dir` (adds a `.git` subdirectory
-  check, `extensions` still dropped).
+  `pathlib.Path`. `File` and `Dir` extend `Path` and only require that an
+  *existing* path is a regular file or a directory — a missing path passes, so
+  they suit output locations. `File` keeps the `extensions` param (e.g.
+  `File(extensions=[".json"])`); `Dir` drops it and completes directory names.
+  `ExistingFile`/`ExistingDir` add a must-exist check; `NonExistentFile`/
+  `NonExistentDir` require the path to be absent. `GitRepo` extends
+  `ExistingDir` (adds a `.git` subdirectory check).
 - `Json(inner: Parser[T] | None = None, /)` — JSON-decodes the string, then
   (if `inner` given) re-validates the decoded value through
   `inner.parse_config_with_ctx`.
@@ -357,8 +359,12 @@ hand-writing `Annotated[int, Gt(0)]`:
 | `Path` | `pathlib.Path` (plain alias) |
 | `NonExistentPath` | `Annotated[Path, NonExistentPath()]` |
 | `ExistingPath` | `Annotated[Path, ExistingPath()]` |
-| `File` | `Annotated[Path, File()]` |
-| `Dir` | `Annotated[Path, Dir()]` |
+| `File` | `Annotated[Path, File()]` (may not exist yet) |
+| `ExistingFile` | `Annotated[Path, ExistingFile()]` |
+| `NonExistentFile` | `Annotated[Path, NonExistentFile()]` |
+| `Dir` | `Annotated[Path, Dir()]` (may not exist yet) |
+| `ExistingDir` | `Annotated[Path, ExistingDir()]` |
+| `NonExistentDir` | `Annotated[Path, NonExistentDir()]` |
 | `GitRepo` | `Annotated[Path, GitRepo()]` |
 | `TimeDelta` | `datetime.timedelta` (plain alias) |
 | `PosTimeDelta` | `Annotated[TimeDelta, Gt(timedelta(0)), WithMeta(desc="HH:MM:SS")]` |

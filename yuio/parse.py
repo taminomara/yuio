@@ -106,7 +106,15 @@ Value parsers
 
 .. autoclass:: File
 
+.. autoclass:: ExistingFile
+
+.. autoclass:: NonExistentFile
+
 .. autoclass:: Dir
+
+.. autoclass:: ExistingDir
+
+.. autoclass:: NonExistentDir
 
 .. autoclass:: GitRepo
 
@@ -514,6 +522,8 @@ __all__ = [
     "Dict",
     "Dir",
     "Enum",
+    "ExistingDir",
+    "ExistingFile",
     "ExistingPath",
     "File",
     "Float",
@@ -537,6 +547,8 @@ __all__ = [
     "Lt",
     "Map",
     "MappingParser",
+    "NonExistentDir",
+    "NonExistentFile",
     "NonExistentPath",
     "OneOf",
     "Optional",
@@ -3543,9 +3555,10 @@ class ExistingPath(Path):
             raise ParsingError("<c path>%s</c> doesn't exist", value)
 
 
-class File(ExistingPath):
+class File(Path):
     """
-    Parse a file system path and verify that it points to a regular file.
+    Parse a file system path and verify that, if it exists, it points
+    to a regular file.
 
     :param extensions:
         list of allowed file extensions, including preceding dots.
@@ -3555,13 +3568,46 @@ class File(ExistingPath):
     def _validate(self, value: pathlib.Path, /):
         super()._validate(value)
 
-        if not value.is_file():
+        if value.exists() and not value.is_file():
             raise ParsingError("<c path>%s</c> is not a file", value)
 
 
-class Dir(ExistingPath):
+class ExistingFile(File):
     """
-    Parse a file system path and verify that it points to a directory.
+    Parse a file system path and verify that it points to an existing regular file.
+
+    :param extensions:
+        list of allowed file extensions, including preceding dots.
+
+    """
+
+    def _validate(self, value: pathlib.Path, /):
+        super()._validate(value)
+
+        if not value.exists():
+            raise ParsingError("<c path>%s</c> doesn't exist", value)
+
+
+class NonExistentFile(File):
+    """
+    Parse a file system path and verify that it doesn't exist yet.
+
+    :param extensions:
+        list of allowed file extensions, including preceding dots.
+
+    """
+
+    def _validate(self, value: pathlib.Path, /):
+        super()._validate(value)
+
+        if value.exists():
+            raise ParsingError("<c path>%s</c> already exists", value)
+
+
+class Dir(Path):
+    """
+    Parse a file system path and verify that, if it exists, it points
+    to a directory.
 
     """
 
@@ -3572,14 +3618,42 @@ class Dir(ExistingPath):
     def _validate(self, value: pathlib.Path, /):
         super()._validate(value)
 
-        if not value.is_dir():
+        if value.exists() and not value.is_dir():
             raise ParsingError("<c path>%s</c> is not a directory", value)
 
     def completer(self) -> yuio.complete.Completer | None:
         return yuio.complete.Dir()
 
 
-class GitRepo(Dir):
+class ExistingDir(Dir):
+    """
+    Parse a file system path and verify that it points to an existing directory.
+
+    """
+
+    def _validate(self, value: pathlib.Path, /):
+        super()._validate(value)
+
+        if not value.exists():
+            raise ParsingError("<c path>%s</c> doesn't exist", value)
+
+
+class NonExistentDir(Dir):
+    """
+    Parse a file system path and verify that it doesn't exist yet.
+
+    Completes directory names, so it suits a directory the program will create.
+
+    """
+
+    def _validate(self, value: pathlib.Path, /):
+        super()._validate(value)
+
+        if value.exists():
+            raise ParsingError("<c path>%s</c> already exists", value)
+
+
+class GitRepo(ExistingDir):
     """
     Parse a file system path and verify that it points to a git repository.
 

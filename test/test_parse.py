@@ -13,10 +13,12 @@ from fractions import Fraction
 import jsonschema
 import pytest
 
+import yuio.complete
 import yuio.desc
 import yuio.json_schema
 import yuio.parse
 import yuio.secret
+import yuio.ty
 import yuio.widget
 
 import typing
@@ -1936,8 +1938,10 @@ class TestFile:
             str(parser.parse(tmpdir.join("file.cfg").strpath))
             == tmpdir.join("file.cfg").strpath
         )
-        with pytest.raises(yuio.parse.ParsingError, match=r"doesn't exist"):
-            parser.parse(tmpdir.join("file.txt").strpath)
+        assert (
+            str(parser.parse(tmpdir.join("file.txt").strpath))
+            == tmpdir.join("file.txt").strpath
+        )
         with pytest.raises(yuio.parse.ParsingError, match=r"is not a file"):
             parser.parse(tmpdir.strpath)
 
@@ -1946,8 +1950,10 @@ class TestFile:
             str(parser.parse(tmpdir.join("file.cfg").strpath))
             == tmpdir.join("file.cfg").strpath
         )
-        with pytest.raises(yuio.parse.ParsingError, match=r"doesn't exist"):
-            parser.parse(tmpdir.join("file.txt").strpath)
+        assert (
+            str(parser.parse(tmpdir.join("file.txt").strpath))
+            == tmpdir.join("file.txt").strpath
+        )
         with pytest.raises(
             yuio.parse.ParsingError, match=r"should have extension \.cfg or \.txt"
         ):
@@ -1960,6 +1966,55 @@ class TestFile:
         assert isinstance(parser, yuio.parse.File)
 
 
+class TestExistingFile:
+    def test_parse(self, tmpdir):
+        tmpdir.join("file.cfg").write("hi!")
+
+        parser = yuio.parse.ExistingFile()
+        assert (
+            str(parser.parse(tmpdir.join("file.cfg").strpath))
+            == tmpdir.join("file.cfg").strpath
+        )
+        with pytest.raises(yuio.parse.ParsingError, match=r"doesn't exist"):
+            parser.parse(tmpdir.join("file.txt").strpath)
+        with pytest.raises(yuio.parse.ParsingError, match=r"is not a file"):
+            parser.parse(tmpdir.strpath)
+
+        parser = yuio.parse.ExistingFile(extensions=[".cfg"])
+        with pytest.raises(
+            yuio.parse.ParsingError, match=r"should have extension \.cfg"
+        ):
+            parser.parse(tmpdir.join("file.sql").strpath)
+
+    def test_from_type_hint_annotated(self):
+        parser = yuio.parse.from_type_hint(
+            _t.Annotated[pathlib.Path, yuio.parse.ExistingFile()]
+        )
+        assert isinstance(parser, yuio.parse.ExistingFile)
+
+
+class TestNonExistentFile:
+    def test_parse(self, tmpdir):
+        tmpdir.join("file.cfg").write("hi!")
+
+        parser = yuio.parse.NonExistentFile()
+        assert (
+            str(parser.parse(tmpdir.join("file.txt").strpath))
+            == tmpdir.join("file.txt").strpath
+        )
+        with pytest.raises(yuio.parse.ParsingError, match=r"already exists"):
+            parser.parse(tmpdir.join("file.cfg").strpath)
+
+    def test_completes_files(self):
+        assert isinstance(yuio.parse.NonExistentFile().completer(), yuio.complete.File)
+
+    def test_from_type_hint_annotated(self):
+        parser = yuio.parse.from_type_hint(
+            _t.Annotated[pathlib.Path, yuio.parse.NonExistentFile()]
+        )
+        assert isinstance(parser, yuio.parse.NonExistentFile)
+
+
 class TestDir:
     def test_parse(self, tmpdir):
         tmpdir.join("file.cfg").write("hi!")
@@ -1967,14 +2022,63 @@ class TestDir:
         parser = yuio.parse.Dir()
         assert str(parser.parse("~")) == os.path.expanduser("~")
         assert str(parser.parse(tmpdir.strpath)) == tmpdir.strpath
-        with pytest.raises(yuio.parse.ParsingError, match=r"doesn't exist"):
-            parser.parse(tmpdir.join("subdir").strpath)
+        assert (
+            str(parser.parse(tmpdir.join("subdir").strpath))
+            == tmpdir.join("subdir").strpath
+        )
         with pytest.raises(yuio.parse.ParsingError, match=r"is not a directory"):
             parser.parse(tmpdir.join("file.cfg").strpath)
 
     def test_from_type_hint_annotated(self):
         parser = yuio.parse.from_type_hint(_t.Annotated[pathlib.Path, yuio.parse.Dir()])
         assert isinstance(parser, yuio.parse.Dir)
+
+
+class TestExistingDir:
+    def test_parse(self, tmpdir):
+        tmpdir.join("file.cfg").write("hi!")
+
+        parser = yuio.parse.ExistingDir()
+        assert str(parser.parse(tmpdir.strpath)) == tmpdir.strpath
+        with pytest.raises(yuio.parse.ParsingError, match=r"doesn't exist"):
+            parser.parse(tmpdir.join("subdir").strpath)
+        with pytest.raises(yuio.parse.ParsingError, match=r"is not a directory"):
+            parser.parse(tmpdir.join("file.cfg").strpath)
+
+    def test_from_type_hint_annotated(self):
+        parser = yuio.parse.from_type_hint(
+            _t.Annotated[pathlib.Path, yuio.parse.ExistingDir()]
+        )
+        assert isinstance(parser, yuio.parse.ExistingDir)
+
+
+class TestNonExistentDir:
+    def test_parse(self, tmpdir):
+        parser = yuio.parse.NonExistentDir()
+        assert (
+            str(parser.parse(tmpdir.join("subdir").strpath))
+            == tmpdir.join("subdir").strpath
+        )
+        with pytest.raises(yuio.parse.ParsingError, match=r"already exists"):
+            parser.parse(tmpdir.strpath)
+
+    def test_completes_directories(self):
+        assert isinstance(yuio.parse.NonExistentDir().completer(), yuio.complete.Dir)
+
+    def test_from_type_hint_annotated(self):
+        parser = yuio.parse.from_type_hint(
+            _t.Annotated[pathlib.Path, yuio.parse.NonExistentDir()]
+        )
+        assert isinstance(parser, yuio.parse.NonExistentDir)
+
+
+class TestPathAliases:
+    @pytest.mark.parametrize(
+        "name", ["ExistingDir", "NonExistentDir", "ExistingFile", "NonExistentFile"]
+    )
+    def test_an_alias_resolves_to_its_parser(self, name):
+        parser = yuio.parse.from_type_hint(getattr(yuio.ty, name))
+        assert isinstance(parser, getattr(yuio.parse, name))
 
 
 class TestGitRepo:
