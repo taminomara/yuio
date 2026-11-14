@@ -6358,7 +6358,7 @@ def _from_type_hint(ty: _t.Any, /) -> Parser[object]:
     if _tx.is_type_alias(origin):
         return from_type_hint(_tx.substitute_type_alias(origin, args))
     if _tx.is_type_alias(ty):
-        return from_type_hint(ty.__value__)
+        return from_type_hint(_tx.substitute_type_alias(ty, ()))
 
     if _tx.is_union(origin):
         if is_optional := (type(None) in args):

@@ -194,7 +194,9 @@ or `ty[...]` (its origin is `ty`), so no `is` check is needed inside it.
 PEP 695 aliases (`type UserId = int`, `type Pair[A] = tuple[A, A]`) are offered
 to the registered converters first — a converter registered for `UserId` wins —
 and otherwise fall back to the aliased value with type arguments substituted:
-`Pair[int]` derives `Tuple(Int, Int)`.
+`Pair[int]` derives `Tuple(Int, Int)`. Parameter defaults (PEP 696) fill missing
+arguments, a `TypeVarTuple` packs the leftover ones (3.11+), and a bare generic
+alias with no defaults raises `TypeError` naming the alias.
 
 ## Pitfalls
 

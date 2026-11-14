@@ -45,19 +45,64 @@ def is_type_alias(ty):
     return isinstance(ty, _TYPE_ALIAS_TYPES)
 
 
+_NO_DEFAULT = getattr(_t, "NoDefault", None)
+
+_TYPE_VAR_TUPLE_TYPES = tuple(
+    {
+        cls
+        for cls in (
+            getattr(_typing, "TypeVarTuple", None),
+            getattr(_t, "TypeVarTuple", None),
+        )
+        if cls is not None
+    }
+)
+
+
 def substitute_type_alias(alias, args):
     # The aliased value with `alias[args]` filled into its type parameters.
     params = alias.__type_params__
-    if len(args) != len(params):
-        raise TypeError(
-            f"{alias.__name__} takes {len(params)} type arguments, got {len(args)}"
-        )
+    packs = [i for i, p in enumerate(params) if isinstance(p, _TYPE_VAR_TUPLE_TYPES)]
+    if packs:
+        # A `TypeVarTuple` takes whatever the other parameters leave over.
+        (k,) = packs
+        n_tail = len(params) - k - 1
+        if len(args) < len(params) - 1:
+            raise TypeError(
+                f"{alias.__name__} takes at least {len(params) - 1} type arguments, "
+                f"got {len(args)}"
+            )
+        mapping = dict(zip(params[:k], args[:k]))
+        mapping[params[k]] = args[k : len(args) - n_tail]
+        mapping.update(zip(params[k + 1 :], args[len(args) - n_tail :]))
+    else:
+        if len(args) > len(params):
+            raise TypeError(
+                f"{alias.__name__} takes {len(params)} type argument"
+                f"{'s' if len(params) != 1 else ''}, got {len(args)}"
+            )
+        mapping = dict(zip(params, args))
+        for param in params[len(args) :]:
+            default = getattr(param, "__default__", _NO_DEFAULT)
+            if default is _NO_DEFAULT or default is None:
+                raise TypeError(
+                    f"{alias.__name__} takes {len(params)} type argument"
+                    f"{'s' if len(params) != 1 else ''}, got {len(args)}"
+                )
+            if default_params := getattr(default, "__parameters__", ()):
+                default = default[tuple(mapping[p] for p in default_params)]
+            mapping[param] = default
     value = alias.__value__
-    mapping = dict(zip(params, args))
     if isinstance(value, _typing.TypeVar):
         return mapping[value]
     if value_params := getattr(value, "__parameters__", ()):
-        return value[tuple(mapping[param] for param in value_params)]
+        filled = []
+        for param in value_params:
+            if isinstance(param, _TYPE_VAR_TUPLE_TYPES):
+                filled.extend(mapping[param])
+            else:
+                filled.append(mapping[param])
+        return value[tuple(filled)]
     return value
 
 

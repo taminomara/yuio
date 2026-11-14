@@ -332,8 +332,9 @@ and run `poe lint` to replace:
   `NonExistentFile`, and the matching `yuio.ty` aliases.
 
 - ✨ `yuio.parse.from_type_hint` understands PEP 695 type aliases
-  (`type UserId = int`, `type Pair[A] = tuple[A, A]`), including type arguments.
-  A converter registered for the alias itself takes precedence.
+  (`type UserId = int`, `type Pair[A] = tuple[A, A]`), including type arguments,
+  parameter defaults (PEP 696), and `TypeVarTuple`. A converter registered for
+  the alias itself takes precedence.
 
 - ✨ `yuio.parse.register_type_hint_conversion_for(ty, cb)` registers a converter
   that only sees `ty` and its parametrizations.

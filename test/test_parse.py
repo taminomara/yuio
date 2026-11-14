@@ -4123,6 +4123,40 @@ class TestTypeAliasType:
         nested = _t.TypeAliasType("Nested", list[pair[A]], type_params=(A,))
         assert repr(yuio.parse.from_type_hint(nested[int])) == "List(Tuple(Int, Int))"
 
+    def test_a_missing_argument_takes_the_parameter_default(self):
+        T = _t.TypeVar("T", default=int)
+        alias = _t.TypeAliasType("Items", list[T], type_params=(T,))
+        assert repr(yuio.parse.from_type_hint(alias)) == "List(Int)"
+        assert repr(yuio.parse.from_type_hint(alias[str])) == "List(Str)"
+
+    def test_a_default_may_refer_to_an_earlier_parameter(self):
+        A = _t.TypeVar("A")
+        B = _t.TypeVar("B", default=list[A])
+        alias = _t.TypeAliasType("Pair", tuple[A, B], type_params=(A, B))
+        assert repr(yuio.parse.from_type_hint(alias[int])) == "Tuple(Int, List(Int))"
+
+    def test_a_bare_generic_alias_without_defaults_names_the_alias(self):
+        A = _t.TypeVar("A")
+        alias = _t.TypeAliasType("Pair", tuple[A, A], type_params=(A,))
+        with pytest.raises(TypeError, match=r"Pair takes 1 type argument"):
+            yuio.parse.from_type_hint(alias)
+
+    @pytest.mark.skipif(
+        sys.version_info < (3, 11), reason="generic aliases can't unpack before 3.11"
+    )
+    def test_a_type_var_tuple_packs_the_remaining_arguments(self):
+        K = _t.TypeVar("K")
+        Ts = _t.TypeVarTuple("Ts")
+        row = _t.TypeAliasType("Row", tuple[_t.Unpack[Ts]], type_params=(Ts,))
+        assert repr(yuio.parse.from_type_hint(row[int, str])) == "Tuple(Int, Str)"
+        table = _t.TypeAliasType(
+            "Table", dict[K, tuple[_t.Unpack[Ts]]], type_params=(K, Ts)
+        )
+        assert (
+            repr(yuio.parse.from_type_hint(table[str, int, int]))
+            == "Dict(_DictElementParser(Str, Tuple(Int, Int)))"
+        )
+
 
 class TestRegisterTypeHintConversionFor:
     @pytest.fixture(autouse=True)
