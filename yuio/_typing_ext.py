@@ -61,49 +61,61 @@ _TYPE_VAR_TUPLE_TYPES = tuple(
 
 def substitute_type_alias(alias, args):
     # The aliased value with `alias[args]` filled into its type parameters.
+    return _fill_type_params(alias.__value__, _bind_type_params(alias, args))
+
+
+def _is_type_var_tuple(param):
+    return isinstance(param, _TYPE_VAR_TUPLE_TYPES)
+
+
+def _bind_type_params(alias, args):
+    # Each parameter gets an argument, its default, or, for a `TypeVarTuple`,
+    # the arguments the parameters after it leave over.
     params = alias.__type_params__
-    packs = [i for i, p in enumerate(params) if isinstance(p, _TYPE_VAR_TUPLE_TYPES)]
-    if packs:
-        # A `TypeVarTuple` takes whatever the other parameters leave over.
-        (k,) = packs
-        n_tail = len(params) - k - 1
-        if len(args) < len(params) - 1:
-            raise TypeError(
-                f"{alias.__name__} takes at least {len(params) - 1} type arguments, "
-                f"got {len(args)}"
-            )
-        mapping = dict(zip(params[:k], args[:k]))
-        mapping[params[k]] = args[k : len(args) - n_tail]
-        mapping.update(zip(params[k + 1 :], args[len(args) - n_tail :]))
-    else:
-        if len(args) > len(params):
-            raise TypeError(
-                f"{alias.__name__} takes {len(params)} type argument"
-                f"{'s' if len(params) != 1 else ''}, got {len(args)}"
-            )
-        mapping = dict(zip(params, args))
-        for param in params[len(args) :]:
+    rest = list(args)
+    bound = {}
+    for i, param in enumerate(params):
+        if _is_type_var_tuple(param):
+            n = len(rest) - (len(params) - i - 1)
+            if n < 0:
+                raise _arity_error(alias, args)
+            bound[param], rest = tuple(rest[:n]), rest[n:]
+        elif rest:
+            bound[param] = rest.pop(0)
+        else:
             default = getattr(param, "__default__", _NO_DEFAULT)
             if default is _NO_DEFAULT or default is None:
-                raise TypeError(
-                    f"{alias.__name__} takes {len(params)} type argument"
-                    f"{'s' if len(params) != 1 else ''}, got {len(args)}"
-                )
-            if default_params := getattr(default, "__parameters__", ()):
-                default = default[tuple(mapping[p] for p in default_params)]
-            mapping[param] = default
-    value = alias.__value__
-    if isinstance(value, _typing.TypeVar):
-        return mapping[value]
-    if value_params := getattr(value, "__parameters__", ()):
-        filled = []
-        for param in value_params:
-            if isinstance(param, _TYPE_VAR_TUPLE_TYPES):
-                filled.extend(mapping[param])
-            else:
-                filled.append(mapping[param])
-        return value[tuple(filled)]
-    return value
+                raise _arity_error(alias, args)
+            bound[param] = _fill_type_params(default, bound)
+    if rest:
+        raise _arity_error(alias, args)
+    return bound
+
+
+def _fill_type_params(hint, bound):
+    # `hint` with its type parameters replaced by what they are bound to.
+    if isinstance(hint, _typing.TypeVar):
+        return bound[hint]
+    params = getattr(hint, "__parameters__", ())
+    if not params:
+        return hint
+    filled = []
+    for param in params:
+        if _is_type_var_tuple(param):
+            filled.extend(bound[param])
+        else:
+            filled.append(bound[param])
+    return hint[tuple(filled)]
+
+
+def _arity_error(alias, args):
+    params = alias.__type_params__
+    n = sum(not _is_type_var_tuple(p) for p in params)
+    bound = "at least " if n < len(params) else ""
+    return TypeError(
+        f"{alias.__name__} takes {bound}{n} type argument{'s' if n != 1 else ''}, "
+        f"got {len(args)}"
+    )
 
 
 if TYPE_CHECKING:
