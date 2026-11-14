@@ -253,6 +253,9 @@ and run `poe lint` to replace:
   question in both the plain prompt and the widget. With details, the hint goes
   on its own line above the input line and the default sits on it.
 
+- ✨ A string subscript on `yuio.io.ask[...]` is resolved like an annotation, in
+  the namespace where `ask[...]` is written.
+
 - ✨ An enum or `OneOf` error lists at most 10 values and then says how many more
   there are.
 

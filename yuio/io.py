@@ -2058,11 +2058,29 @@ def _ask(
                         channel.error(e)
 
 
+def _eval_hint(
+    hint: _t.Any,
+    globalns: dict[str, _t.Any] | None,
+    localns: _t.Mapping[str, _t.Any] | None,
+) -> _t.Any:
+    # Resolves strings nested anywhere in the hint, the way an annotation is.
+    holder = type("_Hint", (), {"__annotations__": {"hint": hint}})
+    return _t.get_type_hints(holder, globalns, localns, include_extras=True)["hint"]
+
+
 class _Asker(_t.Generic[S]):
     # Result of subscripting `ask`; holds the type hint from the subscript and
     # builds the parser from it on call.
-    def __init__(self, hint: _t.Any, /):
+    def __init__(
+        self,
+        hint: _t.Any,
+        /,
+        globalns: dict[str, _t.Any] | None = None,
+        localns: _t.Mapping[str, _t.Any] | None = None,
+    ):
         self._hint = hint
+        self._globalns = globalns
+        self._localns = localns
 
     @_t.overload
     def __call__(
@@ -2093,6 +2111,7 @@ class _Asker(_t.Generic[S]):
     def __call__(self, *args, **kwargs):
         if "parser" not in kwargs:
             hint = self._hint if self._hint is not None else str
+            hint = _eval_hint(hint, self._globalns, self._localns)
             kwargs["parser"] = yuio.parse.from_type_hint(hint)
         return _ask(*args, **kwargs)
 
@@ -2122,6 +2141,10 @@ class _Ask:
     :func:`ask` accepts generic parameters, which determine how input is parsed.
     For example, if you're asking for an enum element,
     Yuio will show user a choice widget.
+
+    The parameter may also be a string, like an annotation; it is resolved
+    where ``ask[...]`` is written. A string nested inside a builtin generic,
+    as in ``list["Item"]``, is resolved on Python 3.11 and later.
 
     You can also supply a custom :class:`~yuio.parse.Parser`,
     which will determine the widget that is displayed to the user,
@@ -2207,7 +2230,9 @@ class _Ask:
     """
 
     def __getitem__(self, ty: type[S], /) -> _Asker[S]:
-        return _Asker(ty)
+        # A string in the hint resolves where `ask[...]` is written.
+        frame = sys._getframe(1)
+        return _Asker(ty, frame.f_globals, frame.f_locals)
 
     @_t.overload
     def __call__(

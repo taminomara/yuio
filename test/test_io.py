@@ -4244,6 +4244,26 @@ class TestAsk:
             assert yuio.io.ask[list[int]]("Enter some numbers") == [123, 456]
 
 
+class TestAskStringHints:
+    @pytest.fixture(autouse=True)
+    def capture_parser(self, monkeypatch: pytest.MonkeyPatch):
+        monkeypatch.setattr(yuio.io, "_ask", lambda *args, **kwargs: kwargs["parser"])
+
+    def test_a_string_hint_resolves_a_local_name(self):
+        Count = int  # noqa: F841, N806
+
+        assert isinstance(yuio.io.ask["Count"]("Q"), yuio.parse.Int)
+
+    @pytest.mark.skipif(
+        sys.version_info < (3, 11),
+        reason="strings inside builtin generics are evaluated since 3.11",
+    )
+    def test_a_nested_string_resolves_a_module_name(self):
+        parser = yuio.io.ask[list["pathlib.Path"]]("Q")
+
+        assert repr(parser) == "List(Path)"
+
+
 class TestAskTyping:
     """
     Static type-inference coverage for :obj:`yuio.io.ask`.
