@@ -4965,30 +4965,20 @@ class Task(Widget[_t.Never]):
 
         """
 
-        progress_bar_start_symbol = rc.theme.get_msg_decoration(
-            "progress_bar/start_symbol", is_unicode=rc.term.is_unicode
-        )
-        progress_bar_end_symbol = rc.theme.get_msg_decoration(
-            "progress_bar/end_symbol", is_unicode=rc.term.is_unicode
-        )
+        progress_bar_start_symbol = rc.get_msg_decoration("progress_bar/start_symbol")
+        progress_bar_end_symbol = rc.get_msg_decoration("progress_bar/end_symbol")
         total_width = (
             rc.theme.progress_bar_width
             - yuio.string.line_width(progress_bar_start_symbol)
             - yuio.string.line_width(progress_bar_end_symbol)
         )
-        progress_bar_done_symbol = rc.theme.get_msg_decoration(
-            "progress_bar/done_symbol", is_unicode=rc.term.is_unicode
-        )
-        progress_bar_pending_symbol = rc.theme.get_msg_decoration(
-            "progress_bar/pending_symbol", is_unicode=rc.term.is_unicode
+        progress_bar_done_symbol = rc.get_msg_decoration("progress_bar/done_symbol")
+        progress_bar_pending_symbol = rc.get_msg_decoration(
+            "progress_bar/pending_symbol"
         )
         if self.status != Task.Status.RUNNING:
             rc.set_color_path(f"task/decoration:{self.status.value}")
-            rc.write(
-                rc.theme.get_msg_decoration(
-                    "spinner/static_symbol", is_unicode=rc.term.is_unicode
-                )
-            )
+            rc.write(rc.get_msg_decoration("spinner/static_symbol"))
         elif (
             self._progress is None
             or total_width <= 1
@@ -4996,14 +4986,12 @@ class Task(Widget[_t.Never]):
             or not progress_bar_pending_symbol
         ):
             rc.set_color_path(f"task/decoration:{self.status.value}")
-            spinner_pattern = rc.theme.get_msg_decoration(
-                "spinner/pattern", is_unicode=rc.term.is_unicode
-            )
+            spinner_pattern = rc.get_msg_decoration("spinner/pattern")
             if spinner_pattern:
                 rc.write(spinner_pattern[rc.spinner_state % len(spinner_pattern)])
         else:
-            transition_pattern = rc.theme.get_msg_decoration(
-                "progress_bar/transition_pattern", is_unicode=rc.term.is_unicode
+            transition_pattern = rc.get_msg_decoration(
+                "progress_bar/transition_pattern"
             )
 
             progress = max(0, min(1, self._progress))
