@@ -4141,6 +4141,11 @@ class TestTypeAliasType:
         alias = _t.TypeAliasType("Pair", tuple[A, B], type_params=(A, B))
         assert repr(yuio.parse.from_type_hint(alias[int])) == "Tuple(Int, Int)"
 
+    def test_a_default_of_none_is_a_default(self):
+        T = _t.TypeVar("T", default=None)
+        alias = _t.TypeAliasType("Maybe", int | T, type_params=(T,))
+        assert repr(yuio.parse.from_type_hint(alias)) == "Optional(Int)"
+
     def test_a_bare_generic_alias_without_defaults_names_the_alias(self):
         A = _t.TypeVar("A")
         alias = _t.TypeAliasType("Pair", tuple[A, A], type_params=(A,))

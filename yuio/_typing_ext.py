@@ -45,8 +45,6 @@ def is_type_alias(ty):
     return isinstance(ty, _TYPE_ALIAS_TYPES)
 
 
-_NO_DEFAULT = getattr(_t, "NoDefault", None)
-
 _TYPE_VAR_TUPLE_TYPES = tuple(
     {
         cls
@@ -83,8 +81,8 @@ def _bind_type_params(alias, args):
         elif rest:
             bound[param] = rest.pop(0)
         else:
-            default = getattr(param, "__default__", _NO_DEFAULT)
-            if default is _NO_DEFAULT or default is None:
+            default = getattr(param, "__default__", _t.NoDefault)
+            if default is _t.NoDefault:
                 raise _arity_error(alias, args)
             bound[param] = _fill_type_params(default, bound)
     if rest:
