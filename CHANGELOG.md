@@ -378,8 +378,11 @@ and run `poe lint` to replace:
   positions, such as `--color=t-r-u-e` or `--color=y_e_s`. The scan that
   resolves colors now accepts the same spellings argument parsing does.
 
-- 🔧 A `TERM` yuio doesn't recognize by name, such as `alacritty`, `foot`, or
-  `wezterm`, gets basic ANSI colors instead of none.
+- 🔧 A `TERM` yuio doesn't recognize by name gets basic ANSI colors instead of
+  none. `alacritty`, `foot`, `wezterm`, `rio`, `contour`, ncurses' `-direct`
+  entries, and names containing `truecolor` or `24bit` count as truecolor even
+  when `COLORTERM` was dropped, as `xterm-kitty` and `xterm-ghostty` already
+  did.
 
 - 🐛 A plain prompt wraps its question with the `question` decoration and a
   matching continuation indent, measures the hint against the last line of a
