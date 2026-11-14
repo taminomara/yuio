@@ -21,6 +21,7 @@ and run `poe lint` to replace:
   `yuio.term.TerminalTheme` is renamed to `yuio.term.TerminalPalette`, and
   `yuio.term.query_terminal_palette(term)` asks a terminal for it. `get_theme()`
   returns the theme adapted for stderr. See below.
+
 - 💥 Auto-detected colors apply only to the controlling terminal. A standard
   stream that is a different terminal, or a program with no controlling
   terminal, prints plain unless you pass `--color` or set `FORCE_COLOR`. A
@@ -32,11 +33,13 @@ and run `poe lint` to replace:
   `App.run` applies both before anything is printed.
   `yuio.term.get_interactive_term_from_streams(ostream, istream)` builds a
   terminal over a pair of streams; `get_term_from_stream` takes one stream.
+
 - 💥 The command-line scan that resolves colors before argument parsing accepts
   only the spellings the help message shows: `--color`, `--color=<value>` and
   `--no-color`. The undocumented `--force-color`, `--force-no-color` and
   `--colors=<value>` are no longer recognized and pass through to the parser,
   which rejects them as unknown flags.
+
 - 💥 `yuio.exec.exec` now returns a `yuio.exec.ExecResult` with both `stdout` and
   `stderr` attributes (rather than only stdout). The `logger=` / `level=` kwargs
   are replaced by per-stream `stdout=` / `stderr=` handler arguments. They
@@ -47,9 +50,11 @@ and run `poe lint` to replace:
   `yuio.exec.as_line_handler` to wrap a plain `(line) -> None` callable into a
   handler. Added `yuio.exec.with_prefix` adapter to recover the previous `"-> "`
   line prefix on stderr forwarding (used by default).
+
 - 💥 `yuio.git.Repo.git` now returns the `yuio.exec.ExecResult` from the
   underlying `exec()` call instead of only its `stdout` bytes. Callers must
   unwrap `.stdout` themselves.
+
 - 💥 `yuio.io.ask[T](...)` is now inferred correctly by `ty` and mypy, as well as
   pyright. It returns `T` under all three checkers for plain types, enums,
   generic collections, and classes (previously every `ask[...]` call needed a
@@ -58,6 +63,7 @@ and run `poe lint` to replace:
   it still works at runtime. Pass such a type via `parser=` or add a
   `# type: ignore`. `yuio.io.ask` is now a callable instance rather than a
   class.
+
 - 💥 `yuio.io.SuspendOutput` is a plain context manager, not a channel, and takes
   no arguments. It pauses only output to the terminal that tasks are drawn on:
   `yuio.io.stderr`, `yuio.io.stdout`, and anything printed to the wrapped
@@ -66,25 +72,31 @@ and run `poe lint` to replace:
   `ignore_suspended=` and `ctx=` are gone from the message methods; a channel
   subclass overrides `make_repr_context` instead of `_make_ctx`, and `_print`
   takes `(msg, ctx)`.
+
 - 💥 `yuio.io.MessageChannel(term)` takes a `yuio.term.Term`. To write to a
   stream, use `MessageChannel.from_stream(open("run.log", "w"), width=120)`.
   `to_stdout=` and `to_stderr=` are gone; use `yuio.io.stdout` and
   `yuio.io.stderr`. The other arguments are keyword-only. See below.
+
 - 💥 `yuio.io.MessageChannel` writes to its destination directly, under its own
   lock, so two channels over one file can interleave. A channel over an
   unwrapped stream, such as `yuio.io.orig_stderr()`, writes on top of a running
   task's display and is not paused by `yuio.io.SuspendOutput`.
+
 - 💥 `yuio.io.wrap_streams` wraps only the standard streams that go to the
   terminal that tasks are drawn on. `yuio.io.streams_wrapped()` reports whether
   that happened, not whether a given stream is wrapped.
+
 - 💥 Message functions and channel message methods no longer take destination
   arguments (`term=`, `to_stdout=`, `to_stderr=`) or formatting overrides
   (`theme=`, `multiline=`, `highlighted=`, `max_depth=`, `width=`), nor a
   `ctx=`. Set them on the channel instead:
   `MessageChannel.from_stream(open("run.log", "w"), width=120).info(...)`.
+
 - 💥 `yuio.io.make_repr_context` is gone; use
   `yuio.io.stderr.make_repr_context()`, or `make_repr_context()` on any other
   channel.
+
 - 💥 `yuio.io.ask` and `yuio.io.wait_for_user` ask only when the run is
   interactive: no continuous integration environment detected, a console
   attached, and `sys.stdin` and `sys.stderr` the same terminal. Otherwise `ask`
@@ -93,17 +105,21 @@ and run `poe lint` to replace:
   `prog < answers.txt` and `prog 2>log` take `default`; pass `--interactive` to
   ask anyway. `prog > out.txt` keeps prompting. Neither function accepts a
   destination. See below.
+
 - 💥 A terminal that can't be written to no longer diverts messages to the
   default channel: a message you send through it raises, and a notice Yuio
   places is dropped. See below.
+
 - 💥 `yuio.io.edit` and `yuio.io.shell` use the same interactivity check as
   `yuio.io.ask`: under `prog 2>log` they raise `UserIoError` unless you pass
   `--interactive`. The child process gets the terminal on all three of its
   standard streams; its error stream used to be inherited.
+
 - 💥 `yuio.io.ask`'s `default_non_interactive` is renamed to `default`, and the
   value the prompt offers is now `default_interactive`. `default` alone still
   does both jobs: the prompt offers it, and a non-interactive run applies it.
   Pass both when they should differ. `yuio.io.wait_for_user` is unaffected.
+
 - 💥 The standard streams are wrapped when Yuio first needs its task display, not
   on the first touch of `yuio.io`. `yuio.io.setup(wrap_stdio=)` is three-way:
   `True` wraps, `False` restores the originals, and leaving it out changes
@@ -111,6 +127,7 @@ and run `poe lint` to replace:
   `setup(wrap_stdio=False)` the first call into `yuio.io`. `sys.stdout` and
   `sys.stderr` are captured on the first use of `yuio.io`, so anything that
   replaces them (colorama, a capture harness) must run before that.
+
 - 💥 `yuio.term.Term` describes only the output side of a terminal. The input
   side lives on the new `yuio.term.InteractiveTerm` (`istream`,
   `istream_is_tty`, `is_same_device`, `is_tty`, `can_run_widgets`), which
@@ -118,14 +135,17 @@ and run `poe lint` to replace:
   `ostream_is_tty` and `istream_is_tty` are plain device facts, `True` on a real
   terminal even in CI. Two streams on different terminals can't run widgets.
   Widget drivers get their terminal from `yuio.io.get_term()`.
+
 - 💥 `yuio.term.get_tty()` returns `None` when `/dev/tty` (or the Windows
   console) can't be opened, or when its two sides are different devices. It used
   to fall back to a terminal over `stdin`/`stdout`. Check the result.
+
 - 💥 `yuio.term.get_tty_size` takes the stream to measure as a new leading
   positional argument, defaulting to the controlling terminal. A fallback passed
   positionally, as `get_tty_size((100, 40))`, is now taken as the stream;
   rewrite it as `get_tty_size(fallback=(100, 40))`. `COLUMNS` and `LINES`
   override the measured size of the controlling terminal only.
+
 - 💥 Output redirected to a file or pipe is no longer wrapped, and a terminal
   whose size can't be measured wraps at 80 columns.
   `yuio.theme.Theme.fallback_width` and the `fallback_width` theme-file key are
@@ -135,27 +155,34 @@ and run `poe lint` to replace:
   `RenderContext.make_repr_context` means no wrapping. A
   `yuio.string.ReprContext` built by hand doesn't wrap unless given a `width`.
   `--help` piped to a file still wraps at 80.
+
 - 💥 `yuio.theme.Theme.separate_headings` is gone, along with its `ThemeData`
   field, and `yuio.io.raw` / `yuio.io.MessageChannelBase.raw` no longer take
   `heading=`. A heading is printed with no blank line before or after it;
   `yuio.io.heading()` is otherwise unchanged. A theme file that sets
   `separate_headings` is ignored.
+
 - 💥 `yuio.io.setup` no longer takes `term=`. Build a channel for the destination
   instead: `yuio.io.MessageChannel.from_stream(open("run.log", "w")).info(...)`.
+
 - 💥 Progress bars are drawn only on the terminal the default channel writes to,
   and nothing moves them. Under `prog 2>log` a task reports its status as plain
   lines into `log`; `setup(term=)` used to keep progress animated.
+
 - 💥 `_repr_ctx_kwargs` lives on `yuio.io.MessageChannel` rather than on
   `yuio.io.MessageChannelBase`, and no longer holds `ignore_suspended`, `term`
   or `theme`. The `_update_kwargs` hook is gone. A channel deriving from the
   base directly, such as `yuio.io.LogTask.channel`, has no `_repr_ctx_kwargs`.
+
 - 💥 `yuio.io.MessageChannelBase.term` is a plain attribute set by the base
   constructor. A subclass with a read-only `term` property of its own fails at
   construction; pass the terminal to the base or assign to `self.term`.
+
 - 💥 `yuio.parse.Union.options` returns `None` when any of its parsers can't
   enumerate its values, instead of returning the ones that can. A
   `yuio.parse.Set` over such a union, like `set[Literal["a", "b"] | str]`, now
   gets a text input instead of a multi-selection widget.
+
 - 💥 `yuio.parse.Parser.describe()` returns a `yuio.desc` node, such as
   `yuio.desc.Metavar` or `yuio.desc.Choice`, and never `None`. A string returned
   by an override still works. `describe_or_def` and `describe_many` are gone:
@@ -183,26 +210,37 @@ and run `poe lint` to replace:
   `yuio.cli.Argument.metavar` is a node too. A string metavar that isn't spelled
   `<name>`, such as `HOST:PORT`, becomes a `yuio.desc.Text` and renders as plain
   typed input, with no placeholder styling and no line break inside.
+
 - 💥 `yuio.parse.Parser.assert_type` is removed. Check a value with
   `yuio.parse.Parser.check_type` and raise `self._type_error(value)` when it
   doesn't match; the two-line form narrows the type for type checkers and still
   runs under `python -O`.
+
 - 💥 `yuio.parse.Parser.widget` receives the input description as a `yuio.desc`
   node instead of a string. The widget's help bar cuts it to the room left
   beside its other entries and shows it in the bar's own color; the `F1` menu
   shows it whole, listing a choice one value per line. `yuio.widget.WidgetHelp`
   messages accept nodes. A list or an optional whose item collapsed to an
   ellipsis counts as an ellipsis and is dropped.
+
 - 💥 `yuio.desc.Desc.truncate` takes the repr context first, so it measures what
   the context renders. A placeholder or literal that doesn't fit becomes an
   `Ellipsis` instead of being cut mid-word, and `Ellipsis` renders the theme's
   `overflow` decoration. `Desc.width(ctx)` gives a node's rendered width.
+
 - 💥 Log records printed by `yuio.io.Handler` go through `yuio.io.stderr`, so a
   `SuspendOutput` pause holds them only when stderr is the terminal.
+
 - 💥 The terminal section of a `--bug-report` dump lists the color level of each
   standard stream, the `color` and `interactive` settings,
   `has terminal palette`, and the controlling terminal. The `color support`,
   `explicit colors`, `colors` and `has terminal theme` lines are gone.
+
+- 💥 `yuio.parse.Dir`, `yuio.parse.File`, and their `yuio.ty` aliases accept a
+  path that doesn't exist yet; an existing path still has to be a directory or a
+  regular file. Use the new `ExistingDir` and `ExistingFile` to require an
+  existing one, as `GitRepo` now does.
+
 - ✨ Every surface asks a `yuio.desc` node instead of checking its type, so a
   node of your own takes part everywhere: `Desc.element()` names what one
   argument of a many-valued option takes, `Desc.listing(ctx)` renders the values
@@ -210,11 +248,14 @@ and run `poe lint` to replace:
   `Desc.grouped(ctx)` renders a node inside notation that already groups it, and
   `Desc.is_ellipsis()` and `Desc.ends_with_ellipsis()` keep truncation from
   stacking two ellipses.
+
 - ✨ `yuio.io.ask` takes `details=`, a longer explanation printed under the
   question in both the plain prompt and the widget. With details, the hint goes
   on its own line above the input line and the default sits on it.
+
 - ✨ An enum or `OneOf` error lists at most 10 values and then says how many more
   there are.
+
 - ✨ Added `--interactive` and `--no-interactive`, declared on a `yuio.app` root
   app beside `--color` and applied by `App.run` before argument parsing.
   `--no-interactive` asks nothing: every question takes its `default` or raises.
@@ -222,33 +263,45 @@ and run `poe lint` to replace:
   question to the controlling terminal when there is one. Outside `yuio.app`,
   pass `yuio.io.setup(interactive=...)`. Both flags are reserved: an app that
   declares an `interactive` parameter, or either flag, raises `TypeError`.
+
 - ✨ Added `yuio.io.interactive()`, which reports whether the run is interactive.
   It is resolved once per `yuio.io.setup()`.
+
 - ✨ A question `yuio.io.ask` doesn't ask prints one line naming the question,
   the value applied, and the reason, such as
   `the input stream is not a terminal`. For a secret value the line omits the
   value. A question with no `default` raises `UserIoError` naming the same
   reason.
+
 - ✨ Added `yuio.io.stdout` and `yuio.io.stderr`, channels over the standard
   streams, replacing `to_stdout=` and `to_stderr=`. `yuio.io.stderr` is the
   default channel, so `yuio.io.stderr.enabled = False` silences `yuio.io.info`
   and the rest.
+
 - ✨ Added `yuio.io.MessageChannelBase.term`, the terminal a channel writes to,
   replacing `channel.make_repr_context().term`.
+
 - ✨ Added `yuio.io.MessageChannelBase`, the common interface of message
   channels. Annotate with it to accept any channel. A subclass implements
   `_print`; `make_repr_context` and `_get_indent` are the other hooks.
+
 - ✨ Added `total` parameter to `yuio.io.Task.iter`, allowing its usage with
   unsized iterators. Helpful when used with `as_completed`-like functions.
+
 - ✨ Added utilities for displaying progress while sleeping or polling with
   timeout.
+
 - ✨ Added post-validate method for config for cross-field validation.
+
 - ✨ Added config base that resolves file-based include statements.
+
 - ✨ Added `yuio.io.LogTask`: a `Task` variant with a rolling log-line pane, fed
   via an attached `MessageChannelBase` (`task.channel.info(...)`,
   `task.channel.warning(...)`, etc.). Comes with new `task/log` theme entries
   (decoration and color).
+
 - ✨ Added `yuio.string.ColorizedString.splitlines()`.
+
 - ✨ `yuio.desc` gained `Concat`, `Optional`, and `Ellipsis` nodes, and the date
   and time parsers describe themselves with them, so `YYYY-MM-DD[ HH:MM:SS]`
   renders its placeholders, delimiters, and brackets in their own colors.
@@ -256,10 +309,12 @@ and run `poe lint` to replace:
   `Metavar("<int>")`; `yuio.desc.Text` is plain input the user types as written.
   `yuio.parse.WithMeta` accepts a node as its `desc`, and `yuio.ty.PosTimeDelta`
   and `NonNegTimeDelta` describe themselves with the time parser's tree.
+
 - ✨ New theme color `hl/value:sh-usage`, plain by default, for the values and
   delimiters a user types verbatim in CLI usage, such as `fast` in `{fast|slow}`
   or the `:` in `<int>:<str>`. Placeholders like `<int>` stay `hl/metavar`, and
   the notation around them stays `hl/punct`.
+
 - ✨ The widget prompt shows the same question block as the plain prompt: the
   question is decorated and indented, details go under it, and the colon appears
   only when the widget follows the question directly. New theme paths:
@@ -268,80 +323,116 @@ and run `poe lint` to replace:
   `menu/text:question`, `menu/text/details:question`, `menu/text:question/error`
   and `msg/text/details:question`, plus the `regular` style that cancels
   inherited font styles. `wait_for_user` is decorated in a widget too.
+
 - ✨ `yuio.widget.Text` and `yuio.widget.Line` take `decoration_path` and
   `decoration_color_path`: the decoration goes before the text and wrapped lines
   are indented by its width.
+
+- ✨ `yuio.parse.ExistingDir`, `NonExistentDir`, `ExistingFile`,
+  `NonExistentFile`, and the matching `yuio.ty` aliases.
+
+- ✨ `yuio.parse.from_type_hint` understands PEP 695 type aliases
+  (`type UserId = int`, `type Pair[A] = tuple[A, A]`), including type arguments.
+  A converter registered for the alias itself takes precedence.
+
+- ✨ `yuio.parse.register_type_hint_conversion_for(ty, cb)` registers a converter
+  that only sees `ty` and its parametrizations.
+
+- ✨ `yuio.config.field(config_key=...)` stores a field under a different key in
+  config files, for keys that aren't valid Python names such as `if`.
+  Environment variables and CLI flags keep using the field name.
+
 - 🔧 A list bound to a fixed length, such as
   `LenBound(List(Int()), lower_inclusive=3, upper_inclusive=3)`, shows
   `<int> <int> <int>` in help instead of three copies of `<int>[ ...]`.
+
 - 🔧 Parsers check the type of a value passed to `describe_value`,
   `to_json_value`, and `post_validate` with a plain check instead of an
   `assert`, so the `TypeError` is raised under `python -O` too.
+
 - 🔧 `str()` on a `yuio.string.Format`, `Wrap`, `Md`, `Hr`, and the other lazily
   formatted values no longer touches `yuio.io`. It renders with no colors and no
   wrapping, on any thread. To render for a destination, use
   `yuio.io.stderr.make_repr_context().str(value)`.
+
 - 🔧 Refactored message channels to own the message-rendering pipeline, which
   lives on `yuio.io.MessageChannelBase`. Module-level `yuio.io.info` / `warning`
   / ... / `raw` are now thin proxies over a default channel singleton. New
   override hooks `yuio.io.MessageChannelBase._print`, `make_repr_context`, and
   `_get_indent` let custom channels redirect output or customize per-message
   rendering.
+
 - 🔧 Added `yuio.io.Task._make_widget` extension hook for plumbing extra widget
   kwargs from a `Task` subclass to its widget.
+
 - 🔧 Tasks now automatically pick up parents, no need to thread parent task
   through layers of functions.
+
 - 🔧 Sub-tasks are now non-persistent by default.
+
 - 🔧 Unknown directives now get a syntax-neutral fallback title (`name: arg`)
   instead of one written in RST syntax (`.. name:: arg`), which was wrong for
   Markdown input.
+
 - 🔧 `--color` no longer accepts values with dashes or underscores at arbitrary
   positions, such as `--color=t-r-u-e` or `--color=y_e_s`. The scan that
   resolves colors now accepts the same spellings argument parsing does.
+
 - 🐛 A plain prompt wraps its question with the `question` decoration and a
   matching continuation indent, measures the hint against the last line of a
   multiline question, writes the listing while output is suspended, and
   decorates the input line even without a default.
+
 - 🐛 A backgrounded `yuio.io.shell` now prints the `fg` that resumes it, as
   `yuio.io.edit` does; before, the child took `SIGTTIN` at its first read and
   the job stopped with nothing on screen. Neither stops when a continuous
   integration environment was detected.
+
 - 🐛 A plain line prompt (the one a terminal without color support gets) now
   lists the values its parser accepts when the set is fixed, including through
   `Optional`, `Map`, `Apply`, `Union` and `Set`. Pass `input_description=` to
   show something else.
+
 - 🐛 Fixed `yuio.io.ask` looping forever when its input stream reached end of
   input at a plain prompt (`NO_COLOR=1` is enough to get one). A question with
   no default answered by Ctrl-D printed "Input is required." and asked again.
   End of input now takes `default`, and raises `UserIoError` when there is none,
   so `ask("Continue?", default_interactive=False, default=True)` continues on
   `Ctrl+D`. An `OSError` from the input stream still raises `UserIoError`.
+
 - 🐛 Fixed a message taking its width from the terminal size measured when the
   default channel's render canvas was last prepared. A terminal resized since
   then wrapped output to its old width. A message now measures its destination
   as it writes. A message into a pipe no longer takes its width from the
   process's terminal.
+
 - 🐛 Fixed a `yuio.io.MessageChannel` subclass that overrides `term` reporting
   one terminal while its messages went to another. The override now decides
   where they go.
+
 - 🐛 Fixed JsonSchema for enums when `to_dash_case` is enabled.
+
 - 🐛 Fixed `yuio.md` crashing with an `AssertionError` on image syntax
   (`![alt](url)`). Images render as hyperlinks carrying their alt text, and an
   image's alt text may now contain a link (links still can't nest in links).
+
 - 🐛 Fixed `yuio.md` rejecting links whose components are separated by extra
   whitespace or a line ending, such as `[text](  /url  "title"  )`. Spaces,
   tabs, and up to one line ending are now allowed around a link's destination
   and title, as CommonMark specifies.
+
 - 🐛 Fixed `yuio.md` rejecting links with an empty destination, such as
   `[text]()`, which CommonMark renders as a link to an empty URL (the angled
   form `[text](<>)` already worked). A link reference definition written on the
   line after its label now also stores the parsed destination rather than the
   raw line, so `<bar>` resolves to `bar` instead of `<bar>`.
+
 - 🐛 Fixed `yuio.ext.sphinx` failing to load into a second Sphinx application in
   the same process (as `sphinx-autobuild` does on every rebuild) with
   `TypeError: 'module' object is not callable`. Importing the extension's
   private `setup` submodule was shadowing its `setup()` entry point; the
   submodule is now named `_setup`.
+
 - 🐛 Corrected docstrings that described behavior Yuio does not have. The
   `yuio.rst.RstParser` class docstring described CommonMark. `doc_inline` /
   `__yuio_doc_inline__` claimed an effect on Sphinx output (it only shapes the
@@ -351,10 +442,12 @@ and run `poe lint` to replace:
   claimed to raise when the program's own `stdin` or `stderr` is piped or
   redirected to a file (it opened the terminal separately, and raised only where
   no terminal was reachable).
+
 - 🐛 Fixed `yuio.string.ColorizedString.wrap` producing lines wider than the
   requested width when text contained a run of two or more spaces. Such a run
   was counted as one cell wide, so every following word on the line was placed
   using an under-counted width.
+
 - 🐛 Fixed the first use of `yuio.io` from a worker thread crashing with
   `ValueError: signal only works in main thread of the main interpreter`. Any
   first call that reached the output layer triggered it, including
@@ -363,45 +456,60 @@ and run `poe lint` to replace:
   replaces the `SIGCONT` disposition. Yuio leaves the `SIGCONT` disposition
   alone when it can't restore the previous handler, such as one an embedding
   host installed.
+
 - 🐛 Fixed tasks being redrawn at a stale screen position after the process was
   suspended and resumed (`C-z` followed by `fg`). Yuio notices a suspension by
   measuring how long an update took. It discarded that measurement whenever the
   update itself was dropped by the task update rate limit, so the position was
   never corrected.
+
 - 🐛 Fixed `yuio.io.edit` and `yuio.io.shell` letting an
   `io.UnsupportedOperation` escape when the terminal's streams have no file
   descriptor to hand to the child process. Both now raise `yuio.io.UserIoError`,
   and both document it.
+
 - 🐛 Fixed `yuio.io.shell` reporting a failure to run an editor when it could not
   run a shell.
+
 - 🐛 Fixed the notice naming the `fg` that resumes a backgrounded program being
   held back by `yuio.io.SuspendOutput`. A question asked inside a caller's
   suspension stopped the program with the notice still queued. The notice now
   bypasses the pause, as the prompt does. The same notice from `yuio.io.edit`
   bypasses it too.
+
 - 🐛 Fixed output held back by `yuio.io.SuspendOutput` being left in a stream's
   buffer when output resumed. Messages queued during a pause could be missing
   from a redirected file until the program exited.
+
 - 🐛 Fixed a message written somewhere other than the default channel's
   destination, such as a redirected `sys.stdout`, clearing and redrawing
   progress bars on the terminal.
+
 - 🐛 Fixed the `theme=` argument being ignored by `yuio.io.MessageChannel`, by
   individual message calls such as `yuio.io.info(..., theme=...)`, and by
   `yuio.io.make_repr_context`. Messages and repr contexts were always formatted
   with the theme from `yuio.io.get_theme()`. `yuio.io.setup(theme=...)` was
   never affected.
+
 - 🐛 Fixed `--color` and `--no-color` taking effect when they appear after the
   `--` end-of-options separator. Yuio scans the command line for these flags
   before argument parsing begins. The scan now stops at the separator, so a
   positional argument that looks like a color flag no longer changes color
   settings.
+
 - 🐛 Fixed `--color=y` and `--color=n` being accepted by argument parsing but
   ignored by the scan that resolves colors, so the setting was silently dropped
   without an error.
+
 - 🐛 Fixed `--color=ansi256`, `--color=ansi_256`, `--color=ansitrue`, and
   `--color=ansi_true` being honored by the scan that resolves colors but
   rejected by argument parsing. The color level was applied and the program
   exited with an error anyway. Both now accept these spellings.
+
+- 🐛 Colors are off under `TERM=dumb` even when `COLORTERM` is set.
+
+- 🐛 Installing Zsh completions creates the directory `ZDOTDIR` points to before
+  appending to `.zprofile`.
 
 ### Migrating to 3.0
 
