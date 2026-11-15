@@ -818,6 +818,7 @@ class AutodocAppObject(AutodocObject[AppWrapper], CmdObject):
                 yuio.config._Field(
                     name=path,
                     qualname=path,
+                    config_key=path,
                     default=yuio.MISSING,
                     parser=None,
                     help=group.help,
@@ -874,6 +875,7 @@ class AutodocAppObject(AutodocObject[AppWrapper], CmdObject):
             field = yuio.config._Field(
                 name=path,
                 qualname=path,
+                config_key=path,
                 default=getattr(option, "default", None),
                 parser=getattr(option, "parser", None),
                 help=option.help,
