@@ -1,0 +1,5 @@
+f"{ {'a': 1}['a'] }"
+
+----------
+
+<Color fore=<GREEN>>f"<Color fore=<BLUE>>{<Color> <Color fore=<WHITE>>{<Color fore=<GREEN>>'a'<Color>: <Color fore=<YELLOW>>1<Color fore=<WHITE>>}[<Color fore=<GREEN>>'a'<Color fore=<WHITE>>]<Color> <Color fore=<BLUE>>}<Color fore=<GREEN>>"

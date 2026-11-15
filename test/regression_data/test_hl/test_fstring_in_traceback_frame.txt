@@ -1,0 +1,11 @@
+Traceback (most recent call last):
+  File "/lib/site-packages/module.py", line 10, in foo
+    print(f"{x}")
+ValueError: error
+
+----------
+
+<Color fore=<RED>>Traceback (most recent call last):
+<Color>  <Color fore=<BLACK>>File "/lib/site-packages/module.py", line 10, in foo
+<Color>  <Color fore=<BLACK>>  print<Color fore=<WHITE>>(<Color fore=<GREEN>>f"<Color fore=<BLUE>>{<Color fore=<BLACK>>x<Color fore=<BLUE>>}<Color fore=<GREEN>>"<Color fore=<WHITE>>)<Color fore=<BLACK>>
+<Color fore=<RED>>ValueError: error

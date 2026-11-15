@@ -326,6 +326,9 @@ and run `poe lint` to replace:
   captured earlier. `push` can be a function that builds the highlighter from
   the rule's capturing groups.
 
+- ✨ The Python highlighter highlights the fields of f-strings and t-strings as
+  Python code, including strings nested inside them and nested format specs.
+
 - ✨ Added `yaml` (also `yml`) and `toml` syntax highlighters, so config examples
   in help messages and `yuio.io.hl` are colored. New theme colors: `hl/key` for
   mapping keys and TOML table names (bold by default), `hl/anchor` for YAML

@@ -1,0 +1,5 @@
+f"{d["k"]} done"
+
+----------
+
+<Color fore=<GREEN>>f"<Color fore=<BLUE>>{<Color>d<Color fore=<WHITE>>[<Color fore=<GREEN>>"k"<Color fore=<WHITE>>]<Color fore=<BLUE>>}<Color fore=<GREEN>> done"

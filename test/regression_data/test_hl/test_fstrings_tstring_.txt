@@ -1,0 +1,5 @@
+t"{x}"
+
+----------
+
+<Color fore=<GREEN>>t"<Color fore=<BLUE>>{<Color>x<Color fore=<BLUE>>}<Color fore=<GREEN>>"

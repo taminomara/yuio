@@ -1,0 +1,9 @@
+f'''a
+{x}
+b'''
+
+----------
+
+<Color fore=<GREEN>>f'''a
+<Color fore=<BLUE>>{<Color>x<Color fore=<BLUE>>}<Color fore=<GREEN>>
+b'''

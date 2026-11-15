@@ -674,32 +674,36 @@ class ReSyntaxHighlighter(SyntaxHighlighter):
             )
 
 
+_PY_STRING_ESCAPE_RULES: list[Rule | TokenDescription] = [
+    (
+        r"\\[\n\'\"\\abfnrtv]",
+        "str/esc",
+    ),
+    (
+        r"\\[0-7]{3}",
+        "str/esc",
+    ),
+    (
+        r"\\x[0-9a-fA-F]{2}",
+        "str/esc",
+    ),
+    (
+        r"\\u[0-9a-fA-F]{4}",
+        "str/esc",
+    ),
+    (
+        r"\\U[0-9a-fA-F]{8}",
+        "str/esc",
+    ),
+    (
+        r"\\N\{[^}\n]+\}",
+        "str/esc",
+    ),
+]
+
 _PY_STRING_ESCAPES = ReSyntaxHighlighter(
     [
-        (
-            r"\\[\n\'\"\\abfnrtv]",
-            "str/esc",
-        ),
-        (
-            r"\\[0-7]{3}",
-            "str/esc",
-        ),
-        (
-            r"\\x[0-9a-fA-F]{2}",
-            "str/esc",
-        ),
-        (
-            r"\\u[0-9a-fA-F]{4}",
-            "str/esc",
-        ),
-        (
-            r"\\U[0-9a-fA-F]{8}",
-            "str/esc",
-        ),
-        (
-            r"\\N\{[^}\n]+\}",
-            "str/esc",
-        ),
+        *_PY_STRING_ESCAPE_RULES,
         (
             r"{{|}}",
             "str/esc",
@@ -717,77 +721,140 @@ _PY_STRING_ESCAPES = ReSyntaxHighlighter(
 )
 
 
-_PY_HIGHLIGHTER_INNER = ReSyntaxHighlighter(
-    [
+_PY_RULES: list[Rule | TokenDescription] = [
+    (
         (
-            (
-                r"\b(?:and|as|assert|async|await|break|class|continue|def|del|elif|else|except"
-                r"|finally|for|from|global|if|import|in|is|lambda|nonlocal|not|or|pass|raise"
-                r"|return|try|while|with|yield)\b"
-            ),
-            "kwd",
+            r"\b(?:and|as|assert|async|await|break|class|continue|def|del|elif|else|except"
+            r"|finally|for|from|global|if|import|in|is|lambda|nonlocal|not|or|pass|raise"
+            r"|return|try|while|with|yield)\b"
         ),
+        "kwd",
+    ),
+    Rule(
+        r"(?<!\w)([rR]?[fFtT][rR]?)(\"\"\"|'''|\"|')",
+        ("str/prefix", "str"),
+        push=lambda prefix, quote: _py_fstring(quote, "r" in prefix.lower()),
+    ),
+    (
+        r'([rfut]*)(""")((?:\\.|[^\\]|\n)*?)(?:(""")|($))',
+        ("str/prefix", "str", _PY_STRING_ESCAPES, "str", "error"),
+    ),
+    (
+        r"([rfut]*)(''')((?:\\.|[^\\]|\n)*?)(?:(''')|($))",
+        ("str/prefix", "str", _PY_STRING_ESCAPES, "str", "error"),
+    ),
+    (
+        r'([rfut]*)(")((?:\\.|[^\\"])*)(?:(")|(\n|$))',
+        ("str/prefix", "str", _PY_STRING_ESCAPES, "str", "error"),
+    ),
+    (
+        r"([rfut]*)(')((?:\\.|[^\\'])*)(?:(')|(\n|$))",
+        ("str/prefix", "str", _PY_STRING_ESCAPES, "str", "error"),
+    ),
+    (
+        r"(?<![\.\w])[+-]?\d+(?:\.\d*(?:e[+-]?\d+)?)?",
+        "lit/num/dec",
+    ),
+    (
+        r"(?<![\.\w])[+-]?\.\d+(?:e[+-]?\d+)?",
+        "lit/num/dec",
+    ),
+    (
+        r"(?<![\.\w])[+-]?0x[0-9a-fA-F]+",
+        "lit/num/hex",
+    ),
+    (
+        r"(?<![\.\w])[+-]?0o[0-7]+",
+        "lit/num/oct",
+    ),
+    (
+        r"(?<![\.\w])[+-]?0b[01]+",
+        "lit/num/bin",
+    ),
+    (
+        r"(?<![\.\w])\b(?:None|True|False)\b",
+        "lit/builtin",
+    ),
+    (
         (
-            r'([rfut]*)(""")((?:\\.|[^\\]|\n)*?)(?:(""")|($))',
-            ("str/prefix", "str", _PY_STRING_ESCAPES, "str", "error"),
+            r"\b(?:str|int|float|complex|list|tuple|range|dict|set|frozenset|bool"
+            r"|bytes|bytearray|memoryview)\b"
         ),
-        (
-            r"([rfut]*)(''')((?:\\.|[^\\]|\n)*?)(?:(''')|($))",
-            ("str/prefix", "str", _PY_STRING_ESCAPES, "str", "error"),
-        ),
-        (
-            r'([rfut]*)(")((?:\\.|[^\\"])*)(?:(")|(\n|$))',
-            ("str/prefix", "str", _PY_STRING_ESCAPES, "str", "error"),
-        ),
-        (
-            r"([rfut]*)(')((?:\\.|[^\\'])*)(?:(')|(\n|$))",
-            ("str/prefix", "str", _PY_STRING_ESCAPES, "str", "error"),
-        ),
-        (
-            r"(?<![\.\w])[+-]?\d+(?:\.\d*(?:e[+-]?\d+)?)?",
-            "lit/num/dec",
-        ),
-        (
-            r"(?<![\.\w])[+-]?\.\d+(?:e[+-]?\d+)?",
-            "lit/num/dec",
-        ),
-        (
-            r"(?<![\.\w])[+-]?0x[0-9a-fA-F]+",
-            "lit/num/hex",
-        ),
-        (
-            r"(?<![\.\w])[+-]?0o[0-7]+",
-            "lit/num/oct",
-        ),
-        (
-            r"(?<![\.\w])[+-]?0b[01]+",
-            "lit/num/bin",
-        ),
-        (
-            r"(?<![\.\w])\b(?:None|True|False)\b",
-            "lit/builtin",
-        ),
-        (
-            (
-                r"\b(?:str|int|float|complex|list|tuple|range|dict|set|frozenset|bool"
-                r"|bytes|bytearray|memoryview)\b"
-            ),
-            "type/builtin",
-        ),
-        (
-            r"\b(?:[A-Z](?:[A-Z0-9_]*?[a-z]\w*)?)\b",
-            "type/user",
-        ),
-        (
-            r"[{}()\[\]\\;,]",
-            "punct",
-        ),
-        (
-            r"\#.*$",
-            "comment",
-        ),
-    ],
+        "type/builtin",
+    ),
+    (
+        r"\b(?:[A-Z](?:[A-Z0-9_]*?[a-z]\w*)?)\b",
+        "type/user",
+    ),
+    (
+        r"[{}()\[\]\\;,]",
+        "punct",
+    ),
+    (
+        r"\#.*$",
+        "comment",
+    ),
+]
+
+_PY_HIGHLIGHTER_INNER = ReSyntaxHighlighter(_PY_RULES)
+
+_PY_CLOSERS = {"(": ")", "[": "]", "{": "}"}
+
+# Brackets in an f-string field are tracked, so that a `:` or `}`
+# inside them doesn't end the field.
+_PY_OPEN_BRACKET = Rule(
+    r"([(\[{])",
+    "punct",
+    push=lambda opener: _py_bracket(_PY_CLOSERS[opener]),
 )
+
+
+@functools.cache
+def _py_bracket(close: str) -> ReSyntaxHighlighter:
+    return ReSyntaxHighlighter(
+        [
+            Rule(re.escape(close), "punct", pop=1),
+            _PY_OPEN_BRACKET,
+            *_PY_RULES,
+        ]
+    )
+
+
+_PY_FSTRING_SPEC = ReSyntaxHighlighter(
+    [
+        Rule(r"\{", "str/esc", push=lambda: _PY_FSTRING_EXPR),
+        Rule(r"\}", "str/esc", pop=2),
+    ],
+    base_color="str",
+)
+
+_PY_FSTRING_EXPR = ReSyntaxHighlighter(
+    [
+        Rule(r"\}", "str/esc", pop=1),
+        (r"![rsa](?=[:}])", "str/esc"),
+        Rule(r":", "str/esc", push=_PY_FSTRING_SPEC),
+        _PY_OPEN_BRACKET,
+        *_PY_RULES,
+    ]
+)
+
+
+@functools.cache
+def _py_fstring(quote: str, raw: bool) -> ReSyntaxHighlighter:
+    rules: list[Rule | TokenDescription] = [
+        (r"\{\{|\}\}", "str/esc"),
+        Rule(r"\{", "str/esc", push=_PY_FSTRING_EXPR),
+    ]
+    if raw:
+        # A backslash doesn't escape anything, but a quote after it
+        # doesn't end the string.
+        rules.append((r"\\[^{]", None))
+    else:
+        rules.extend(_PY_STRING_ESCAPE_RULES)
+    rules.append(Rule(re.escape(quote), "str", pop=1))
+    if len(quote) == 1:
+        rules.append(Rule(r"\n", "error", pop=1))
+    return ReSyntaxHighlighter(rules, base_color="str")
 
 
 class _PyHighlighter(SyntaxHighlighter):

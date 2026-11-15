@@ -1,0 +1,5 @@
+f"{{lit}} {x!r:>10}"
+
+----------
+
+<Color fore=<GREEN>>f"<Color fore=<BLUE>>{{<Color fore=<GREEN>>lit<Color fore=<BLUE>>}}<Color fore=<GREEN>> <Color fore=<BLUE>>{<Color>x<Color fore=<BLUE>>!r:<Color fore=<GREEN>>>10<Color fore=<BLUE>>}<Color fore=<GREEN>>"

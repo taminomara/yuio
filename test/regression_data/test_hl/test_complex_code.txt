@@ -6,4 +6,4 @@ def foo(x: int) -> str:
 
 <Color fore=<RED>>def<Color> foo<Color fore=<WHITE>>(<Color>x: <Color fore=<MAGENTA>>int<Color fore=<WHITE>>)<Color> -> <Color fore=<MAGENTA>>str<Color>:
     <Color fore=<GREEN>>"""Docstring."""<Color>
-    <Color fore=<RED>>return<Color> <Color fore=<GREEN>>f"result: <Color fore=<BLUE>>{x}<Color fore=<GREEN>>"
+    <Color fore=<RED>>return<Color> <Color fore=<GREEN>>f"result: <Color fore=<BLUE>>{<Color>x<Color fore=<BLUE>>}<Color fore=<GREEN>>"

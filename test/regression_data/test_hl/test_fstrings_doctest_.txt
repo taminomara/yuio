@@ -1,0 +1,9 @@
+>>> f"{x}"
+'1'
+
+
+----------
+
+<no_wrap_start><Color>>>><no_wrap_end> <Color fore=<GREEN>>f"<Color fore=<BLUE>>{<Color>x<Color fore=<BLUE>>}<Color fore=<GREEN>>"<Color>
+'1'
+

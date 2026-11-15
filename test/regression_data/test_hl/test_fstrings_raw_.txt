@@ -1,0 +1,5 @@
+rf"\d{x}"
+
+----------
+
+<Color fore=<GREEN>>rf"\d<Color fore=<BLUE>>{<Color>x<Color fore=<BLUE>>}<Color fore=<GREEN>>"

@@ -1,0 +1,5 @@
+f"{x:{width}} {y}"
+
+----------
+
+<Color fore=<GREEN>>f"<Color fore=<BLUE>>{<Color>x<Color fore=<BLUE>>:{<Color>width<Color fore=<BLUE>>}}<Color fore=<GREEN>> <Color fore=<BLUE>>{<Color>y<Color fore=<BLUE>>}<Color fore=<GREEN>>"

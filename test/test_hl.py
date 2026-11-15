@@ -369,6 +369,25 @@ class TestPythonHighlighter:
             serialize_colorized_string(code, result), encoding="utf-8"
         )
 
+    @pytest.mark.parametrize(
+        "code",
+        [
+            pytest.param('f"{d["k"]} done"', id="nested_quotes"),
+            pytest.param('f"{x:{width}} {y}"', id="nested_spec"),
+            pytest.param('f"{{lit}} {x!r:>10}"', id="conversion_and_spec"),
+            pytest.param('f"{len(xs)} items"', id="call"),
+            pytest.param("f\"{ {'a': 1}['a'] }\"", id="dict_in_expr"),
+            pytest.param(r'rf"\d{x}"', id="raw"),
+            pytest.param(r'rf"a\"{x}"', id="raw_escaped_quote"),
+            pytest.param("f'''a\n{x}\nb'''", id="triple"),
+            pytest.param('t"{x}"', id="tstring"),
+            pytest.param('f"{x', id="fstring_unterminated"),
+            pytest.param(">>> f\"{x}\"\n'1'\n", id="doctest"),
+        ],
+    )
+    def test_fstrings(self, theme, code, file_regression):
+        _check_highlight("python", code, theme, file_regression)
+
     def test_complex_code(self, theme, file_regression):
         code = (
             'def foo(x: int) -> str:\n    """Docstring."""\n    return f"result: {x}"'
@@ -889,6 +908,15 @@ ZeroDivisionError: division by zero"""
         tb = """Traceback (most recent call last):
   File "/lib/site-packages/module.py", line 10, in foo
     x = 1
+ValueError: error"""
+        highlighter, syntax = yuio.hl.get_highlighter("traceback")
+        result = highlighter.highlight(tb, theme=theme, syntax=syntax)
+        file_regression.check(serialize_colorized_string(tb, result), encoding="utf-8")
+
+    def test_fstring_in_traceback_frame(self, theme, file_regression):
+        tb = """Traceback (most recent call last):
+  File "/lib/site-packages/module.py", line 10, in foo
+    print(f"{x}")
 ValueError: error"""
         highlighter, syntax = yuio.hl.get_highlighter("traceback")
         result = highlighter.highlight(tb, theme=theme, syntax=syntax)
