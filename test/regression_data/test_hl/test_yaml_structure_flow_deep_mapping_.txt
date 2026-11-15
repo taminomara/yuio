@@ -1,0 +1,5 @@
+{a: {b: {c: {d: {e: 1}}}}}
+
+----------
+
+<Color fore=<WHITE>>{<Color fore=<MAGENTA>>a<Color fore=<WHITE>>:<Color> <Color fore=<WHITE>>{<Color fore=<MAGENTA>>b<Color fore=<WHITE>>:<Color> <Color fore=<WHITE>>{<Color fore=<MAGENTA>>c<Color fore=<WHITE>>:<Color> <Color fore=<WHITE>>{<Color fore=<MAGENTA>>d<Color fore=<WHITE>>:<Color> <Color fore=<WHITE>>{<Color fore=<MAGENTA>>e<Color fore=<WHITE>>:<Color> <Color fore=<YELLOW>>1<Color fore=<WHITE>>}}}}}

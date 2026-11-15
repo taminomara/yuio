@@ -646,6 +646,8 @@ class TestYamlHighlighter:
             pytest.param('key: [don\'t, "a, b"]', id="flow_quotes"),
             pytest.param("- [a, b]\n- c, d", id="flow_in_sequence"),
             pytest.param("key: [a, b", id="flow_unterminated"),
+            pytest.param("key: [[[[[a]]]], b]  # c", id="flow_deep"),
+            pytest.param("{a: {b: {c: {d: {e: 1}}}}}", id="flow_deep_mapping"),
             pytest.param("base: &base\n  a: 1\nderived: *base", id="anchors"),
             pytest.param("key: !!str 123", id="tag"),
             pytest.param("key: !custom value", id="custom_tag"),

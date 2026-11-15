@@ -2,4 +2,4 @@ key: [a, b
 
 ----------
 
-<Color fore=<MAGENTA>>key<Color fore=<WHITE>>:<Color> <Color fore=<WHITE>>[<Color fore=<GREEN>>a, b
+<Color fore=<MAGENTA>>key<Color fore=<WHITE>>:<Color> <Color fore=<WHITE>>[<Color fore=<GREEN>>a<Color fore=<WHITE>>,<Color> <Color fore=<GREEN>>b

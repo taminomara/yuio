@@ -1061,19 +1061,6 @@ _YAML_BLOCK_HEADER = re.compile(
     r"(?:[!&]\S*[ \t]+)*[|>][-+0-9]*(?:[ \t]+\#.*)?[ \t]*$"
 )
 
-# A flow collection nested at most three levels deep. A quote starts a string
-# only at the start of a node, and `#` starts a comment only after whitespace.
-_YAML_FLOW_ATOM = (
-    r"(?:[^\[\]{}\"'\#]"
-    r"|(?<![^\s\[{,:?])(?:\"(?:\\[\s\S]|[^\\\"])*\"|'(?:''|[^'])*')"
-    r"|(?<=[^\s\[{,:?])[\"']"
-    r"|(?<!\S)\#.*"
-    r"|(?<=\S)\#)"
-)
-_YAML_FLOW_COLLECTION = rf"[\[{{]{_YAML_FLOW_ATOM}*[\]}}]"
-_YAML_FLOW_COLLECTION = rf"[\[{{](?:{_YAML_FLOW_ATOM}|{_YAML_FLOW_COLLECTION})*[\]}}]"
-_YAML_FLOW_COLLECTION = rf"[\[{{](?:{_YAML_FLOW_ATOM}|{_YAML_FLOW_COLLECTION})*[\]}}]"
-
 _YAML_DQ_STRING_ESCAPES = ReSyntaxHighlighter(
     [
         (
@@ -1175,9 +1162,19 @@ _YAML_FLOW_HIGHLIGHTER = ReSyntaxHighlighter(
             r"(?<!\S)\#.*$",
             "comment",
         ),
+        Rule(
+            r"[\[{]",
+            "punct",
+            push=lambda: _YAML_FLOW_HIGHLIGHTER,
+        ),
+        Rule(
+            r"[\]}]",
+            "punct",
+            pop=1,
+        ),
         *_yaml_node_patterns(_YAML_FLOW_PLAIN, _YAML_FLOW_SCALAR_END),
         (
-            r"[{}\[\],:?]",
+            r"[,:?]",
             "punct",
         ),
     ],
@@ -1205,9 +1202,10 @@ _YAML_BLOCK_HIGHLIGHTER = ReSyntaxHighlighter(
             r"^([ \t]*)((?:[-?:][ \t]+)*[-?:])(?=[ \t]|$)",
             (None, "punct"),
         ),
-        (
-            rf"{_YAML_SCALAR_START}{_YAML_FLOW_COLLECTION}",
-            _YAML_FLOW_HIGHLIGHTER,
+        Rule(
+            rf"{_YAML_SCALAR_START}[\[{{]",
+            "punct",
+            push=_YAML_FLOW_HIGHLIGHTER,
         ),
         *_yaml_node_patterns(_YAML_BLOCK_PLAIN, _YAML_BLOCK_SCALAR_END),
         (
