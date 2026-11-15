@@ -1,0 +1,7 @@
+(( x << 4 ))
+echo hi
+
+----------
+
+<Color fore=<WHITE>>((<Color> x <Color fore=<RED>><<<Color> 4 <Color fore=<WHITE>>))<Color>
+<Color fore=<CYAN>>echo<Color> hi

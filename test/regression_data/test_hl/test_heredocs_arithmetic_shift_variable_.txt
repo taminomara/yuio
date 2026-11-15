@@ -1,0 +1,7 @@
+x=$(( a << b ))
+echo hi
+
+----------
+
+<Color>x=<Color fore=<RED>>$((<Color> a << b <Color fore=<RED>>))<Color>
+<Color fore=<CYAN>>echo<Color> hi

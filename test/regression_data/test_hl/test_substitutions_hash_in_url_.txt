@@ -1,0 +1,5 @@
+echo "$(curl http://x/#frag)" done
+
+----------
+
+<Color fore=<CYAN>>echo<Color> <Color fore=<GREEN>>"<Color fore=<RED>>$(<Color fore=<CYAN>>curl<Color> http://x/#frag<Color fore=<RED>>)<Color fore=<GREEN>>"<Color> <Color fore=<RED>>done

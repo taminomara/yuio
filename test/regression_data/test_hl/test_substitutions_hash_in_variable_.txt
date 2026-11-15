@@ -1,0 +1,5 @@
+n="$(echo ${#arr[@]})" done
+
+----------
+
+<Color>n=<Color fore=<GREEN>>"<Color fore=<RED>>$(<Color fore=<CYAN>>echo<Color> $<Color fore=<WHITE>>{<Color>#arr<Color fore=<WHITE>>[<Color>@<Color fore=<WHITE>>]}<Color fore=<RED>>)<Color fore=<GREEN>>"<Color> <Color fore=<RED>>done

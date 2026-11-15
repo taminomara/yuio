@@ -656,7 +656,10 @@ class ReSyntaxHighlighter(SyntaxHighlighter):
         end: int,
         stack_depth: int,
     ):
-        if isinstance(highlighter, ReSyntaxHighlighter):
+        if (
+            isinstance(highlighter, ReSyntaxHighlighter)
+            and type(highlighter).highlight is ReSyntaxHighlighter.highlight
+        ):
             if ctx.depth + stack_depth >= _MAX_DEPTH:
                 self._append(ctx, None, start, end)
             else:
@@ -945,6 +948,18 @@ _SH_BACKTICK_START = Rule(
     push=lambda *_: _SH_BACKTICK,
 )
 
+_SH_ARITH_START = Rule(
+    r"\$\(\(",
+    "kwd",
+    push=lambda: _SH_ARITH,
+)
+
+_SH_EXPANSIONS: list[Rule | TokenDescription] = [
+    _SH_ARITH_START,
+    _SH_SUBST_START,
+    _SH_BACKTICK_START,
+]
+
 _SH_VARIABLE: TokenDescription = (
     r"\$(?:\w+|\{[^}\n]*\}|[@*#?$!0-9-])",
     "str/esc",
@@ -974,8 +989,7 @@ _SH_RULES: list[Rule | TokenDescription] = [
         rf"(^\$)(?:\s*)({_SH_PROG})",
         ("punct", "prog"),
     ),
-    _SH_SUBST_START,
-    _SH_BACKTICK_START,
+    *_SH_EXPANSIONS,
     (
         r"\|\|?|&&",
         "kwd",
@@ -990,7 +1004,7 @@ _SH_RULES: list[Rule | TokenDescription] = [
         push=lambda: _SH_DQ,
     ),
     Rule(
-        r"<<(?!<)(-?)[ \t]*(['\"]?)(\w+)['\"]?",
+        r"<<(?!<)(-?)[ \t]*(['\"]?)([A-Za-z_]\w*)['\"]?",
         "kwd",
         push=lambda dash, quote, delim: _sh_heredoc_line(delim, bool(dash), not quote),
     ),
@@ -1003,7 +1017,7 @@ _SH_RULES: list[Rule | TokenDescription] = [
         "kwd",
     ),
     (
-        r"\#.*$",
+        r"(?<![^\s;&|])\#.*$",
         "comment",
     ),
     (
@@ -1019,12 +1033,28 @@ _SH_RULES: list[Rule | TokenDescription] = [
 _SH_DQ = ReSyntaxHighlighter(
     [
         (r'\\[\\"$`\n]', "str/esc"),
-        _SH_SUBST_START,
-        _SH_BACKTICK_START,
+        *_SH_EXPANSIONS,
         _SH_VARIABLE,
         Rule(r'"', "str", pop=1),
     ],
     base_color="str",
+)
+
+# Arithmetic has no strings, comments or redirections, so `<<` here is a shift.
+_SH_ARITH = ReSyntaxHighlighter(
+    [
+        Rule(r"\)\)", "kwd", pop=1),
+        Rule(r"\(", "punct", push=lambda: _SH_ARITH_PAREN),
+        *_SH_EXPANSIONS,
+    ]
+)
+
+_SH_ARITH_PAREN = ReSyntaxHighlighter(
+    [
+        Rule(r"\)", "punct", pop=1),
+        Rule(r"\(", "punct", push=lambda: _SH_ARITH_PAREN),
+        *_SH_EXPANSIONS,
+    ]
 )
 
 _SH_SUBST = ReSyntaxHighlighter(
@@ -1070,7 +1100,7 @@ def _sh_heredoc_body(delim: str, strip_tabs: bool, expand: bool) -> ReSyntaxHigh
         Rule(rf"^{indent}{re.escape(delim)}(?=\r?$)", "kwd", pop=1),
     ]
     if expand:
-        rules.extend([_SH_SUBST_START, _SH_BACKTICK_START, _SH_VARIABLE])
+        rules.extend([*_SH_EXPANSIONS, _SH_VARIABLE])
     return ReSyntaxHighlighter(rules, base_color="str")
 
 

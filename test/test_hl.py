@@ -488,6 +488,9 @@ class TestBashHighlighter:
             pytest.param("echo `date`", id="backticks"),
             pytest.param("echo $( (cd x; ls) )", id="subshell"),
             pytest.param('echo "$(ls', id="subst_unterminated"),
+            pytest.param('n="$(echo ${#arr[@]})" done', id="hash_in_variable"),
+            pytest.param('echo "$(curl http://x/#frag)" done', id="hash_in_url"),
+            pytest.param("echo $# ${#x} a#b;# comment", id="hash_not_comment"),
         ],
     )
     def test_substitutions(self, theme, code, file_regression):
@@ -504,6 +507,9 @@ class TestBashHighlighter:
             pytest.param("cat <<-EOF\n\tbody\n\tEOF\necho done", id="strip_tabs"),
             pytest.param("cat <<EOF\nbody", id="heredoc_unterminated"),
             pytest.param('cat <<< "x"', id="herestring"),
+            pytest.param("x=$(( a<<2 ))\necho hi", id="arithmetic_shift"),
+            pytest.param("x=$(( a << b ))\necho hi", id="arithmetic_shift_variable"),
+            pytest.param("(( x << 4 ))\necho hi", id="arithmetic_command"),
         ],
     )
     def test_heredocs(self, theme, code, file_regression):
@@ -1052,6 +1058,17 @@ class TestHighlightEngine:
         result = outer.highlight("a(xy)b", theme=theme, syntax="test")
         assert recorder.seen == ["xy"]
         assert str(result) == "a(xy)b"
+
+    def test_overridden_highlight_is_used_on_group(self, theme):
+        class Wrapping(yuio.hl.ReSyntaxHighlighter):
+            def highlight(self, code, /, *, theme, syntax, default_color=None):
+                return yuio.string.ColorizedString(f"<{code}>")
+
+        outer = yuio.hl.ReSyntaxHighlighter(
+            [(r"(\()(.*?)(\))", (None, Wrapping([]), None))]
+        )
+        result = outer.highlight("a(xy)b", theme=theme, syntax="test")
+        assert str(result) == "a(<xy>)b"
 
 
 class TestHighlightStack:

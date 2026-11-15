@@ -1,0 +1,5 @@
+echo $# ${#x} a#b;# comment
+
+----------
+
+<Color fore=<CYAN>>echo<Color> $# $<Color fore=<WHITE>>{<Color>#x<Color fore=<WHITE>>}<Color> a#b<Color fore=<WHITE>>;<Color fore=<BLACK>># comment
