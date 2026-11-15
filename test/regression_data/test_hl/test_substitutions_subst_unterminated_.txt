@@ -1,0 +1,5 @@
+echo "$(ls
+
+----------
+
+<Color fore=<CYAN>>echo<Color> <Color fore=<GREEN>>"<Color fore=<RED>>$(<Color fore=<CYAN>>ls

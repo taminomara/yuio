@@ -1,0 +1,11 @@
+cat <<-EOF
+	body
+	EOF
+echo done
+
+----------
+
+<Color fore=<CYAN>>cat<Color> <Color fore=<RED>><<-EOF<Color>
+<Color fore=<GREEN>>	body
+<Color fore=<RED>>	EOF<Color>
+<Color fore=<CYAN>>echo<Color> <Color fore=<RED>>done

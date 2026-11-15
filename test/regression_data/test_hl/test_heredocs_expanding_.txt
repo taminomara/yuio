@@ -1,0 +1,11 @@
+cat <<EOF | grep x
+Hi $USER, $(date)
+EOF
+echo done
+
+----------
+
+<Color fore=<CYAN>>cat<Color> <Color fore=<RED>><<EOF<Color> <Color fore=<RED>>|<Color> <Color fore=<CYAN>>grep<Color> x
+<Color fore=<GREEN>>Hi <Color fore=<BLUE>>$USER<Color fore=<GREEN>>, <Color fore=<RED>>$(<Color fore=<CYAN>>date<Color fore=<RED>>)<Color fore=<GREEN>>
+<Color fore=<RED>>EOF<Color>
+<Color fore=<CYAN>>echo<Color> <Color fore=<RED>>done

@@ -1,0 +1,5 @@
+echo `date`
+
+----------
+
+<Color fore=<CYAN>>echo<Color> <Color fore=<RED>>`<Color fore=<CYAN>>date<Color fore=<RED>>`

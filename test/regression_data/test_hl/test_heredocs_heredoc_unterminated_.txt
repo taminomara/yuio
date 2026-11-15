@@ -1,0 +1,7 @@
+cat <<EOF
+body
+
+----------
+
+<Color fore=<CYAN>>cat<Color> <Color fore=<RED>><<EOF<Color>
+<Color fore=<GREEN>>body

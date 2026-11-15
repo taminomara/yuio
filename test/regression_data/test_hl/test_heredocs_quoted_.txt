@@ -1,0 +1,9 @@
+cat <<'EOF'
+Hi $USER
+EOF
+
+----------
+
+<Color fore=<CYAN>>cat<Color> <Color fore=<RED>><<'EOF'<Color>
+<Color fore=<GREEN>>Hi $USER
+<Color fore=<RED>>EOF

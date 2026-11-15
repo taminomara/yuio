@@ -931,68 +931,150 @@ register_highlighter(
 )
 
 
-register_highlighter(
-    ["sh", "bash", "console"],
-    ReSyntaxHighlighter(
-        [
-            (
-                (
-                    r"\b(?:if|then|elif|else|fi|time|for|in|until|while|do|done|case|"
-                    r"esac|coproc|select|function)\b"
-                ),
-                "kwd",
-            ),
-            (
-                r"\[\[",
-                "kwd",
-            ),
-            (
-                r"\]\]",
-                "kwd",
-            ),
-            (
-                r"(^|\|\|?|&&|\$\()(?:\s*)([\w./~]([\w.@/-]|\\.)+)",
-                ("kwd", "prog"),
-            ),
-            (
-                r"(^\$)(?:\s*)([\w./~]([\w.@/-]|\\.)+)",
-                ("punct", "prog"),
-            ),
-            (
-                r"\|\|?|&&",
-                "kwd",
-            ),
-            (
-                r"'[^']*'",
-                "str",
-            ),
-            (
-                r'"(?:\\.|[^\\"])*"',
-                "str",
-            ),
-            (
-                r"<{1,3}",
-                "kwd",
-            ),
-            (
-                r"[12]?>{1,2}(?:&[12])?",
-                "kwd",
-            ),
-            (
-                r"\#.*$",
-                "comment",
-            ),
-            (
-                r"(?<![\w-])-[a-zA-Z0-9_-]+\b",
-                "flag",
-            ),
-            (
-                r"[{}()\[\]\\;!&|]",
-                "punct",
-            ),
-        ],
-    ),
+_SH_PROG = r"[\w./~](?:[\w.@/-]|\\.)+"
+
+_SH_SUBST_START = Rule(
+    rf"(\$\()(\s*)({_SH_PROG})?",
+    ("kwd", None, "prog"),
+    push=lambda *_: _SH_SUBST,
 )
+
+_SH_BACKTICK_START = Rule(
+    rf"(`)(\s*)({_SH_PROG})?",
+    ("kwd", None, "prog"),
+    push=lambda *_: _SH_BACKTICK,
+)
+
+_SH_VARIABLE: TokenDescription = (
+    r"\$(?:\w+|\{[^}\n]*\}|[@*#?$!0-9-])",
+    "str/esc",
+)
+
+_SH_RULES: list[Rule | TokenDescription] = [
+    (
+        (
+            r"\b(?:if|then|elif|else|fi|time|for|in|until|while|do|done|case|"
+            r"esac|coproc|select|function)\b"
+        ),
+        "kwd",
+    ),
+    (
+        r"\[\[",
+        "kwd",
+    ),
+    (
+        r"\]\]",
+        "kwd",
+    ),
+    (
+        rf"(^|\|\|?|&&)(?:\s*)({_SH_PROG})",
+        ("kwd", "prog"),
+    ),
+    (
+        rf"(^\$)(?:\s*)({_SH_PROG})",
+        ("punct", "prog"),
+    ),
+    _SH_SUBST_START,
+    _SH_BACKTICK_START,
+    (
+        r"\|\|?|&&",
+        "kwd",
+    ),
+    (
+        r"'[^']*'",
+        "str",
+    ),
+    Rule(
+        r'"',
+        "str",
+        push=lambda: _SH_DQ,
+    ),
+    Rule(
+        r"<<(?!<)(-?)[ \t]*(['\"]?)(\w+)['\"]?",
+        "kwd",
+        push=lambda dash, quote, delim: _sh_heredoc_line(delim, bool(dash), not quote),
+    ),
+    (
+        r"<{1,3}",
+        "kwd",
+    ),
+    (
+        r"[12]?>{1,2}(?:&[12])?",
+        "kwd",
+    ),
+    (
+        r"\#.*$",
+        "comment",
+    ),
+    (
+        r"(?<![\w-])-[a-zA-Z0-9_-]+\b",
+        "flag",
+    ),
+    (
+        r"[{}()\[\]\\;!&|]",
+        "punct",
+    ),
+]
+
+_SH_DQ = ReSyntaxHighlighter(
+    [
+        (r'\\[\\"$`\n]', "str/esc"),
+        _SH_SUBST_START,
+        _SH_BACKTICK_START,
+        _SH_VARIABLE,
+        Rule(r'"', "str", pop=1),
+    ],
+    base_color="str",
+)
+
+_SH_SUBST = ReSyntaxHighlighter(
+    [
+        Rule(r"\)", "kwd", pop=1),
+        Rule(r"\(", "punct", push=lambda: _SH_PAREN),
+        *_SH_RULES,
+    ]
+)
+
+_SH_PAREN = ReSyntaxHighlighter(
+    [
+        Rule(r"\)", "punct", pop=1),
+        Rule(r"\(", "punct", push=lambda: _SH_PAREN),
+        *_SH_RULES,
+    ]
+)
+
+_SH_BACKTICK = ReSyntaxHighlighter(
+    [
+        Rule(r"`", "kwd", pop=1),
+        *_SH_RULES,
+    ]
+)
+
+
+# The rest of a heredoc's `<<` line is still shell code; the body starts
+# on the next line and ends at a line that holds only the delimiter.
+@functools.lru_cache(maxsize=64)
+def _sh_heredoc_line(delim: str, strip_tabs: bool, expand: bool) -> ReSyntaxHighlighter:
+    return ReSyntaxHighlighter(
+        [
+            Rule(r"\n", pop=1, push=_sh_heredoc_body(delim, strip_tabs, expand)),
+            *_SH_RULES,
+        ]
+    )
+
+
+@functools.lru_cache(maxsize=64)
+def _sh_heredoc_body(delim: str, strip_tabs: bool, expand: bool) -> ReSyntaxHighlighter:
+    indent = r"\t*" if strip_tabs else ""
+    rules: list[Rule | TokenDescription] = [
+        Rule(rf"^{indent}{re.escape(delim)}(?=\r?$)", "kwd", pop=1),
+    ]
+    if expand:
+        rules.extend([_SH_SUBST_START, _SH_BACKTICK_START, _SH_VARIABLE])
+    return ReSyntaxHighlighter(rules, base_color="str")
+
+
+register_highlighter(["sh", "bash", "console"], ReSyntaxHighlighter(_SH_RULES))
 
 register_highlighter(
     ["sh-usage", "bash-usage"],

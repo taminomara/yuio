@@ -1,0 +1,5 @@
+echo $( (cd x; ls) )
+
+----------
+
+<Color fore=<CYAN>>echo<Color> <Color fore=<RED>>$(<Color> <Color fore=<WHITE>>(<Color>cd x<Color fore=<WHITE>>;<Color> ls<Color fore=<WHITE>>)<Color> <Color fore=<RED>>)

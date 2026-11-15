@@ -1,0 +1,5 @@
+echo "$(cat "a b") done"
+
+----------
+
+<Color fore=<CYAN>>echo<Color> <Color fore=<GREEN>>"<Color fore=<RED>>$(<Color fore=<CYAN>>cat<Color> <Color fore=<GREEN>>"a b"<Color fore=<RED>>)<Color fore=<GREEN>> done"

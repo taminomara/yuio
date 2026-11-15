@@ -1,0 +1,5 @@
+echo "$HOME and ${USER}"
+
+----------
+
+<Color fore=<CYAN>>echo<Color> <Color fore=<GREEN>>"<Color fore=<BLUE>>$HOME<Color fore=<GREEN>> and <Color fore=<BLUE>>${USER}<Color fore=<GREEN>>"

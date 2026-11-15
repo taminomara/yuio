@@ -1,0 +1,5 @@
+echo "$(date)" -n
+
+----------
+
+<Color fore=<CYAN>>echo<Color> <Color fore=<GREEN>>"<Color fore=<RED>>$(<Color fore=<CYAN>>date<Color fore=<RED>>)<Color fore=<GREEN>>"<Color> <Color fore=<YELLOW>>-n

@@ -1,0 +1,5 @@
+cat <<< "x"
+
+----------
+
+<Color fore=<CYAN>>cat<Color> <Color fore=<RED>><<<<Color> <Color fore=<GREEN>>"x"

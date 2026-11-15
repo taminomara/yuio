@@ -326,6 +326,9 @@ and run `poe lint` to replace:
   captured earlier. `push` can be a function that builds the highlighter from
   the rule's capturing groups.
 
+- ✨ The Bash highlighter follows `$(…)`, backticks and `$variables` inside
+  double-quoted strings, and highlights heredocs.
+
 - ✨ The Python highlighter highlights the fields of f-strings and t-strings as
   Python code, including strings nested inside them and nested format specs.
 

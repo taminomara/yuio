@@ -56,6 +56,7 @@ def setup_hl_colors(theme):
     theme.set_color("hl/kwd:sh", Color.FORE_RED)
     theme.set_color("hl/prog:sh", Color.FORE_CYAN)
     theme.set_color("hl/str:sh", Color.FORE_GREEN)
+    theme.set_color("hl/str/esc:sh", Color.FORE_BLUE)
     theme.set_color("hl/flag:sh", Color.FORE_YELLOW)
     theme.set_color("hl/punct:sh", Color.FORE_WHITE)
     theme.set_color("hl/comment:sh", Color.FORE_BLACK)
@@ -477,6 +478,62 @@ class TestBashHighlighter:
         file_regression.check(
             serialize_colorized_string(code, result), encoding="utf-8"
         )
+
+    @pytest.mark.parametrize(
+        "code",
+        [
+            pytest.param('echo "$(cat "a b") done"', id="nested_quotes"),
+            pytest.param('echo "$(date)" -n', id="in_string"),
+            pytest.param('echo "$HOME and ${USER}"', id="variables"),
+            pytest.param("echo `date`", id="backticks"),
+            pytest.param("echo $( (cd x; ls) )", id="subshell"),
+            pytest.param('echo "$(ls', id="subst_unterminated"),
+        ],
+    )
+    def test_substitutions(self, theme, code, file_regression):
+        _check_highlight("bash", code, theme, file_regression)
+
+    @pytest.mark.parametrize(
+        "code",
+        [
+            pytest.param(
+                "cat <<EOF | grep x\nHi $USER, $(date)\nEOF\necho done",
+                id="expanding",
+            ),
+            pytest.param("cat <<'EOF'\nHi $USER\nEOF", id="quoted"),
+            pytest.param("cat <<-EOF\n\tbody\n\tEOF\necho done", id="strip_tabs"),
+            pytest.param("cat <<EOF\nbody", id="heredoc_unterminated"),
+            pytest.param('cat <<< "x"', id="herestring"),
+        ],
+    )
+    def test_heredocs(self, theme, code, file_regression):
+        _check_highlight("bash", code, theme, file_regression)
+
+    def test_heredoc_crlf(self, theme):
+        # A golden file can't keep CRLF: the line-ending hook rewrites it.
+        code = "cat <<EOF\r\nbody\r\nEOF\r\necho done\r\n"
+        highlighter, syntax = yuio.hl.get_highlighter("bash")
+        result = highlighter.highlight(code, theme=theme, syntax=syntax)
+        assert labeled(
+            result,
+            {
+                "kwd": Color.FORE_RED,
+                "prog": Color.FORE_CYAN,
+                "str": Color.FORE_GREEN,
+            },
+        ) == [
+            ("prog", "cat"),
+            (None, " "),
+            ("kwd", "<<EOF"),
+            (None, "\r\n"),
+            ("str", "body\r\n"),
+            ("kwd", "EOF"),
+            (None, "\r\n"),
+            ("prog", "echo"),
+            (None, " "),
+            ("kwd", "done"),
+            (None, "\r\n"),
+        ]
 
     def test_comment(self, theme, file_regression):
         code = "# This is a comment"
