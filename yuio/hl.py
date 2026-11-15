@@ -1040,8 +1040,8 @@ register_highlighter(
 # and ends before a comment or the end of line. Inside a flow collection,
 # a flow indicator ends it too.
 _YAML_SCALAR_START = r"(?<![^\s\[{,:])"
-_YAML_BLOCK_SCALAR_END = r"(?=[ \t]*$|[ \t]+\#)"
-_YAML_FLOW_SCALAR_END = r"(?=[ \t]*$|[ \t]+\#|[ \t]*[,\[\]{}])"
+_YAML_BLOCK_SCALAR_END = r"(?=[ \t]*\r?$|[ \t]+\#)"
+_YAML_FLOW_SCALAR_END = r"(?=[ \t]*\r?$|[ \t]+\#|[ \t]*[,\[\]{}])"
 
 
 def _yaml_plain(flow_indicators: str) -> str:
@@ -1055,10 +1055,10 @@ _YAML_BLOCK_PLAIN = _yaml_plain("")
 _YAML_FLOW_PLAIN = _yaml_plain(r",\[\]{}")
 _YAML_QUOTED_KEY = r"(?:\"(?:\\.|[^\\\"\n])*\"|'(?:''|[^'\n])*')"
 
-_YAML_BLOCK_HEADER = re.compile(
-    r"^(?P<indent> *)(?:---[ \t]+)?(?:[-?:][ \t]+)*"
+_YAML_BLOCK_HEADER_REST = (
+    r"(?:---[ \t]+)?(?:[-?:][ \t]+)*"
     rf"(?:(?:{_YAML_BLOCK_PLAIN}|{_YAML_QUOTED_KEY})[ \t]*:[ \t]+)?"
-    r"(?:[!&]\S*[ \t]+)*[|>][-+0-9]*(?:[ \t]+\#.*)?[ \t]*$"
+    r"(?:[!&]\S*[ \t]+)*[|>][-+0-9]*(?:[ \t]+\#.*)?[ \t]*\r?$"
 )
 
 _YAML_DQ_STRING_ESCAPES = ReSyntaxHighlighter(
@@ -1180,95 +1180,86 @@ _YAML_FLOW_HIGHLIGHTER = ReSyntaxHighlighter(
     ],
 )
 
+_YAML_BLOCK_LINE_RULES: list[Rule | TokenDescription] = [
+    (
+        r"^(?:---|\.\.\.)(?=[ \t]|$)",
+        "meta",
+    ),
+    (
+        r"^%.*$",
+        "meta",
+    ),
+    (
+        r"(?<!\S)\#.*$",
+        "comment",
+    ),
+    (
+        r"(?<!\S)[|>][-+0-9]*(?=[ \t]*\r?$|[ \t]+\#)",
+        "punct",
+    ),
+    (
+        r"^([ \t]*)((?:[-?:][ \t]+)*[-?:])(?=[ \t]|$)",
+        (None, "punct"),
+    ),
+    Rule(
+        rf"{_YAML_SCALAR_START}[\[{{]",
+        "punct",
+        push=_YAML_FLOW_HIGHLIGHTER,
+    ),
+    *_yaml_node_patterns(_YAML_BLOCK_PLAIN, _YAML_BLOCK_SCALAR_END),
+    (
+        r"[{}\[\],]",
+        "punct",
+    ),
+]
+
+
+# A block scalar's content is indented deeper than its header line,
+# and its first non-blank line sets the indentation for the rest of it.
+@functools.lru_cache(maxsize=64)
+def _yaml_block_scalar_header(indent: int) -> ReSyntaxHighlighter:
+    return ReSyntaxHighlighter(
+        [
+            Rule(r"\n", pop=1, push=_yaml_block_scalar(indent)),
+            *_YAML_BLOCK_LINE_RULES,
+        ]
+    )
+
+
+@functools.lru_cache(maxsize=64)
+def _yaml_block_scalar(indent: int) -> ReSyntaxHighlighter:
+    return ReSyntaxHighlighter(
+        [
+            Rule(rf"^(?= {{0,{indent}}}\S)", pop=1),
+            Rule(
+                rf"^(?=( {{{indent + 1},}})\S)",
+                pop=1,
+                push=lambda body: _yaml_block_scalar_body(len(body)),
+            ),
+        ],
+        base_color="str",
+    )
+
+
+@functools.lru_cache(maxsize=64)
+def _yaml_block_scalar_body(indent: int) -> ReSyntaxHighlighter:
+    return ReSyntaxHighlighter(
+        [Rule(rf"^(?! {{{indent}}}|[ \t]*\r?$)", pop=1)],
+        base_color="str",
+    )
+
+
 _YAML_BLOCK_HIGHLIGHTER = ReSyntaxHighlighter(
     [
-        (
-            r"^(?:---|\.\.\.)(?=[ \t]|$)",
-            "meta",
-        ),
-        (
-            r"^%.*$",
-            "meta",
-        ),
-        (
-            r"(?<!\S)\#.*$",
-            "comment",
-        ),
-        (
-            r"(?<!\S)[|>][-+0-9]*(?=[ \t]*$|[ \t]+\#)",
-            "punct",
-        ),
-        (
-            r"^([ \t]*)((?:[-?:][ \t]+)*[-?:])(?=[ \t]|$)",
-            (None, "punct"),
-        ),
         Rule(
-            rf"{_YAML_SCALAR_START}[\[{{]",
-            "punct",
-            push=_YAML_FLOW_HIGHLIGHTER,
+            rf"^(?=( *){_YAML_BLOCK_HEADER_REST})",
+            push=lambda indent: _yaml_block_scalar_header(len(indent)),
         ),
-        *_yaml_node_patterns(_YAML_BLOCK_PLAIN, _YAML_BLOCK_SCALAR_END),
-        (
-            r"[{}\[\],]",
-            "punct",
-        ),
+        *_YAML_BLOCK_LINE_RULES,
     ],
 )
 
-
-class _YamlHighlighter(SyntaxHighlighter):
-    def highlight(
-        self,
-        code: str,
-        /,
-        *,
-        theme: yuio.theme.Theme,
-        syntax: str,
-        default_color: yuio.color.Color | str | None = None,
-    ) -> yuio.string.ColorizedString:
-        block_color = self._get_default_color(
-            theme, default_color, syntax
-        ) | theme.get_color(f"hl/str:{syntax}")
-        highlight_inner = functools.partial(
-            _YAML_BLOCK_HIGHLIGHTER.highlight,
-            theme=theme,
-            syntax=syntax,
-            default_color=default_color,
-        )
-
-        res = yuio.string.ColorizedString()
-        pending = ""
-        # Block scalar content is indented deeper than its header, and its first
-        # non-blank line sets the indentation for the rest of it.
-        header_indent: int | None = None
-        content_indent: int | None = None
-
-        for line in code.splitlines(keepends=True):
-            if header_indent is not None:
-                indent = len(line) - len(line.lstrip(" "))
-                if line.strip():
-                    if content_indent is None and indent > header_indent:
-                        content_indent = indent
-                    elif content_indent is None or indent < content_indent:
-                        header_indent = content_indent = None
-                if header_indent is not None:
-                    res.append_color(block_color)
-                    res.append_str(line)
-                    continue
-
-            pending += line
-            if match := _YAML_BLOCK_HEADER.match(line):
-                res.append_colorized_str(highlight_inner(pending))
-                pending = ""
-                header_indent = len(match.group("indent"))
-
-        if pending:
-            res.append_colorized_str(highlight_inner(pending))
-
-        return res
-
-
-register_highlighter(["yaml", "yml"], _YamlHighlighter())
+register_highlighter(["yaml", "yml"], _YAML_BLOCK_HIGHLIGHTER)
 
 _TOML_SIMPLE_KEY = r"(?:[A-Za-z0-9_-]+|\"(?:\\.|[^\\\"\n])*\"|'[^'\n]*')"
 _TOML_KEY = rf"{_TOML_SIMPLE_KEY}(?:[ \t]*\.[ \t]*{_TOML_SIMPLE_KEY})*"

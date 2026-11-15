@@ -636,6 +636,33 @@ class TestYamlHighlighter:
     def test_yaml_block_scalars(self, theme, code, file_regression):
         _check_highlight("yaml", code, theme, file_regression)
 
+    def test_yaml_block_scalar_crlf(self, theme):
+        # A golden file can't keep CRLF: the line-ending hook rewrites it.
+        code = "script: |\r\n  echo a\r\n\r\n  echo b\r\nnext: 1\r\n"
+        highlighter, syntax = yuio.hl.get_highlighter("yaml")
+        result = highlighter.highlight(code, theme=theme, syntax=syntax)
+        assert labeled(
+            result,
+            {
+                "key": Color.FORE_MAGENTA,
+                "str": Color.FORE_GREEN,
+                "punct": Color.FORE_WHITE,
+                "num": Color.FORE_YELLOW,
+            },
+        ) == [
+            ("key", "script"),
+            ("punct", ":"),
+            (None, " "),
+            ("punct", "|"),
+            (None, "\r\n"),
+            ("str", "  echo a\r\n\r\n  echo b\r\n"),
+            ("key", "next"),
+            ("punct", ":"),
+            (None, " "),
+            ("num", "1"),
+            (None, "\r\n"),
+        ]
+
     @pytest.mark.parametrize(
         "code",
         [
