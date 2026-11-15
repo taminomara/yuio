@@ -77,12 +77,32 @@ types such as positive ints or non-empty containers.
 .. type:: File
     :canonical: typing.Annotated[Path, ~yuio.parse.File]
 
+    Filepath pointing to a regular file, which may not exist yet.
+
+.. type:: ExistingFile
+    :canonical: typing.Annotated[Path, ~yuio.parse.ExistingFile]
+
     Filepath pointing to an existing regular file.
+
+.. type:: NonExistentFile
+    :canonical: typing.Annotated[Path, ~yuio.parse.NonExistentFile]
+
+    Filepath pointing to a regular file that doesn't exist yet.
 
 .. type:: Dir
     :canonical: typing.Annotated[Path, ~yuio.parse.Dir]
 
+    Filepath pointing to a directory, which may not exist yet.
+
+.. type:: ExistingDir
+    :canonical: typing.Annotated[Path, ~yuio.parse.ExistingDir]
+
     Filepath pointing to an existing directory.
+
+.. type:: NonExistentDir
+    :canonical: typing.Annotated[Path, ~yuio.parse.NonExistentDir]
+
+    Filepath pointing to a directory that doesn't exist yet.
 
 .. type:: GitRepo
     :canonical: typing.Annotated[Path, ~yuio.parse.GitRepo]
