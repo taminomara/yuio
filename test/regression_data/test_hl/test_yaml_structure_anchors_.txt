@@ -1,0 +1,9 @@
+base: &base
+  a: 1
+derived: *base
+
+----------
+
+<Color fore=<MAGENTA>>base<Color fore=<WHITE>>:<Color> <Color fore=<RED> bold=True>&base<Color>
+  <Color fore=<MAGENTA>>a<Color fore=<WHITE>>:<Color> <Color fore=<YELLOW>>1<Color>
+<Color fore=<MAGENTA>>derived<Color fore=<WHITE>>:<Color> <Color fore=<RED> bold=True>*base

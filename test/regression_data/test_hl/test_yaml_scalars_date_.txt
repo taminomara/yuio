@@ -1,0 +1,5 @@
+key: 2001-12-14
+
+----------
+
+<Color fore=<MAGENTA>>key<Color fore=<WHITE>>:<Color> <Color fore=<YELLOW> bold=True>2001-12-14

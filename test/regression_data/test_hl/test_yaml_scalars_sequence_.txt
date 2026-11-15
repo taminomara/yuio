@@ -1,0 +1,9 @@
+- 1
+- two
+- null
+
+----------
+
+<Color fore=<WHITE>>-<Color> <Color fore=<YELLOW>>1<Color>
+<Color fore=<WHITE>>-<Color> <Color fore=<GREEN>>two<Color>
+<Color fore=<WHITE>>-<Color> <Color fore=<CYAN>>null

@@ -1,0 +1,5 @@
+a . "b.c" = 1
+
+----------
+
+<Color fore=<MAGENTA>>a <Color fore=<WHITE>>.<Color fore=<MAGENTA>> "b.c"<Color> <Color fore=<WHITE>>=<Color> <Color fore=<YELLOW>>1

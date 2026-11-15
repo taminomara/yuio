@@ -15,7 +15,9 @@ Yuio supports the following languages:
 - ``traceback``,
 - ``bash``,
 - ``diff``,
-- ``json``.
+- ``json``,
+- ``yaml``,
+- ``toml``.
 
 
 Highlighters registry
@@ -829,6 +831,347 @@ register_highlighter(
             ),
             (
                 r"[{}\[\],:]",
+                "punct",
+            ),
+        ],
+    ),
+)
+
+# A scalar starts after whitespace, a flow indicator, or a colon (as in `{"a":1}`),
+# and ends before a comment or the end of line. Inside a flow collection,
+# a flow indicator ends it too.
+_YAML_SCALAR_START = r"(?<![^\s\[{,:])"
+_YAML_BLOCK_SCALAR_END = r"(?=[ \t]*$|[ \t]+\#)"
+_YAML_FLOW_SCALAR_END = r"(?=[ \t]*$|[ \t]+\#|[ \t]*[,\[\]{}])"
+
+
+def _yaml_plain(flow_indicators: str) -> str:
+    return (
+        rf"(?:[^\s\#'\"\[\]{{}},&*!|>%@`?:-]|[?:-](?=[^\s{flow_indicators}]))"
+        rf"(?:[^\n:\#{flow_indicators}]|:(?=[^\s{flow_indicators}])|(?<=\S)\#)*?"
+    )
+
+
+_YAML_BLOCK_PLAIN = _yaml_plain("")
+_YAML_FLOW_PLAIN = _yaml_plain(r",\[\]{}")
+_YAML_QUOTED_KEY = r"(?:\"(?:\\.|[^\\\"\n])*\"|'(?:''|[^'\n])*')"
+
+_YAML_BLOCK_HEADER = re.compile(
+    r"^(?P<indent> *)(?:---[ \t]+)?(?:[-?:][ \t]+)*"
+    rf"(?:(?:{_YAML_BLOCK_PLAIN}|{_YAML_QUOTED_KEY})[ \t]*:[ \t]+)?"
+    r"(?:[!&]\S*[ \t]+)*[|>][-+0-9]*(?:[ \t]+\#.*)?[ \t]*$"
+)
+
+# A flow collection nested at most three levels deep. A quote starts a string
+# only at the start of a node, and `#` starts a comment only after whitespace.
+_YAML_FLOW_ATOM = (
+    r"(?:[^\[\]{}\"'\#]"
+    r"|(?<![^\s\[{,:?])(?:\"(?:\\[\s\S]|[^\\\"])*\"|'(?:''|[^'])*')"
+    r"|(?<=[^\s\[{,:?])[\"']"
+    r"|(?<!\S)\#.*"
+    r"|(?<=\S)\#)"
+)
+_YAML_FLOW_COLLECTION = rf"[\[{{]{_YAML_FLOW_ATOM}*[\]}}]"
+_YAML_FLOW_COLLECTION = rf"[\[{{](?:{_YAML_FLOW_ATOM}|{_YAML_FLOW_COLLECTION})*[\]}}]"
+_YAML_FLOW_COLLECTION = rf"[\[{{](?:{_YAML_FLOW_ATOM}|{_YAML_FLOW_COLLECTION})*[\]}}]"
+
+_YAML_DQ_STRING_ESCAPES = ReSyntaxHighlighter(
+    [
+        (
+            (
+                r"\\(?:[0abtnvfre \"/\\N_LP\t]|x[0-9a-fA-F]{2}"
+                r"|u[0-9a-fA-F]{4}|U[0-9a-fA-F]{8}|(?=\n))"
+            ),
+            "str/esc",
+        )
+    ],
+    base_color="str",
+)
+
+_YAML_SQ_STRING_ESCAPES = ReSyntaxHighlighter(
+    [
+        (
+            r"''",
+            "str/esc",
+        )
+    ],
+    base_color="str",
+)
+
+
+def _yaml_node_patterns(plain: str, end: str) -> list[TokenDescription]:
+    start = _YAML_SCALAR_START
+    return [
+        (
+            rf"{start}({plain})([ \t]*)(:)(?=\s|$)",
+            ("key", None, "punct"),
+        ),
+        (
+            rf"{start}({_YAML_QUOTED_KEY})([ \t]*)(:)",
+            ("key", None, "punct"),
+        ),
+        (
+            rf"{start}!(?:[\w-]*!)?[^\s,\[\]{{}}]*",
+            "type",
+        ),
+        (
+            rf"{start}[&*][^\s,\[\]{{}}]+",
+            "anchor",
+        ),
+        (
+            r'(")((?:\\[\s\S]|[^\\"])*)(")',
+            ("str", _YAML_DQ_STRING_ESCAPES, "str"),
+        ),
+        (
+            r"(')((?:''|[^'])*)(')",
+            ("str", _YAML_SQ_STRING_ESCAPES, "str"),
+        ),
+        (
+            # YAML 1.1 booleans, as PyYAML loads them.
+            (
+                rf"{start}(?:true|True|TRUE|false|False|FALSE"
+                r"|yes|Yes|YES|no|No|NO|on|On|ON|off|Off|OFF"
+                rf"|null|Null|NULL|~){end}"
+            ),
+            "lit/builtin",
+        ),
+        (
+            (
+                rf"{start}\d{{4}}-\d\d?-\d\d?"
+                r"(?:(?:[Tt]|[ \t]+)\d\d?:\d\d:\d\d(?:\.\d*)?"
+                rf"(?:[ \t]*(?:Z|[-+]\d\d?(?::\d\d)?))?)?{end}"
+            ),
+            "lit/date",
+        ),
+        (
+            rf"{start}[-+]?0x[0-9a-fA-F_]+{end}",
+            "lit/num/hex",
+        ),
+        (
+            rf"{start}[-+]?0o[0-7_]+{end}",
+            "lit/num/oct",
+        ),
+        (
+            rf"{start}[-+]?0b[01_]+{end}",
+            "lit/num/bin",
+        ),
+        (
+            (
+                rf"{start}(?:[-+]?(?:\d[\d_]*(?:\.[\d_]*)?|\.\d[\d_]*)"
+                r"(?:[eE][-+]?\d+)?|[-+]?\.(?:inf|Inf|INF)|\.(?:nan|NaN|NAN))"
+                rf"{end}"
+            ),
+            "lit/num/dec",
+        ),
+        (
+            rf"{start}{plain}{end}",
+            "str",
+        ),
+    ]
+
+
+_YAML_FLOW_HIGHLIGHTER = ReSyntaxHighlighter(
+    [
+        (
+            r"(?<!\S)\#.*$",
+            "comment",
+        ),
+        *_yaml_node_patterns(_YAML_FLOW_PLAIN, _YAML_FLOW_SCALAR_END),
+        (
+            r"[{}\[\],:?]",
+            "punct",
+        ),
+    ],
+)
+
+_YAML_BLOCK_HIGHLIGHTER = ReSyntaxHighlighter(
+    [
+        (
+            r"^(?:---|\.\.\.)(?=[ \t]|$)",
+            "meta",
+        ),
+        (
+            r"^%.*$",
+            "meta",
+        ),
+        (
+            r"(?<!\S)\#.*$",
+            "comment",
+        ),
+        (
+            r"(?<!\S)[|>][-+0-9]*(?=[ \t]*$|[ \t]+\#)",
+            "punct",
+        ),
+        (
+            r"^([ \t]*)((?:[-?:][ \t]+)*[-?:])(?=[ \t]|$)",
+            (None, "punct"),
+        ),
+        (
+            rf"{_YAML_SCALAR_START}{_YAML_FLOW_COLLECTION}",
+            _YAML_FLOW_HIGHLIGHTER,
+        ),
+        *_yaml_node_patterns(_YAML_BLOCK_PLAIN, _YAML_BLOCK_SCALAR_END),
+        (
+            r"[{}\[\],]",
+            "punct",
+        ),
+    ],
+)
+
+
+class _YamlHighlighter(SyntaxHighlighter):
+    def highlight(
+        self,
+        code: str,
+        /,
+        *,
+        theme: yuio.theme.Theme,
+        syntax: str,
+        default_color: yuio.color.Color | str | None = None,
+    ) -> yuio.string.ColorizedString:
+        block_color = self._get_default_color(
+            theme, default_color, syntax
+        ) | theme.get_color(f"hl/str:{syntax}")
+        highlight_inner = functools.partial(
+            _YAML_BLOCK_HIGHLIGHTER.highlight,
+            theme=theme,
+            syntax=syntax,
+            default_color=default_color,
+        )
+
+        res = yuio.string.ColorizedString()
+        pending = ""
+        # Block scalar content is indented deeper than its header, and its first
+        # non-blank line sets the indentation for the rest of it.
+        header_indent: int | None = None
+        content_indent: int | None = None
+
+        for line in code.splitlines(keepends=True):
+            if header_indent is not None:
+                indent = len(line) - len(line.lstrip(" "))
+                if line.strip():
+                    if content_indent is None and indent > header_indent:
+                        content_indent = indent
+                    elif content_indent is None or indent < content_indent:
+                        header_indent = content_indent = None
+                if header_indent is not None:
+                    res.append_color(block_color)
+                    res.append_str(line)
+                    continue
+
+            pending += line
+            if match := _YAML_BLOCK_HEADER.match(line):
+                res.append_colorized_str(highlight_inner(pending))
+                pending = ""
+                header_indent = len(match.group("indent"))
+
+        if pending:
+            res.append_colorized_str(highlight_inner(pending))
+
+        return res
+
+
+register_highlighter(["yaml", "yml"], _YamlHighlighter())
+
+_TOML_SIMPLE_KEY = r"(?:[A-Za-z0-9_-]+|\"(?:\\.|[^\\\"\n])*\"|'[^'\n]*')"
+_TOML_KEY = rf"{_TOML_SIMPLE_KEY}(?:[ \t]*\.[ \t]*{_TOML_SIMPLE_KEY})*"
+
+_TOML_KEY_HIGHLIGHTER = ReSyntaxHighlighter(
+    [
+        (
+            r'"(?:\\.|[^\\"\n])*"',
+            None,
+        ),
+        (
+            r"'[^'\n]*'",
+            None,
+        ),
+        (
+            r"\.",
+            "punct",
+        ),
+    ],
+    base_color="key",
+)
+
+_TOML_STRING_ESCAPES = ReSyntaxHighlighter(
+    [
+        (
+            r'\\(?:[btnfr"\\]|u[0-9a-fA-F]{4}|U[0-9a-fA-F]{8}|(?=[ \t]*\n))',
+            "str/esc",
+        )
+    ],
+    base_color="str",
+)
+
+register_highlighter(
+    ["toml"],
+    ReSyntaxHighlighter(
+        [
+            (
+                r"\#.*$",
+                "comment",
+            ),
+            (
+                rf"^([ \t]*)(\[\[?)([ \t]*{_TOML_KEY}[ \t]*)(\]\]?)(?=[ \t]*(?:\#|$))",
+                (None, "punct", _TOML_KEY_HIGHLIGHTER, "punct"),
+            ),
+            (
+                rf"(?<![\w.-])({_TOML_KEY})([ \t]*)(=)",
+                (_TOML_KEY_HIGHLIGHTER, None, "punct"),
+            ),
+            (
+                r'(""")((?:\\[\s\S]|[^\\])*?)(""")',
+                ("str", _TOML_STRING_ESCAPES, "str"),
+            ),
+            (
+                r"'''[\s\S]*?'''",
+                "str",
+            ),
+            (
+                r'(")((?:\\.|[^\\"\n])*)(")',
+                ("str", _TOML_STRING_ESCAPES, "str"),
+            ),
+            (
+                r"'[^'\n]*'",
+                "str",
+            ),
+            (
+                (
+                    r"(?<![\w.:-])\d{4}-\d{2}-\d{2}(?:[Tt ]\d{2}:\d{2}"
+                    r"(?::\d{2}(?:\.\d+)?)?(?:[Zz]|[+-]\d{2}:\d{2})?)?(?![\w:])"
+                ),
+                "lit/date",
+            ),
+            (
+                r"(?<![\w.:-])\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?![\w:])",
+                "lit/date",
+            ),
+            (
+                r"(?<![\w.+-])0x[0-9a-fA-F_]+(?![\w.])",
+                "lit/num/hex",
+            ),
+            (
+                r"(?<![\w.+-])0o[0-7_]+(?![\w.])",
+                "lit/num/oct",
+            ),
+            (
+                r"(?<![\w.+-])0b[01_]+(?![\w.])",
+                "lit/num/bin",
+            ),
+            (
+                (
+                    r"(?<![\w.+-])(?:[+-]?\d[\d_]*(?:\.\d[\d_]*)?"
+                    r"(?:[eE][+-]?\d[\d_]*)?|[+-]?(?:inf|nan))(?![\w.])"
+                ),
+                "lit/num/dec",
+            ),
+            (
+                r"(?<![\w-])(?:true|false)(?![\w-])",
+                "lit/builtin",
+            ),
+            (
+                r"[{}\[\],=]",
                 "punct",
             ),
         ],

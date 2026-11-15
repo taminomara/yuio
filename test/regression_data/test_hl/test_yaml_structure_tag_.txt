@@ -1,0 +1,5 @@
+key: !!str 123
+
+----------
+
+<Color fore=<MAGENTA>>key<Color fore=<WHITE>>:<Color> <Color fore=<CYAN> bold=True>!!str<Color> <Color fore=<YELLOW>>123

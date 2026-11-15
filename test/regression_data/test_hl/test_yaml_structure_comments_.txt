@@ -1,0 +1,7 @@
+# comment
+key: value  # trailing
+
+----------
+
+<Color fore=<BLACK>># comment<Color>
+<Color fore=<MAGENTA>>key<Color fore=<WHITE>>:<Color> <Color fore=<GREEN>>value<Color>  <Color fore=<BLACK>># trailing

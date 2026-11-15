@@ -1,0 +1,5 @@
+<<: *base
+
+----------
+
+<Color fore=<MAGENTA>><<<Color fore=<WHITE>>:<Color> <Color fore=<RED> bold=True>*base

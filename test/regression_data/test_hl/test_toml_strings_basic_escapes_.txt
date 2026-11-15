@@ -1,0 +1,5 @@
+key = "a\tb\u00E9\"c"
+
+----------
+
+<Color fore=<MAGENTA>>key<Color> <Color fore=<WHITE>>=<Color> <Color fore=<GREEN>>"a<Color fore=<BLUE>>\t<Color fore=<GREEN>>b<Color fore=<BLUE>>\u00E9\"<Color fore=<GREEN>>c"

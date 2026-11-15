@@ -1,0 +1,5 @@
+{a: 1, b: [x, 'y']}
+
+----------
+
+<Color fore=<WHITE>>{<Color fore=<MAGENTA>>a<Color fore=<WHITE>>:<Color> <Color fore=<YELLOW>>1<Color fore=<WHITE>>,<Color> <Color fore=<MAGENTA>>b<Color fore=<WHITE>>:<Color> <Color fore=<WHITE>>[<Color fore=<GREEN>>x<Color fore=<WHITE>>,<Color> <Color fore=<GREEN>>'y'<Color fore=<WHITE>>]}

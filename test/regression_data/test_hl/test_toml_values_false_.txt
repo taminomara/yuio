@@ -1,0 +1,5 @@
+key = false
+
+----------
+
+<Color fore=<MAGENTA>>key<Color> <Color fore=<WHITE>>=<Color> <Color fore=<CYAN>>false

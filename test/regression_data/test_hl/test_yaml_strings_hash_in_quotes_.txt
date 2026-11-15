@@ -1,0 +1,5 @@
+key: "# not a comment"
+
+----------
+
+<Color fore=<MAGENTA>>key<Color fore=<WHITE>>:<Color> <Color fore=<GREEN>>"# not a comment"

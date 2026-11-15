@@ -1,0 +1,13 @@
+text: >-
+  first
+
+  second
+next: 1
+
+----------
+
+<Color fore=<MAGENTA>>text<Color fore=<WHITE>>:<Color> <Color fore=<WHITE>>>-<Color>
+<Color fore=<GREEN>>  first
+
+  second
+<Color fore=<MAGENTA>>next<Color fore=<WHITE>>:<Color> <Color fore=<YELLOW>>1

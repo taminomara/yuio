@@ -1,0 +1,5 @@
+key: 'it''s'
+
+----------
+
+<Color fore=<MAGENTA>>key<Color fore=<WHITE>>:<Color> <Color fore=<GREEN>>'it<Color fore=<BLUE>>''<Color fore=<GREEN>>s'

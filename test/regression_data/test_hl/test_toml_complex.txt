@@ -1,0 +1,37 @@
+# Application config.
+title = "My App"
+
+[server]
+host = "localhost"
+port = 8080
+enabled = true
+started = 1979-05-27T07:32:00Z
+
+[server.limits]
+timeout = 1.5
+paths = ['/tmp', "/var/tmp"]
+owner = { name = "root", uid = 0 }
+
+[[users]]
+name = "admin"
+
+
+----------
+
+<Color fore=<BLACK>># Application config.<Color>
+<Color fore=<MAGENTA>>title<Color> <Color fore=<WHITE>>=<Color> <Color fore=<GREEN>>"My App"<Color>
+
+<Color fore=<WHITE>>[<Color fore=<MAGENTA>>server<Color fore=<WHITE>>]<Color>
+<Color fore=<MAGENTA>>host<Color> <Color fore=<WHITE>>=<Color> <Color fore=<GREEN>>"localhost"<Color>
+<Color fore=<MAGENTA>>port<Color> <Color fore=<WHITE>>=<Color> <Color fore=<YELLOW>>8080<Color>
+<Color fore=<MAGENTA>>enabled<Color> <Color fore=<WHITE>>=<Color> <Color fore=<CYAN>>true<Color>
+<Color fore=<MAGENTA>>started<Color> <Color fore=<WHITE>>=<Color> <Color fore=<YELLOW> bold=True>1979-05-27T07:32:00Z<Color>
+
+<Color fore=<WHITE>>[<Color fore=<MAGENTA>>server<Color fore=<WHITE>>.<Color fore=<MAGENTA>>limits<Color fore=<WHITE>>]<Color>
+<Color fore=<MAGENTA>>timeout<Color> <Color fore=<WHITE>>=<Color> <Color fore=<YELLOW>>1.5<Color>
+<Color fore=<MAGENTA>>paths<Color> <Color fore=<WHITE>>=<Color> <Color fore=<WHITE>>[<Color fore=<GREEN>>'/tmp'<Color fore=<WHITE>>,<Color> <Color fore=<GREEN>>"/var/tmp"<Color fore=<WHITE>>]<Color>
+<Color fore=<MAGENTA>>owner<Color> <Color fore=<WHITE>>=<Color> <Color fore=<WHITE>>{<Color> <Color fore=<MAGENTA>>name<Color> <Color fore=<WHITE>>=<Color> <Color fore=<GREEN>>"root"<Color fore=<WHITE>>,<Color> <Color fore=<MAGENTA>>uid<Color> <Color fore=<WHITE>>=<Color> <Color fore=<YELLOW>>0<Color> <Color fore=<WHITE>>}<Color>
+
+<Color fore=<WHITE>>[[<Color fore=<MAGENTA>>users<Color fore=<WHITE>>]]<Color>
+<Color fore=<MAGENTA>>name<Color> <Color fore=<WHITE>>=<Color> <Color fore=<GREEN>>"admin"<Color>
+

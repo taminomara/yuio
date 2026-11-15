@@ -315,6 +315,11 @@ and run `poe lint` to replace:
   or the `:` in `<int>:<str>`. Placeholders like `<int>` stay `hl/metavar`, and
   the notation around them stays `hl/punct`.
 
+- ✨ Added `yaml` (also `yml`) and `toml` syntax highlighters, so config examples
+  in help messages and `yuio.io.hl` are colored. New theme colors: `hl/key` for
+  mapping keys and TOML table names (bold by default), `hl/anchor` for YAML
+  anchors and aliases, and `hl/lit/date` for date and time literals.
+
 - ✨ The widget prompt shows the same question block as the plain prompt: the
   question is decorated and indented, details go under it, and the colon appears
   only when the widget follows the question directly. New theme paths:

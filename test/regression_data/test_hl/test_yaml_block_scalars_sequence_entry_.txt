@@ -1,0 +1,9 @@
+- |
+  body
+- next
+
+----------
+
+<Color fore=<WHITE>>-<Color> <Color fore=<WHITE>>|<Color>
+<Color fore=<GREEN>>  body
+<Color fore=<WHITE>>-<Color> <Color fore=<GREEN>>next

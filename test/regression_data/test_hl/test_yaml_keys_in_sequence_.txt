@@ -1,0 +1,7 @@
+- name: foo
+  value: bar
+
+----------
+
+<Color fore=<WHITE>>-<Color> <Color fore=<MAGENTA>>name<Color fore=<WHITE>>:<Color> <Color fore=<GREEN>>foo<Color>
+  <Color fore=<MAGENTA>>value<Color fore=<WHITE>>:<Color> <Color fore=<GREEN>>bar

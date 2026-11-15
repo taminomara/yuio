@@ -1,0 +1,5 @@
+a:b: value
+
+----------
+
+<Color fore=<MAGENTA>>a:b<Color fore=<WHITE>>:<Color> <Color fore=<GREEN>>value

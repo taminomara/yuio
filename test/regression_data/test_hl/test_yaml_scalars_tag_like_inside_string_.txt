@@ -1,0 +1,5 @@
+key: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+----------
+
+<Color fore=<MAGENTA>>key<Color fore=<WHITE>>:<Color> <Color fore=<GREEN>>${{ !startsWith(github.ref, 'refs/tags/') }}

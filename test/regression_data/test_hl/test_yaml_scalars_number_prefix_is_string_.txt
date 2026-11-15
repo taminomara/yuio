@@ -1,0 +1,5 @@
+key: 1.5 GB
+
+----------
+
+<Color fore=<MAGENTA>>key<Color fore=<WHITE>>:<Color> <Color fore=<GREEN>>1.5 GB

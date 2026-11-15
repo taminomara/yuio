@@ -1,0 +1,5 @@
+key: 0x1F
+
+----------
+
+<Color fore=<MAGENTA>>key<Color fore=<WHITE>>:<Color> <Color fore=<YELLOW>>0x1F

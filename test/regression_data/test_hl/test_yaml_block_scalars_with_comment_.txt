@@ -1,0 +1,9 @@
+text: |+ # comment
+  body
+next: 1
+
+----------
+
+<Color fore=<MAGENTA>>text<Color fore=<WHITE>>:<Color> <Color fore=<WHITE>>|+<Color> <Color fore=<BLACK>># comment<Color>
+<Color fore=<GREEN>>  body
+<Color fore=<MAGENTA>>next<Color fore=<WHITE>>:<Color> <Color fore=<YELLOW>>1

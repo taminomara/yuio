@@ -1,0 +1,5 @@
+key = 07:32:00
+
+----------
+
+<Color fore=<MAGENTA>>key<Color> <Color fore=<WHITE>>=<Color> <Color fore=<YELLOW> bold=True>07:32:00

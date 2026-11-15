@@ -1,0 +1,5 @@
+key = 0xDEAD_BEEF
+
+----------
+
+<Color fore=<MAGENTA>>key<Color> <Color fore=<WHITE>>=<Color> <Color fore=<YELLOW>>0xDEAD_BEEF

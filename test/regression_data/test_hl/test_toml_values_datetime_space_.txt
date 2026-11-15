@@ -1,0 +1,5 @@
+key = 1979-05-27 07:32:00.999-07:00
+
+----------
+
+<Color fore=<MAGENTA>>key<Color> <Color fore=<WHITE>>=<Color> <Color fore=<YELLOW> bold=True>1979-05-27 07:32:00.999-07:00

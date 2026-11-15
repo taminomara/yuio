@@ -1,0 +1,5 @@
+key:value
+
+----------
+
+<Color fore=<GREEN>>key:value

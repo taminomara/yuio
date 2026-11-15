@@ -1,0 +1,9 @@
+key: |
+    deeper
+  less: 1
+
+----------
+
+<Color fore=<MAGENTA>>key<Color fore=<WHITE>>:<Color> <Color fore=<WHITE>>|<Color>
+<Color fore=<GREEN>>    deeper
+<Color>  <Color fore=<MAGENTA>>less<Color fore=<WHITE>>:<Color> <Color fore=<YELLOW>>1

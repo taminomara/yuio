@@ -1,0 +1,5 @@
+key with spaces: value
+
+----------
+
+<Color fore=<MAGENTA>>key with spaces<Color fore=<WHITE>>:<Color> <Color fore=<GREEN>>value

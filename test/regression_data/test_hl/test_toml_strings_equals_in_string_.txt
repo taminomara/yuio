@@ -1,0 +1,5 @@
+key = "a = b"
+
+----------
+
+<Color fore=<MAGENTA>>key<Color> <Color fore=<WHITE>>=<Color> <Color fore=<GREEN>>"a = b"

@@ -1,0 +1,5 @@
+[ a . b ]  # comment
+
+----------
+
+<Color fore=<WHITE>>[<Color fore=<MAGENTA>> a <Color fore=<WHITE>>.<Color fore=<MAGENTA>> b <Color fore=<WHITE>>]<Color>  <Color fore=<BLACK>># comment

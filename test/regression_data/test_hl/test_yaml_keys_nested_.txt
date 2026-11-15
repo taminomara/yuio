@@ -1,0 +1,9 @@
+parent:
+  child:
+    leaf: 1
+
+----------
+
+<Color fore=<MAGENTA>>parent<Color fore=<WHITE>>:<Color>
+  <Color fore=<MAGENTA>>child<Color fore=<WHITE>>:<Color>
+    <Color fore=<MAGENTA>>leaf<Color fore=<WHITE>>:<Color> <Color fore=<YELLOW>>1

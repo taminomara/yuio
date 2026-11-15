@@ -1,0 +1,5 @@
+key: foo#bar
+
+----------
+
+<Color fore=<MAGENTA>>key<Color fore=<WHITE>>:<Color> <Color fore=<GREEN>>foo#bar

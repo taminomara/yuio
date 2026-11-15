@@ -1,0 +1,5 @@
+key: a &b *c
+
+----------
+
+<Color fore=<MAGENTA>>key<Color fore=<WHITE>>:<Color> <Color fore=<GREEN>>a &b *c

@@ -1,0 +1,5 @@
+key: see [docs]
+
+----------
+
+<Color fore=<MAGENTA>>key<Color fore=<WHITE>>:<Color> <Color fore=<GREEN>>see [docs]

@@ -1,0 +1,11 @@
+steps:
+  - run: |
+      echo hi
+    shell: bash
+
+----------
+
+<Color fore=<MAGENTA>>steps<Color fore=<WHITE>>:<Color>
+  <Color fore=<WHITE>>-<Color> <Color fore=<MAGENTA>>run<Color fore=<WHITE>>:<Color> <Color fore=<WHITE>>|<Color>
+<Color fore=<GREEN>>      echo hi
+<Color>    <Color fore=<MAGENTA>>shell<Color fore=<WHITE>>:<Color> <Color fore=<GREEN>>bash

@@ -1,0 +1,5 @@
+key: foo # comment
+
+----------
+
+<Color fore=<MAGENTA>>key<Color fore=<WHITE>>:<Color> <Color fore=<GREEN>>foo<Color> <Color fore=<BLACK>># comment

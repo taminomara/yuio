@@ -1,0 +1,5 @@
+point = { x = 1, y = 2 }
+
+----------
+
+<Color fore=<MAGENTA>>point<Color> <Color fore=<WHITE>>=<Color> <Color fore=<WHITE>>{<Color> <Color fore=<MAGENTA>>x<Color> <Color fore=<WHITE>>=<Color> <Color fore=<YELLOW>>1<Color fore=<WHITE>>,<Color> <Color fore=<MAGENTA>>y<Color> <Color fore=<WHITE>>=<Color> <Color fore=<YELLOW>>2<Color> <Color fore=<WHITE>>}

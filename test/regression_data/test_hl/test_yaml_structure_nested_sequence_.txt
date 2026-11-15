@@ -1,0 +1,7 @@
+- - nested
+  - seq
+
+----------
+
+<Color fore=<WHITE>>- -<Color> <Color fore=<GREEN>>nested<Color>
+  <Color fore=<WHITE>>-<Color> <Color fore=<GREEN>>seq

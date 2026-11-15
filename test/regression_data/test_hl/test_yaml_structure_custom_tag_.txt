@@ -1,0 +1,5 @@
+key: !custom value
+
+----------
+
+<Color fore=<MAGENTA>>key<Color fore=<WHITE>>:<Color> <Color fore=<CYAN> bold=True>!custom<Color> <Color fore=<GREEN>>value

@@ -1,0 +1,5 @@
+1234 = 1
+
+----------
+
+<Color fore=<MAGENTA>>1234<Color> <Color fore=<WHITE>>=<Color> <Color fore=<YELLOW>>1

@@ -1,0 +1,33 @@
+# Application config.
+app:
+  name: "My App"
+  debug: false
+  workers: 4
+  tags: [web, 'api']
+  db: &db
+    host: localhost
+    port: 5432
+  replica: *db
+  script: |
+    echo "starting: $NAME"
+    # still script
+  timeout: 1.5
+
+
+----------
+
+<Color fore=<BLACK>># Application config.<Color>
+<Color fore=<MAGENTA>>app<Color fore=<WHITE>>:<Color>
+  <Color fore=<MAGENTA>>name<Color fore=<WHITE>>:<Color> <Color fore=<GREEN>>"My App"<Color>
+  <Color fore=<MAGENTA>>debug<Color fore=<WHITE>>:<Color> <Color fore=<CYAN>>false<Color>
+  <Color fore=<MAGENTA>>workers<Color fore=<WHITE>>:<Color> <Color fore=<YELLOW>>4<Color>
+  <Color fore=<MAGENTA>>tags<Color fore=<WHITE>>:<Color> <Color fore=<WHITE>>[<Color fore=<GREEN>>web<Color fore=<WHITE>>,<Color> <Color fore=<GREEN>>'api'<Color fore=<WHITE>>]<Color>
+  <Color fore=<MAGENTA>>db<Color fore=<WHITE>>:<Color> <Color fore=<RED> bold=True>&db<Color>
+    <Color fore=<MAGENTA>>host<Color fore=<WHITE>>:<Color> <Color fore=<GREEN>>localhost<Color>
+    <Color fore=<MAGENTA>>port<Color fore=<WHITE>>:<Color> <Color fore=<YELLOW>>5432<Color>
+  <Color fore=<MAGENTA>>replica<Color fore=<WHITE>>:<Color> <Color fore=<RED> bold=True>*db<Color>
+  <Color fore=<MAGENTA>>script<Color fore=<WHITE>>:<Color> <Color fore=<WHITE>>|<Color>
+<Color fore=<GREEN>>    echo "starting: $NAME"
+    # still script
+<Color>  <Color fore=<MAGENTA>>timeout<Color fore=<WHITE>>:<Color> <Color fore=<YELLOW>>1.5<Color>
+

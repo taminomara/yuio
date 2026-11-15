@@ -1,0 +1,5 @@
+key: ${{ github.workflow }}-${{ github.ref }}
+
+----------
+
+<Color fore=<MAGENTA>>key<Color fore=<WHITE>>:<Color> <Color fore=<GREEN>>${{ github.workflow }}-${{ github.ref }}

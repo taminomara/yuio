@@ -1,0 +1,5 @@
+{"a":1}
+
+----------
+
+<Color fore=<WHITE>>{<Color fore=<MAGENTA>>"a"<Color fore=<WHITE>>:<Color fore=<YELLOW>>1<Color fore=<WHITE>>}

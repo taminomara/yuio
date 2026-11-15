@@ -1,0 +1,11 @@
+script: |
+  echo "a: b"
+  # not a comment
+next: 1
+
+----------
+
+<Color fore=<MAGENTA>>script<Color fore=<WHITE>>:<Color> <Color fore=<WHITE>>|<Color>
+<Color fore=<GREEN>>  echo "a: b"
+  # not a comment
+<Color fore=<MAGENTA>>next<Color fore=<WHITE>>:<Color> <Color fore=<YELLOW>>1

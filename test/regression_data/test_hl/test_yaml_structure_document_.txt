@@ -1,0 +1,11 @@
+%YAML 1.2
+---
+key: value
+...
+
+----------
+
+<Color fore=<RED>>%YAML 1.2<Color>
+<Color fore=<RED>>---<Color>
+<Color fore=<MAGENTA>>key<Color fore=<WHITE>>:<Color> <Color fore=<GREEN>>value<Color>
+<Color fore=<RED>>...

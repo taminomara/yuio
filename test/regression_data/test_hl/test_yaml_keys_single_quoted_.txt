@@ -1,0 +1,5 @@
+'quoted key': value
+
+----------
+
+<Color fore=<MAGENTA>>'quoted key'<Color fore=<WHITE>>:<Color> <Color fore=<GREEN>>value

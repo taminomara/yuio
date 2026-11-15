@@ -1,0 +1,7 @@
+empty: |
+next: 1
+
+----------
+
+<Color fore=<MAGENTA>>empty<Color fore=<WHITE>>:<Color> <Color fore=<WHITE>>|<Color>
+<Color fore=<MAGENTA>>next<Color fore=<WHITE>>:<Color> <Color fore=<YELLOW>>1

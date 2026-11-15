@@ -1,0 +1,7 @@
+key: 'a |'
+next: 1
+
+----------
+
+<Color fore=<MAGENTA>>key<Color fore=<WHITE>>:<Color> <Color fore=<GREEN>>'a |'<Color>
+<Color fore=<MAGENTA>>next<Color fore=<WHITE>>:<Color> <Color fore=<YELLOW>>1

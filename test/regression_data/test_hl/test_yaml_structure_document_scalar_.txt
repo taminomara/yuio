@@ -1,0 +1,5 @@
+--- text
+
+----------
+
+<Color fore=<RED>>---<Color> <Color fore=<GREEN>>text

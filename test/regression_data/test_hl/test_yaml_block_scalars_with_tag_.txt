@@ -1,0 +1,7 @@
+key: !!str |
+  body
+
+----------
+
+<Color fore=<MAGENTA>>key<Color fore=<WHITE>>:<Color> <Color fore=<CYAN> bold=True>!!str<Color> <Color fore=<WHITE>>|<Color>
+<Color fore=<GREEN>>  body

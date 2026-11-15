@@ -1,0 +1,5 @@
+  indented = 1
+
+----------
+
+<Color>  <Color fore=<MAGENTA>>indented<Color> <Color fore=<WHITE>>=<Color> <Color fore=<YELLOW>>1

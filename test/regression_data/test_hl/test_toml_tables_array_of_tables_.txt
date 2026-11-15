@@ -1,0 +1,5 @@
+[[array]]
+
+----------
+
+<Color fore=<WHITE>>[[<Color fore=<MAGENTA>>array<Color fore=<WHITE>>]]

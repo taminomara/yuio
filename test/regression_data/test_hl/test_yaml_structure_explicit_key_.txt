@@ -1,0 +1,7 @@
+? complex
+: value
+
+----------
+
+<Color fore=<WHITE>>?<Color> <Color fore=<GREEN>>complex<Color>
+<Color fore=<WHITE>>:<Color> <Color fore=<GREEN>>value

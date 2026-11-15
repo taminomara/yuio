@@ -1,0 +1,5 @@
+key: -.Inf
+
+----------
+
+<Color fore=<MAGENTA>>key<Color fore=<WHITE>>:<Color> <Color fore=<YELLOW>>-.Inf

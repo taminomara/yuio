@@ -1,0 +1,9 @@
+key = '''
+raw \n
+'''
+
+----------
+
+<Color fore=<MAGENTA>>key<Color> <Color fore=<WHITE>>=<Color> <Color fore=<GREEN>>'''
+raw \n
+'''

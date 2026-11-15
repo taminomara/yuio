@@ -44,6 +44,20 @@ def setup_hl_colors(theme):
     theme.set_color("hl/str/esc:json", Color.FORE_BLUE)
     theme.set_color("hl/punct:json", Color.FORE_WHITE)
 
+    # YAML and TOML highlighter colors
+    for syntax in ("yaml", "toml"):
+        theme.set_color(f"hl/key:{syntax}", Color.FORE_MAGENTA)
+        theme.set_color(f"hl/str:{syntax}", Color.FORE_GREEN)
+        theme.set_color(f"hl/str/esc:{syntax}", Color.FORE_BLUE)
+        theme.set_color(f"hl/lit:{syntax}", Color.FORE_YELLOW)
+        theme.set_color(f"hl/lit/builtin:{syntax}", Color.FORE_CYAN)
+        theme.set_color(f"hl/lit/date:{syntax}", Color.STYLE_BOLD)
+        theme.set_color(f"hl/punct:{syntax}", Color.FORE_WHITE)
+        theme.set_color(f"hl/comment:{syntax}", Color.FORE_BLACK)
+    theme.set_color("hl/meta:yaml", Color.FORE_RED)
+    theme.set_color("hl/type:yaml", Color.FORE_CYAN | Color.STYLE_BOLD)
+    theme.set_color("hl/anchor:yaml", Color.FORE_RED | Color.STYLE_BOLD)
+
     # Diff highlighter colors
     theme.set_color("hl/meta:diff", Color.FORE_CYAN)
     theme.set_color("hl/added:diff", Color.FORE_GREEN)
@@ -127,6 +141,19 @@ class TestGetHighlighter:
     def test_traceback_highlighter_variations(self, name, expected_syntax):
         highlighter, syntax = yuio.hl.get_highlighter(name)
         assert isinstance(highlighter, yuio.hl._TbHighlighter)
+        assert syntax == expected_syntax
+
+    @pytest.mark.parametrize(
+        ("name", "expected_syntax"),
+        [
+            ("yaml", "yaml"),
+            ("yml", "yaml"),
+            ("toml", "toml"),
+        ],
+    )
+    def test_config_highlighter_variations(self, name, expected_syntax):
+        highlighter, syntax = yuio.hl.get_highlighter(name)
+        assert not isinstance(highlighter, yuio.hl._DummySyntaxHighlighter)
         assert syntax == expected_syntax
 
     def test_syntax_name_case_insensitive(self):
@@ -476,6 +503,259 @@ class TestJsonHighlighter:
         file_regression.check(
             serialize_colorized_string(code, result), encoding="utf-8"
         )
+
+
+def _check_highlight(syntax_name, code, theme, file_regression):
+    highlighter, syntax = yuio.hl.get_highlighter(syntax_name)
+    result = highlighter.highlight(code, theme=theme, syntax=syntax)
+    assert str(result) == code
+    file_regression.check(serialize_colorized_string(code, result), encoding="utf-8")
+
+
+class TestYamlHighlighter:
+    @pytest.mark.parametrize(
+        "code",
+        [
+            pytest.param("key: value", id="plain"),
+            pytest.param('"quoted key": value', id="double_quoted"),
+            pytest.param("'quoted key': value", id="single_quoted"),
+            pytest.param("key with spaces: value", id="with_spaces"),
+            pytest.param("key  : value", id="space_before_colon"),
+            pytest.param("a:b: value", id="colon_inside"),
+            pytest.param("key:", id="no_value"),
+            pytest.param("<<: *base", id="merge"),
+            pytest.param("- name: foo\n  value: bar", id="in_sequence"),
+            pytest.param("parent:\n  child:\n    leaf: 1", id="nested"),
+            pytest.param("url: http://example.com:8080", id="colon_in_value"),
+            pytest.param("key:value", id="no_space_after_colon"),
+        ],
+    )
+    def test_yaml_keys(self, theme, code, file_regression):
+        _check_highlight("yaml", code, theme, file_regression)
+
+    @pytest.mark.parametrize(
+        "code",
+        [
+            pytest.param("key: true", id="true"),
+            pytest.param("key: False", id="false"),
+            pytest.param("key: yes", id="yes"),
+            pytest.param("key: null", id="null"),
+            pytest.param("key: ~", id="tilde"),
+            pytest.param("key: 42", id="int"),
+            pytest.param("key: -1.5e3", id="float"),
+            pytest.param("key: 1_000", id="underscores"),
+            pytest.param("key: 0x1F", id="hex"),
+            pytest.param("key: 0o17", id="octal"),
+            pytest.param("key: 0b101", id="binary"),
+            pytest.param("key: .inf", id="inf"),
+            pytest.param("key: -.Inf", id="negative_inf"),
+            pytest.param("key: .nan", id="nan"),
+            pytest.param("key: 2001-12-14", id="date"),
+            pytest.param("key: 2001-12-14T21:59:43.10-05:00", id="timestamp"),
+            pytest.param("key: 42 # comment", id="literal_before_comment"),
+            pytest.param("key: 1.5 GB", id="number_prefix_is_string"),
+            pytest.param("key: trueish", id="literal_prefix_is_string"),
+            pytest.param("key: hello world", id="plain_string"),
+            pytest.param("key: foo#bar", id="hash_inside_string"),
+            pytest.param("key: foo # comment", id="string_before_comment"),
+            pytest.param("key: see [docs]", id="string_before_bracket"),
+            pytest.param("key: a, b", id="comma_inside_string"),
+            pytest.param("key: 1, 2", id="number_list_is_string"),
+            pytest.param(
+                "key: ${{ github.workflow }}-${{ github.ref }}",
+                id="braces_inside_string",
+            ),
+            pytest.param(
+                "key: ${{ !startsWith(github.ref, 'refs/tags/') }}",
+                id="tag_like_inside_string",
+            ),
+            pytest.param("key: a &b *c", id="anchor_like_inside_string"),
+            pytest.param("- 1\n- two\n- null", id="sequence"),
+        ],
+    )
+    def test_yaml_scalars(self, theme, code, file_regression):
+        _check_highlight("yaml", code, theme, file_regression)
+
+    @pytest.mark.parametrize(
+        "code",
+        [
+            pytest.param(r'key: "a\tb\u00e9\"c"', id="double_quoted_escapes"),
+            pytest.param("key: 'it''s'", id="single_quoted_escape"),
+            pytest.param("key: 'a\\tb'", id="single_quoted_backslash"),
+            pytest.param('key: "first\n  second"', id="double_quoted_multiline"),
+            pytest.param('key: "# not a comment"', id="hash_in_quotes"),
+            pytest.param('key: "a: b"', id="colon_in_quotes"),
+        ],
+    )
+    def test_yaml_strings(self, theme, code, file_regression):
+        _check_highlight("yaml", code, theme, file_regression)
+
+    @pytest.mark.parametrize(
+        "code",
+        [
+            pytest.param(
+                'script: |\n  echo "a: b"\n  # not a comment\nnext: 1',
+                id="literal",
+            ),
+            pytest.param("text: >-\n  first\n\n  second\nnext: 1", id="folded"),
+            pytest.param("text: |+ # comment\n  body\nnext: 1", id="with_comment"),
+            pytest.param(
+                "steps:\n  - run: |\n      echo hi\n    shell: bash",
+                id="in_sequence_item",
+            ),
+            pytest.param("- |\n  body\n- next", id="sequence_entry"),
+            pytest.param("empty: |\nnext: 1", id="empty"),
+            pytest.param("key: !!str |\n  body", id="with_tag"),
+            pytest.param("key: |\n    deeper\n  less: 1", id="ends_at_dedent"),
+            pytest.param("key: 'a |'\nnext: 1", id="not_a_header"),
+        ],
+    )
+    def test_yaml_block_scalars(self, theme, code, file_regression):
+        _check_highlight("yaml", code, theme, file_regression)
+
+    @pytest.mark.parametrize(
+        "code",
+        [
+            pytest.param("{a: 1, b: [x, 'y']}", id="flow"),
+            pytest.param('{"a":1}', id="flow_json"),
+            pytest.param("key: {a: [1, {b: c}], d: 'x'}", id="flow_nested"),
+            pytest.param("key: [a,  # comment\n  b\n]", id="flow_multiline"),
+            pytest.param('key: [don\'t, "a, b"]', id="flow_quotes"),
+            pytest.param("- [a, b]\n- c, d", id="flow_in_sequence"),
+            pytest.param("key: [a, b", id="flow_unterminated"),
+            pytest.param("base: &base\n  a: 1\nderived: *base", id="anchors"),
+            pytest.param("key: !!str 123", id="tag"),
+            pytest.param("key: !custom value", id="custom_tag"),
+            pytest.param("- - nested\n  - seq", id="nested_sequence"),
+            pytest.param("? complex\n: value", id="explicit_key"),
+            pytest.param("# comment\nkey: value  # trailing", id="comments"),
+            pytest.param("%YAML 1.2\n---\nkey: value\n...", id="document"),
+            pytest.param("--- text", id="document_scalar"),
+        ],
+    )
+    def test_yaml_structure(self, theme, code, file_regression):
+        _check_highlight("yaml", code, theme, file_regression)
+
+    def test_yaml_complex(self, theme, file_regression):
+        code = """\
+# Application config.
+app:
+  name: "My App"
+  debug: false
+  workers: 4
+  tags: [web, 'api']
+  db: &db
+    host: localhost
+    port: 5432
+  replica: *db
+  script: |
+    echo "starting: $NAME"
+    # still script
+  timeout: 1.5
+"""
+        _check_highlight("yaml", code, theme, file_regression)
+
+
+class TestTomlHighlighter:
+    @pytest.mark.parametrize(
+        "code",
+        [
+            pytest.param('key = "value"', id="bare"),
+            pytest.param("bare-key_1 = 1", id="bare_with_dashes"),
+            pytest.param('"quoted key" = 1', id="double_quoted"),
+            pytest.param("'quoted key' = 1", id="single_quoted"),
+            pytest.param("a.b.c = 1", id="dotted"),
+            pytest.param('a . "b.c" = 1', id="dotted_quoted"),
+            pytest.param("1234 = 1", id="digits"),
+            pytest.param("  indented = 1", id="indented"),
+        ],
+    )
+    def test_toml_keys(self, theme, code, file_regression):
+        _check_highlight("toml", code, theme, file_regression)
+
+    @pytest.mark.parametrize(
+        "code",
+        [
+            pytest.param("[table]", id="table"),
+            pytest.param("[[array]]", id="array_of_tables"),
+            pytest.param('[a."b.c".d]', id="dotted_quoted"),
+            pytest.param("[ a . b ]  # comment", id="spaced_with_comment"),
+        ],
+    )
+    def test_toml_tables(self, theme, code, file_regression):
+        _check_highlight("toml", code, theme, file_regression)
+
+    @pytest.mark.parametrize(
+        "code",
+        [
+            pytest.param(r'key = "a\tb\u00E9\"c"', id="basic_escapes"),
+            pytest.param(r"key = 'C:\path\n'", id="literal"),
+            pytest.param('key = """\nfirst \\\n  second"""', id="multiline_basic"),
+            pytest.param("key = '''\nraw \\n\n'''", id="multiline_literal"),
+            pytest.param('key = "# not a comment"', id="hash_in_string"),
+            pytest.param('key = "a = b"', id="equals_in_string"),
+        ],
+    )
+    def test_toml_strings(self, theme, code, file_regression):
+        _check_highlight("toml", code, theme, file_regression)
+
+    @pytest.mark.parametrize(
+        "code",
+        [
+            pytest.param("key = true", id="true"),
+            pytest.param("key = false", id="false"),
+            pytest.param("key = +99", id="positive"),
+            pytest.param("key = -17", id="negative"),
+            pytest.param("key = 1_000", id="underscores"),
+            pytest.param("key = 3.14", id="float"),
+            pytest.param("key = 6.626e-34", id="exponent"),
+            pytest.param("key = 0xDEAD_BEEF", id="hex"),
+            pytest.param("key = 0o755", id="octal"),
+            pytest.param("key = 0b1101", id="binary"),
+            pytest.param("key = inf", id="inf"),
+            pytest.param("key = -inf", id="negative_inf"),
+            pytest.param("key = nan", id="nan"),
+            pytest.param("key = 1979-05-27T07:32:00Z", id="datetime"),
+            pytest.param("key = 1979-05-27 07:32:00.999-07:00", id="datetime_space"),
+            pytest.param("key = 1979-05-27", id="date"),
+            pytest.param("key = 07:32:00", id="time"),
+        ],
+    )
+    def test_toml_values(self, theme, code, file_regression):
+        _check_highlight("toml", code, theme, file_regression)
+
+    @pytest.mark.parametrize(
+        "code",
+        [
+            pytest.param("ports = [8000, 8001]", id="array"),
+            pytest.param("point = { x = 1, y = 2 }", id="inline_table"),
+            pytest.param("ports = [\n  8000,\n  8001,\n]", id="multiline_array"),
+            pytest.param("# comment\nkey = 1  # trailing", id="comments"),
+        ],
+    )
+    def test_toml_structure(self, theme, code, file_regression):
+        _check_highlight("toml", code, theme, file_regression)
+
+    def test_toml_complex(self, theme, file_regression):
+        code = """\
+# Application config.
+title = "My App"
+
+[server]
+host = "localhost"
+port = 8080
+enabled = true
+started = 1979-05-27T07:32:00Z
+
+[server.limits]
+timeout = 1.5
+paths = ['/tmp', "/var/tmp"]
+owner = { name = "root", uid = 0 }
+
+[[users]]
+name = "admin"
+"""
+        _check_highlight("toml", code, theme, file_regression)
 
 
 class TestDiffHighlighter:

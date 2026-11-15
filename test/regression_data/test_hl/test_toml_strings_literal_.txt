@@ -1,0 +1,5 @@
+key = 'C:\path\n'
+
+----------
+
+<Color fore=<MAGENTA>>key<Color> <Color fore=<WHITE>>=<Color> <Color fore=<GREEN>>'C:\path\n'

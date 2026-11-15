@@ -1,0 +1,5 @@
+url: http://example.com:8080
+
+----------
+
+<Color fore=<MAGENTA>>url<Color fore=<WHITE>>:<Color> <Color fore=<GREEN>>http://example.com:8080

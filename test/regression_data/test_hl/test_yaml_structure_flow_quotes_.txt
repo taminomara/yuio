@@ -1,0 +1,5 @@
+key: [don't, "a, b"]
+
+----------
+
+<Color fore=<MAGENTA>>key<Color fore=<WHITE>>:<Color> <Color fore=<WHITE>>[<Color fore=<GREEN>>don't<Color fore=<WHITE>>,<Color> <Color fore=<GREEN>>"a, b"<Color fore=<WHITE>>]
