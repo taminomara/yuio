@@ -320,6 +320,12 @@ and run `poe lint` to replace:
   or the `:` in `<int>:<str>`. Placeholders like `<int>` stay `hl/metavar`, and
   the notation around them stays `hl/punct`.
 
+- ✨ Added `yuio.hl.Rule`. A rule of a `yuio.hl.ReSyntaxHighlighter` can push
+  another highlighter, which handles the code until one of its rules pops it.
+  This lets highlighters follow nesting, code inside strings, and delimiters
+  captured earlier. `push` can be a function that builds the highlighter from
+  the rule's capturing groups.
+
 - ✨ Added `yaml` (also `yml`) and `toml` syntax highlighters, so config examples
   in help messages and `yuio.io.hl` are colored. New theme colors: `hl/key` for
   mapping keys and TOML table names (bold by default), `hl/anchor` for YAML

@@ -940,6 +940,202 @@ class TestHighlightEngine:
         assert str(result) == "a(xy)b"
 
 
+class TestHighlightStack:
+    LABELS = {
+        "a": Color.FORE_RED,
+        "b": Color.FORE_GREEN,
+        "open": Color.FORE_BLUE,
+        "close": Color.FORE_MAGENTA,
+        "bold_b": Color.FORE_GREEN | Color.STYLE_BOLD,
+    }
+
+    @pytest.fixture(autouse=True)
+    def setup_labels(self, theme):
+        for label in ("a", "b", "open", "close"):
+            theme.set_color(f"hl/{label}:test", self.LABELS[label])
+
+    @pytest.fixture
+    def inner(self):
+        return yuio.hl.ReSyntaxHighlighter(
+            [yuio.hl.Rule(r"\)", "close", pop=1), (r"x", "b")]
+        )
+
+    @pytest.fixture
+    def outer(self, inner):
+        return yuio.hl.ReSyntaxHighlighter(
+            [yuio.hl.Rule(r"\(", "open", push=inner), (r"x", "a")]
+        )
+
+    @pytest.fixture
+    def nest(self):
+        nest = yuio.hl.ReSyntaxHighlighter(
+            [
+                yuio.hl.Rule(r"\(", "open", push=lambda: nest),
+                yuio.hl.Rule(r"\)", "close", pop=1),
+                (r"x", "a"),
+            ]
+        )
+        return nest
+
+    def run(self, highlighter, code, theme, **kwargs):
+        result = highlighter.highlight(code, theme=theme, syntax="test", **kwargs)
+        assert str(result) == code
+        return labeled(result, self.LABELS)
+
+    def test_push_and_pop(self, outer, theme):
+        assert self.run(outer, "x(x)x", theme) == [
+            ("a", "x"),
+            ("open", "("),
+            ("b", "x"),
+            ("close", ")"),
+            ("a", "x"),
+        ]
+
+    def test_push_callable_receives_groups(self, theme):
+        def closer(name):
+            return yuio.hl.ReSyntaxHighlighter(
+                [yuio.hl.Rule(rf"</{name}>", "close", pop=1), (r"x", "b")]
+            )
+
+        outer = yuio.hl.ReSyntaxHighlighter(
+            [yuio.hl.Rule(r"<(\w+)>", "open", push=closer), (r"x", "a")]
+        )
+        assert self.run(outer, "<p>x</q>x</p>x", theme) == [
+            ("open", "<p>"),
+            ("b", "x"),
+            (None, "</q>"),
+            ("b", "x"),
+            ("close", "</p>"),
+            ("a", "x"),
+        ]
+
+    def test_pop_then_push_in_one_rule(self, theme):
+        second = yuio.hl.ReSyntaxHighlighter(
+            [yuio.hl.Rule(r"\)", "close", pop=1), (r"x", "b")]
+        )
+        first = yuio.hl.ReSyntaxHighlighter(
+            [yuio.hl.Rule(r";", "close", pop=1, push=second)]
+        )
+        outer = yuio.hl.ReSyntaxHighlighter(
+            [yuio.hl.Rule(r"\(", "open", push=first), (r"x", "a")]
+        )
+        assert self.run(outer, "(x;x)x", theme) == [
+            ("open", "("),
+            (None, "x"),
+            ("close", ";"),
+            ("b", "x"),
+            ("close", ")"),
+            ("a", "x"),
+        ]
+
+    def test_pop_count(self, theme):
+        top = yuio.hl.ReSyntaxHighlighter([yuio.hl.Rule(r"\]", "close", pop=2)])
+        mid = yuio.hl.ReSyntaxHighlighter(
+            [yuio.hl.Rule(r"\[", "open", push=top), (r"x", "b")]
+        )
+        outer = yuio.hl.ReSyntaxHighlighter(
+            [yuio.hl.Rule(r"\(", "open", push=mid), (r"x", "a")]
+        )
+        assert self.run(outer, "([x]x", theme) == [
+            ("open", "(["),
+            (None, "x"),
+            ("close", "]"),
+            ("a", "x"),
+        ]
+
+    def test_pop_below_bottom_is_ignored(self, inner, theme):
+        assert self.run(inner, "x)x", theme) == [
+            ("b", "x"),
+            ("close", ")"),
+            ("b", "x"),
+        ]
+
+    def test_open_state_at_end_of_input(self, outer, theme):
+        assert self.run(outer, "x(x", theme) == [
+            ("a", "x"),
+            ("open", "("),
+            ("b", "x"),
+        ]
+
+    def test_pushed_state_ends_at_group_end(self, inner, theme):
+        group = yuio.hl.ReSyntaxHighlighter([yuio.hl.Rule(r"\(", "open", push=inner)])
+        outer = yuio.hl.ReSyntaxHighlighter(
+            [(r"(\[)([^\]]*)(\])", ("a", group, "a")), (r"x", "a")]
+        )
+        assert self.run(outer, "[(x]x", theme) == [
+            ("a", "["),
+            ("open", "("),
+            ("b", "x"),
+            ("a", "]x"),
+        ]
+
+    def test_zero_width_push_and_pop(self, theme):
+        zero_width = yuio.hl.ReSyntaxHighlighter(
+            [yuio.hl.Rule(r"(?=;)", pop=1), (r"x", "b")]
+        )
+        outer = yuio.hl.ReSyntaxHighlighter(
+            [yuio.hl.Rule(r"(?=x)", push=zero_width), (r"y", "a")]
+        )
+        assert self.run(outer, "yx;y", theme) == [
+            ("a", "y"),
+            ("b", "x"),
+            (None, ";"),
+            ("a", "y"),
+        ]
+
+    def test_zero_width_without_transition_advances(self, theme):
+        highlighter = yuio.hl.ReSyntaxHighlighter([(r"(?=x)", "a"), (r"x", "b")])
+        assert self.run(highlighter, "xx", theme) == [("b", "xx")]
+
+    def test_zero_width_cycle_terminates(self, theme):
+        a = yuio.hl.ReSyntaxHighlighter([yuio.hl.Rule(r"(?=x)", push=lambda: b)])
+        b = yuio.hl.ReSyntaxHighlighter([yuio.hl.Rule(r"(?=x)", pop=1)])
+        self.run(a, "xy", theme)
+
+    def test_depth_limit(self, nest, theme):
+        code = "(" * 40 + "x" + ")" * 40
+        assert self.run(nest, code, theme) == [
+            ("open", "(" * 40),
+            ("a", "x"),
+            ("close", ")" * 40),
+        ]
+
+    def test_deep_input_keeps_text(self, nest, theme):
+        self.run(nest, "(" * 100_000, theme)
+
+    def test_group_nesting_depth_limit(self, theme):
+        highlighter = yuio.hl.ReSyntaxHighlighter([(r"x", "a")])
+        for _ in range(40):
+            highlighter = yuio.hl.ReSyntaxHighlighter(
+                [(r"(\()(.*)(\))", (None, highlighter, None))]
+            )
+        code = "(" * 40 + "x" + ")" * 40
+        assert ("a", "x") not in self.run(highlighter, code, theme)
+
+    def test_default_color_applies_inside_pushed_state(self, outer, theme):
+        result = self.run(outer, "(x)", theme, default_color=Color.STYLE_BOLD)
+        assert ("bold_b", "x") in result
+
+    def test_pushed_base_color_stays_in_its_highlighter(self, theme):
+        inner = yuio.hl.ReSyntaxHighlighter(
+            [yuio.hl.Rule(r"\)", "close", pop=1), (r"x", "b")], base_color="b"
+        )
+        outer = yuio.hl.ReSyntaxHighlighter(
+            [yuio.hl.Rule(r"\(", "open", push=inner), (r"x", "a")]
+        )
+        assert self.run(outer, "(y)y", theme) == [
+            ("open", "("),
+            ("b", "y"),
+            ("close", ")"),
+            (None, "y"),
+        ]
+
+    def test_tuple_rules_still_work(self, theme):
+        tuples = yuio.hl.ReSyntaxHighlighter([(r"x", "a")])
+        rules = yuio.hl.ReSyntaxHighlighter([yuio.hl.Rule(r"x", "a")])
+        assert self.run(tuples, "xyx", theme) == self.run(rules, "xyx", theme)
+
+
 class TestReSyntaxHighlighter:
     def test_no_color(self, theme, file_regression):
         highlighter = yuio.hl.ReSyntaxHighlighter([(r"\d+", None)])

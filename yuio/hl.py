@@ -37,6 +37,9 @@ Highlighter base class
 .. autoclass:: ReSyntaxHighlighter
     :members:
 
+.. autoclass:: Rule
+    :members:
+
 
 Implementing regexp-based highlighter
 -------------------------------------
@@ -151,6 +154,82 @@ And we've passed token names and highlighters for each of these groups:
     </div>
     </div>
 
+
+Nested states
+-------------
+
+Some syntax can't be found by a single regular expression: code interpolated
+into strings, brackets nested to any depth, or text that ends at a delimiter
+chosen earlier. For these, a :class:`Rule` can push another highlighter, which
+handles the code until one of its rules pops it.
+
+Let's highlight JSON strings with a separate highlighter. A rule that matches
+an opening quote pushes it, and a rule that matches the closing quote pops it:
+
+.. code-block:: python
+
+    json_string = yuio.hl.ReSyntaxHighlighter(
+        [
+            (r'\\\\([\\\\/"bfnrt]|u[0-9a-fA-F]{4})', "str/esc"),
+            yuio.hl.Rule(r'"', "str", pop=1),
+        ],
+        base_color="str",
+    )
+
+    json_highlighter = yuio.hl.ReSyntaxHighlighter(
+        [
+            yuio.hl.Rule(r'"', "str", push=json_string),
+            (r"[{}\\[\\],:]", "punct"),
+        ],
+    )
+
+A highlighter can push itself to follow nesting. It can't refer to itself while
+it's being created, so pass a function that returns it:
+
+.. code-block:: python
+
+    brackets = yuio.hl.ReSyntaxHighlighter(
+        [
+            yuio.hl.Rule(r"\\[", "punct", push=lambda: brackets),
+            yuio.hl.Rule(r"\\]", "punct", pop=1),
+            (r"\\w+", "str"),
+        ],
+    )
+
+A function given to ``push`` receives the rule's capturing groups, so the pushed
+highlighter can depend on the matched text. For example, it can end at
+a delimiter that the rule captured:
+
+.. invisible-code-block: python
+
+    import functools, re
+
+.. code-block:: python
+
+    @functools.lru_cache
+    def heredoc_body(delimiter: str):
+        return yuio.hl.ReSyntaxHighlighter(
+            [yuio.hl.Rule(rf"^{re.escape(delimiter)}$", "kwd", pop=1)],
+            base_color="str",
+        )
+
+
+    heredoc = yuio.hl.Rule(r"<<(\\w+)\\n", "kwd", push=heredoc_body)
+
+.. invisible-code-block: python
+
+    import yuio.theme
+
+    theme = yuio.theme.Theme()
+    heredoc_highlighter = yuio.hl.ReSyntaxHighlighter([heredoc])
+    for highlighter, code in [
+        (json_highlighter, '{"a\\\\n": "b"}'),
+        (brackets, "[a [b]] c"),
+        (heredoc_highlighter, "<<EOF\\nbody\\nEOF\\nnext"),
+    ]:
+        result = highlighter.highlight(code, theme=theme, syntax="test")
+        assert str(result) == code
+
 """
 
 from __future__ import annotations
@@ -175,6 +254,7 @@ else:
 
 __all__ = [
     "ReSyntaxHighlighter",
+    "Rule",
     "SyntaxHighlighter",
     "TokenDescription",
     "TokenHighlight",
@@ -320,6 +400,52 @@ See :class:`ReSyntaxHighlighter`.
 """
 
 
+@dataclasses.dataclass(frozen=True, slots=True)
+class Rule:
+    """
+    A pattern for :class:`ReSyntaxHighlighter` that can also switch highlighters.
+
+    A plain ``(pattern, highlight)`` tuple is equivalent to
+    ``Rule(pattern, highlight)``.
+
+    """
+
+    pattern: str
+    """
+    Regular expression to match.
+
+    """
+
+    highlight: TokenHighlight = None
+    """
+    Token name or highlighter for the match, or a tuple of them,
+    one for every capturing group.
+
+    """
+
+    _: dataclasses.KW_ONLY
+
+    pop: int = 0
+    """
+    Number of highlighters to remove from the stack after the match. The
+    highlighter that started highlighting is never removed.
+
+    """
+
+    push: ReSyntaxHighlighter | _t.Callable[..., ReSyntaxHighlighter] | None = None
+    """
+    Highlighter that handles the code after the match, until one of its rules
+    pops it. Applied after `pop`.
+
+    If this is a callable, it is called with the rule's capturing groups
+    as positional arguments, and should return the highlighter to push.
+
+    """
+
+
+_MAX_DEPTH = 32
+
+
 @dataclasses.dataclass(eq=False)
 class _HighlightContext:
     code: str
@@ -352,17 +478,29 @@ class ReSyntaxHighlighter(SyntaxHighlighter):
     names.
 
     Regular expressions are compiled with flag :data:`re.MULTILINE`; they should not
-    contain global flags or named groups. :class:`ReSyntaxHighlighter` will combine
-    all given regexps into a single regular expression, and run it using
-    :func:`re.finditer` (similar to a tokenizer example from `Python documentation`__.
+    contain global flags, named groups, or numbered backreferences.
+    :class:`ReSyntaxHighlighter` will combine all given regexps into a single regular
+    expression, which renumbers their groups, and run it using :func:`re.finditer`
+    (similar to a tokenizer example from `Python documentation`__).
 
     __ https://docs.python.org/3/library/re.html#writing-a-tokenizer
+
+    A rule can also switch highlighters: after it matches, it pops highlighters from
+    a stack (see :attr:`Rule.pop`), then pushes a new one (see :attr:`Rule.push`).
+    The highlighter on top of the stack handles the code until one of its rules
+    pops it. A rule that matches an empty string switches highlighters without
+    consuming code. Nesting deeper than 32 levels is highlighted without the deeper
+    highlighters.
+
+    If :attr:`Rule.push` builds highlighters from captured groups, cache the function
+    that builds them, for example with :func:`functools.lru_cache`: every new
+    highlighter compiles its own regular expression.
 
     :param patterns:
         regular expressions and corresponding colors that will be used to tokenize
         code.
 
-        Each pattern should be a tuple of two elements:
+        Each pattern is a :class:`Rule`, or a tuple of two elements:
 
         -   the first is a string with a regular expression, which will be combined
             with multiline flag;
@@ -385,7 +523,7 @@ class ReSyntaxHighlighter(SyntaxHighlighter):
 
     def __init__(
         self,
-        patterns: list[TokenDescription],
+        patterns: list[Rule | TokenDescription],
         *,
         base_color: str | None = None,
     ):
@@ -393,18 +531,22 @@ class ReSyntaxHighlighter(SyntaxHighlighter):
         self._base_color = base_color
 
     @functools.cached_property
-    def _tokenizer_data(self):
+    def _tokenizer_data(
+        self,
+    ) -> tuple[re.Pattern[str], dict[str, tuple[int, int, Rule]]]:
         first_group = 0
-        all_patterns = []
-        all_groups: dict[str, tuple[int, TokenHighlight]] = {}
-        for i, (pattern, groups) in enumerate(self._patterns):
+        all_patterns: list[str] = []
+        all_rules: dict[str, tuple[int, int, Rule]] = {}
+        for i, rule in enumerate(self._patterns):
+            if not isinstance(rule, Rule):
+                rule = Rule(*rule)
             first_group += 1
-            pattern = re.compile(pattern, re.MULTILINE)
+            pattern = re.compile(rule.pattern, re.MULTILINE)
             pattern_name = f"_p_{i}_"
             all_patterns.append(f"(?P<{pattern_name}>{pattern.pattern})")
-            all_groups[pattern_name] = (first_group, groups)
+            all_rules[pattern_name] = (first_group, pattern.groups, rule)
             first_group += pattern.groups
-        return re.compile("|".join(all_patterns), re.MULTILINE), all_groups
+        return re.compile("|".join(all_patterns), re.MULTILINE), all_rules
 
     def highlight(
         self,
@@ -426,14 +568,52 @@ class ReSyntaxHighlighter(SyntaxHighlighter):
         return ctx.out
 
     def _highlight(self, ctx: _HighlightContext, pos: int, endpos: int):
-        pattern, all_groups = self._tokenizer_data
-        for match in pattern.finditer(ctx.code, pos, endpos):
-            self._append(ctx, None, pos, match.start())
-            assert match.lastgroup
-            first_group_index, groups = all_groups[match.lastgroup]
-            self._process_groups(ctx, match, first_group_index, groups)
-            pos = match.end()
-        self._append(ctx, None, pos, endpos)
+        stack: list[ReSyntaxHighlighter] = [self]
+        # Zero-width transitions can cycle without consuming input,
+        # so their number at one position is capped.
+        zero_width_pos, zero_width_steps = -1, 0
+        while True:
+            top = stack[-1]
+            pattern, rules = top._tokenizer_data
+            for match in pattern.finditer(ctx.code, pos, endpos):
+                top._append(ctx, None, pos, match.start())
+                assert match.lastgroup
+                first_group, n_groups, rule = rules[match.lastgroup]
+                top._process_groups(ctx, match, first_group, rule.highlight, len(stack))
+                pos = match.end()
+                if not rule.pop and rule.push is None:
+                    continue
+                if match.start() == pos:
+                    if zero_width_pos != pos:
+                        zero_width_pos, zero_width_steps = pos, 0
+                    if zero_width_steps >= _MAX_DEPTH:
+                        continue
+                    zero_width_steps += 1
+                groups = match.groups()[first_group : first_group + n_groups]
+                if self._transition(ctx, stack, rule, groups):
+                    break
+            else:
+                top._append(ctx, None, pos, endpos)
+                return
+
+    @staticmethod
+    def _transition(
+        ctx: _HighlightContext,
+        stack: list[ReSyntaxHighlighter],
+        rule: Rule,
+        groups: tuple[str | None, ...],
+    ) -> bool:
+        changed = False
+        if (pop := min(rule.pop, len(stack) - 1)) > 0:
+            del stack[-pop:]
+            changed = True
+        if rule.push is not None and ctx.depth + len(stack) < _MAX_DEPTH:
+            push = rule.push
+            stack.append(
+                push if isinstance(push, ReSyntaxHighlighter) else push(*groups)
+            )
+            changed = True
+        return changed
 
     def _append(self, ctx: _HighlightContext, token: str | None, start: int, end: int):
         if start < end:
@@ -446,11 +626,12 @@ class ReSyntaxHighlighter(SyntaxHighlighter):
         match: _tx.StrReMatch,
         first_group_index: int,
         groups: TokenHighlight,
+        stack_depth: int,
     ):
         if groups is None or isinstance(groups, str):
             self._append(ctx, groups, match.start(), match.end())
         elif isinstance(groups, SyntaxHighlighter):
-            self._highlight_nested(ctx, groups, match.start(), match.end())
+            self._highlight_nested(ctx, groups, match.start(), match.end(), stack_depth)
         else:
             pos = match.start()
             last_group = min(first_group_index + len(groups), match.re.groups)
@@ -463,7 +644,7 @@ class ReSyntaxHighlighter(SyntaxHighlighter):
                 if isinstance(group, str):
                     self._append(ctx, group, start, end)
                 else:
-                    self._highlight_nested(ctx, group, start, end)
+                    self._highlight_nested(ctx, group, start, end, stack_depth)
                 pos = end
             self._append(ctx, None, pos, match.end())
 
@@ -473,11 +654,15 @@ class ReSyntaxHighlighter(SyntaxHighlighter):
         highlighter: SyntaxHighlighter,
         start: int,
         end: int,
+        stack_depth: int,
     ):
         if isinstance(highlighter, ReSyntaxHighlighter):
-            ctx.depth += 1
-            highlighter._highlight(ctx, start, end)
-            ctx.depth -= 1
+            if ctx.depth + stack_depth >= _MAX_DEPTH:
+                self._append(ctx, None, start, end)
+            else:
+                ctx.depth += stack_depth
+                highlighter._highlight(ctx, start, end)
+                ctx.depth -= stack_depth
         else:
             ctx.out.append_colorized_str(
                 highlighter.highlight(
