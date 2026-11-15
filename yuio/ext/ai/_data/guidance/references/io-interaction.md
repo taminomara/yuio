@@ -96,10 +96,11 @@ ask[T](msg: LiteralString, /, *args,
   Bare `ask(msg)` (no subscript) parses as `str`. Passing `parser=` explicitly
   bypasses the subscript hint entirely, so `ask(msg, parser=my_parser)` works
   without ever subscripting `ask`.
-- Type checkers (pyright and `ty`) infer `ask[T]`'s result for plain types,
-  enums, generic collections, and classes, but not for `Literal`, `Annotated`,
-  or union subscripts. Those still work at runtime; add a `# type: ignore` or
-  pass the parser via `parser=` (which type checkers do infer).
+- Type checkers (pyright, `ty`, pyrefly) infer `ask[T]`'s result. The
+  subscript takes any type expression: plain types, enums, generic
+  collections, classes, `Literal`, `Annotated`, unions, and aliases. pyrefly
+  doesn't infer a string subscript (`ask["Item"]`); subscript the class itself
+  or pass `parser=` (which type checkers also infer).
 - `default` is the value returned when the run is not interactive; the prompt
   offers it too. `default_interactive` overrides what the prompt offers and
   `enter` accepts. It is never used in a non-interactive run, so a call with
@@ -185,9 +186,7 @@ while ok is None:
 ```
 
 `default=True` matters here: without it a non-interactive run raises instead of
-proceeding. The `ask[bool | t.Literal["shell"]]` subscript above
-is a union, which type checkers don't infer — add a `# type: ignore` on that
-call (it works at runtime).
+proceeding.
 
 ## `edit` — round-trip text through `$EDITOR`
 

@@ -55,15 +55,6 @@ and run `poe lint` to replace:
   underlying `exec()` call instead of only its `stdout` bytes. Callers must
   unwrap `.stdout` themselves.
 
-- 💥 `yuio.io.ask[T](...)` is now inferred correctly by `ty` and mypy, as well as
-  pyright. It returns `T` under all three checkers for plain types, enums,
-  generic collections, and classes (previously every `ask[...]` call needed a
-  `# ty:ignore`). As a trade-off, an `ask[...]` whose subscript is a
-  `typing.Literal`, `typing.Annotated`, or a union no longer type-checks, though
-  it still works at runtime. Pass such a type via `parser=` or add a
-  `# type: ignore`. `yuio.io.ask` is now a callable instance rather than a
-  class.
-
 - 💥 `yuio.io.SuspendOutput` is a plain context manager, not a channel, and takes
   no arguments. It pauses only output to the terminal that tasks are drawn on:
   `yuio.io.stderr`, `yuio.io.stdout`, and anything printed to the wrapped
@@ -253,6 +244,12 @@ and run `poe lint` to replace:
   question in both the plain prompt and the widget. With details, the hint goes
   on its own line above the input line and the default sits on it.
 
+- ✨ `yuio.io.ask[T](...)` is inferred by pyright, ty, and pyrefly, and the
+  subscript takes any type expression, such as a `typing.Literal`, a
+  `typing.Annotated`, or a union. Previously ty needed a `# ty:ignore` on every
+  `ask[...]` call. pyrefly doesn't infer a string subscript such as
+  `ask["Item"]`.
+
 - ✨ A string subscript on `yuio.io.ask[...]` is resolved like an annotation, in
   the namespace where `ask[...]` is written.
 
@@ -338,6 +335,9 @@ and run `poe lint` to replace:
   (`type UserId = int`, `type Pair[A] = tuple[A, A]`), including type arguments,
   parameter defaults (PEP 696), and `TypeVarTuple`. A converter registered for
   the alias itself takes precedence.
+
+- ✨ Type checkers infer `yuio.parse.from_type_hint`'s result for any type
+  expression, such as `from_type_hint(int | None)`, not only for classes.
 
 - ✨ `yuio.parse.register_type_hint_conversion_for(ty, cb)` registers a converter
   that only sees `ty` and its parametrizations.
@@ -589,7 +589,6 @@ the changes that need more than a substitution.
 | changed | animated progress surviving redirection via `setup(term=)`                     | progress follows the default channel, with no opt-out                                                                                              |
 | changed | the child of `edit` / `shell` inheriting the parent's error stream             | the child receives the terminal on all three streams                                                                                               |
 | changed | `str()` on a lazily formatted value acquiring the output layer                 | it renders with no terminal capabilities and no wrapping; use `channel.make_repr_context().str(v)` to get a destination's                          |
-| changed | `ask[...]` subscripted with a `Literal`, an `Annotated`, or a union            | pass such a type via `parser=`, or add a `# type: ignore`                                                                                          |
 | changed | a channel subclass inheriting its destination                                  | a class deriving from `yuio.io.MessageChannelBase` directly passes its terminal to the base's constructor                                          |
 | changed | a channel subclass inheriting a `_print` that wrote through the output layer   | `yuio.io.MessageChannel` writes to its destination itself; a class deriving from `yuio.io.MessageChannelBase` implements `_print`                  |
 | changed | a subclass overriding `term` with a property of its own                        | `term` is a plain attribute the base assigns; a read-only property now fails at construction                                                       |

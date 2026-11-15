@@ -4292,7 +4292,7 @@ class TestAskTyping:
             import yuio
             import yuio.io
             import yuio.parse
-            from typing_extensions import assert_type, cast
+            from typing_extensions import Annotated, Literal, Optional, assert_type, cast
 
             class Beverage(enum.Enum):
                 COFFEE = 1
@@ -4341,6 +4341,16 @@ class TestAskTyping:
             # Forwarding wrapper: `M` falls back to `Never`, so this returns `int`.
             def forward(msg: str, default: int | yuio.Missing = yuio.MISSING) -> int:
                 return yuio.io.ask[int](msg, default=default)
+
+            # A subscript is a type argument, so any type expression works.
+            Alias = int | None
+            assert_type(yuio.io.ask[Literal["a", "b"]]("x"), Literal["a", "b"])
+            assert_type(yuio.io.ask[Annotated[int, "meta"]]("x"), int)
+            assert_type(yuio.io.ask[int | str]("x"), int | str)
+            assert_type(yuio.io.ask[Optional[int]]("x"), int | None)
+            assert_type(yuio.io.ask[Alias]("x"), int | None)
+            assert_type(yuio.io.ask[list[Literal["a"]]]("x"), list[Literal["a"]])
+            assert_type(yuio.io.ask[int | None]("x", default=None), int | None)
             """
         )
 
@@ -4349,41 +4359,14 @@ class TestAskTyping:
         [
             pytest.param(
                 """
-                import typing
                 import yuio.io
-                yuio.io.ask[typing.Literal["a", "b"]]("x")
+                yuio.io.ask["int"]("x")
                 """,
                 {
-                    "pyright": [(3, "reportArgumentType")],
-                    "ty": [(3, "invalid-argument-type")],
-                    # pyrefly accepts a bare `Literal` subscript.
+                    # pyrefly doesn't read a string as a type argument here.
+                    "pyrefly": [(2, "not-a-type")],
                 },
-                id="literal",
-            ),
-            pytest.param(
-                """
-                import typing
-                import yuio.io
-                yuio.io.ask[typing.Annotated[int, "meta"]]("x")
-                """,
-                {
-                    "pyright": [(3, "reportArgumentType")],
-                    "ty": [(3, "invalid-argument-type")],
-                    "pyrefly": [(3, "bad-index")],
-                },
-                id="annotated",
-            ),
-            pytest.param(
-                """
-                import yuio.io
-                yuio.io.ask[int | str]("x")
-                """,
-                {
-                    "pyright": [(2, "reportArgumentType")],
-                    "ty": [(2, "invalid-argument-type")],
-                    # pyrefly accepts a bare union subscript.
-                },
-                id="union",
+                id="string",
             ),
             pytest.param(
                 """
@@ -4401,11 +4384,8 @@ class TestAskTyping:
         ],
     )
     def test_ask_non_inferring_forms(self, assert_types, code, expect) -> None:
-        # Documented breaking change: these subscript/parser forms are type
-        # errors (they still work at runtime). The exact (line, code) per checker
-        # is pinned so a test can't pass on an unrelated error masking the
-        # expected one; pyrefly accepts bare `Literal`/union subscripts, so it's
-        # omitted for those.
+        # The exact (line, code) per checker is pinned so a test can't pass on
+        # an unrelated error masking the expected one.
         assert_types(code, expect=expect)
 
 

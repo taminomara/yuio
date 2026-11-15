@@ -6296,11 +6296,11 @@ _FROM_TYPE_HINT_DEPTH: _FromTypeHintDepth = _FromTypeHintDepth()
 
 
 @_t.overload
-def from_type_hint(ty: type[T], /) -> Parser[T]: ...
+def from_type_hint(ty: _t.TypeForm[T], /) -> Parser[T]: ...
 @_t.overload
 def from_type_hint(ty: object, /) -> Parser[object]: ...
 def from_type_hint(ty: _t.Any, /) -> Parser[object]:
-    """from_type_hint(ty: type[T], /) -> Parser[T]
+    """from_type_hint(ty: typing.TypeForm[T], /) -> Parser[T]
 
     Create parser from a type hint.
 

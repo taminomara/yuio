@@ -48,15 +48,13 @@ token: yuio.secret.SecretString = yuio.config.field(
 )
 ```
 
-`ask`'s subscript form `ask[T](...)` is inferred by both pyright and Astral `ty`
-for plain types, enums, generic collections, and classes like `SecretString`, so
-assigning an `ask[SecretString]` result into a config field needs no ignore:
+`ask`'s subscript form `ask[T](...)` is inferred by pyright, Astral `ty`, and
+pyrefly, so assigning an `ask[SecretString]` result into a config field needs no
+ignore:
 
 ```python
 cfg.token = yuio.io.ask[yuio.secret.SecretString]("Enter API token")
 ```
-
-(io-interaction.md covers which `ask[...]` subscripts type checkers don't infer.)
 
 Idiom for an env-sourced secret field: `default=None` (so it's optional),
 `default_desc` to replace the printed `None` default, and `usage=True` so

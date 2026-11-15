@@ -191,12 +191,6 @@ and it also can convert enumerator names to dash case:
                 ]
             ]("Which beverage would you like?")
 
-        .. note::
-
-            Type checkers don't infer ``ask[Annotated[...]]``; use the *Parsers*
-            form when you type-check your code. The bracket form still works at
-            runtime.
-
 
 Literal parser
 --------------
@@ -226,13 +220,6 @@ When making a separate enum is not practical, you can use :class:`yuio.parse.Lit
             yuio.io.ask[Literal["coffee", "tea", "soda", "water"]](
                 "Which beverage would you like?"
             )
-
-        .. note::
-
-            Type checkers infer ``ask[T]`` for plain types, enums, and
-            collections, but not for :obj:`~typing.Literal`,
-            :obj:`~typing.Annotated`, or unions. The bracket form still works at
-            runtime; add ``# type: ignore``, or pass ``parser=``.
 
 
 JSON parser
