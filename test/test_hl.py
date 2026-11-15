@@ -10,6 +10,29 @@ def serialize_colorized_string(code: str, s: yuio.string.ColorizedString):
     return f"{code}\n\n----------\n\n{result}\n"
 
 
+def labeled(
+    result: yuio.string.ColorizedString, labels: dict[str, Color]
+) -> list[tuple[str | None, str]]:
+    """
+    Text runs of `result` keyed by the label whose color they have; `None` for any
+    other color. Adjacent runs with the same label are merged.
+
+    """
+
+    names = {str(color): label for label, color in labels.items()}
+    runs: list[tuple[str | None, str]] = []
+    label = None
+    for part in result:
+        if isinstance(part, Color):
+            label = names.get(str(part))
+        elif isinstance(part, str) and part:
+            if runs and runs[-1][0] == label:
+                runs[-1] = (label, runs[-1][1] + part)
+            else:
+                runs.append((label, part))
+    return runs
+
+
 @pytest.fixture(autouse=True)
 def setup_hl_colors(theme):
     """Setup theme colors for syntax highlighting tests."""
@@ -859,6 +882,62 @@ AssertionError"""
         highlighter, syntax = yuio.hl.get_highlighter("traceback")
         result = highlighter.highlight(tb, theme=theme, syntax=syntax)
         file_regression.check(serialize_colorized_string(tb, result), encoding="utf-8")
+
+
+class _Recorder(yuio.hl.SyntaxHighlighter):
+    def __init__(self):
+        self.seen: list[str] = []
+
+    def highlight(self, code, /, *, theme, syntax, default_color=None):
+        self.seen.append(code)
+        return yuio.string.ColorizedString(code)
+
+
+class TestHighlightEngine:
+    LABELS = {"x": Color.FORE_GREEN, "outer": Color.FORE_RED}
+
+    @pytest.fixture(autouse=True)
+    def setup_labels(self, theme):
+        for label, color in self.LABELS.items():
+            theme.set_color(f"hl/{label}:test", color)
+
+    def test_group_highlighter_sees_left_context(self, theme):
+        inner = yuio.hl.ReSyntaxHighlighter([(r"(?<=\[)x", "x")])
+        outer = yuio.hl.ReSyntaxHighlighter([(r"(\[)(.*?)(\])", (None, inner, None))])
+        result = outer.highlight("[x x]", theme=theme, syntax="test")
+        assert labeled(result, self.LABELS) == [
+            (None, "["),
+            ("x", "x"),
+            (None, " x]"),
+        ]
+
+    def test_group_highlighter_does_not_inherit_base_color(self, theme):
+        inner = yuio.hl.ReSyntaxHighlighter([(r"x", "x")])
+        outer = yuio.hl.ReSyntaxHighlighter(
+            [(r"(\()(.*?)(\))", (None, inner, None))], base_color="outer"
+        )
+        result = outer.highlight("a(x y)b", theme=theme, syntax="test")
+        assert labeled(result, self.LABELS) == [
+            ("outer", "a("),
+            ("x", "x"),
+            (None, " y"),
+            ("outer", ")b"),
+        ]
+
+    def test_group_highlighter_caret_needs_line_start(self, theme):
+        inner = yuio.hl.ReSyntaxHighlighter([(r"^x", "x")])
+        outer = yuio.hl.ReSyntaxHighlighter([(r"(\()(.*?)(\))", (None, inner, None))])
+        result = outer.highlight("a(x)", theme=theme, syntax="test")
+        assert labeled(result, self.LABELS) == [(None, "a(x)")]
+
+    def test_non_re_highlighter_on_group_gets_substring(self, theme):
+        recorder = _Recorder()
+        outer = yuio.hl.ReSyntaxHighlighter(
+            [(r"(\()(.*?)(\))", (None, recorder, None))]
+        )
+        result = outer.highlight("a(xy)b", theme=theme, syntax="test")
+        assert recorder.seen == ["xy"]
+        assert str(result) == "a(xy)b"
 
 
 class TestReSyntaxHighlighter:

@@ -156,6 +156,7 @@ And we've passed token names and highlighters for each of these groups:
 from __future__ import annotations
 
 import abc
+import dataclasses
 import functools
 import re
 import warnings
@@ -319,6 +320,30 @@ See :class:`ReSyntaxHighlighter`.
 """
 
 
+@dataclasses.dataclass(eq=False)
+class _HighlightContext:
+    code: str
+    theme: yuio.theme.Theme
+    syntax: str
+    root_color: yuio.color.Color
+    out: yuio.string.ColorizedString
+    depth: int = 0
+    _colors: dict[tuple[str | None, str | None], yuio.color.Color] = dataclasses.field(
+        default_factory=dict, init=False, repr=False
+    )
+
+    def color(self, base: str | None, token: str | None) -> yuio.color.Color:
+        key = (base, token)
+        if (color := self._colors.get(key)) is None:
+            color = self.root_color
+            if base:
+                color = color | self.theme.get_color(f"hl/{base}:{self.syntax}")
+            if token:
+                color = color | self.theme.get_color(f"hl/{token}:{self.syntax}")
+            self._colors[key] = color
+        return color
+
+
 class ReSyntaxHighlighter(SyntaxHighlighter):
     """
     A highlighter implementation that uses regular expressions to tokenize source code.
@@ -349,8 +374,12 @@ class ReSyntaxHighlighter(SyntaxHighlighter):
 
             Token names will be converted to colors by looking up
             :color-path:`hl/{token}:{syntax}` in a :class:`~yuio.theme.Theme`.
+            A highlighter given for a capturing group searches the whole code within
+            the group's bounds: lookbehind sees text before the group, ``^`` matches
+            only at line starts, and ``$`` matches at the group's end.
     :param base_color:
-        color that will be added to the entire code regardless of tokens
+        color that will be added to the tokens of this highlighter and to the text
+        between them. It does not apply to highlighters given for capturing groups.
 
     """
 
@@ -386,93 +415,78 @@ class ReSyntaxHighlighter(SyntaxHighlighter):
         syntax: str,
         default_color: yuio.color.Color | str | None = None,
     ) -> yuio.string.ColorizedString:
-        default_color = self._get_default_color(theme, default_color, syntax)
-        if self._base_color:
-            default_color = default_color | theme.get_color(
-                f"hl/{self._base_color}:{syntax}"
-            )
+        ctx = _HighlightContext(
+            code,
+            theme,
+            syntax,
+            self._get_default_color(theme, default_color, syntax),
+            yuio.string.ColorizedString(),
+        )
+        self._highlight(ctx, 0, len(code))
+        return ctx.out
 
-        res = yuio.string.ColorizedString()
+    def _highlight(self, ctx: _HighlightContext, pos: int, endpos: int):
         pattern, all_groups = self._tokenizer_data
-        pos = 0
-        for match in pattern.finditer(code):
-            start, end = match.span()
-            if pos < start:
-                res.append_color(default_color)
-                res.append_str(code[pos:start])
+        for match in pattern.finditer(ctx.code, pos, endpos):
+            self._append(ctx, None, pos, match.start())
             assert match.lastgroup
             first_group_index, groups = all_groups[match.lastgroup]
-            self._process_groups(
-                syntax, theme, default_color, res, match, first_group_index, groups
-            )
-            pos = end
-        if pos < len(code):
-            res.append_color(default_color)
-            res.append_str(code[pos:])
+            self._process_groups(ctx, match, first_group_index, groups)
+            pos = match.end()
+        self._append(ctx, None, pos, endpos)
 
-        return res
+    def _append(self, ctx: _HighlightContext, token: str | None, start: int, end: int):
+        if start < end:
+            ctx.out.append_color(ctx.color(self._base_color, token))
+            ctx.out.append_str(ctx.code[start:end])
 
     def _process_groups(
         self,
-        syntax: str,
-        theme: yuio.theme.Theme,
-        default_color: yuio.color.Color,
-        res: yuio.string.ColorizedString,
+        ctx: _HighlightContext,
         match: _tx.StrReMatch,
         first_group_index: int,
         groups: TokenHighlight,
     ):
-        if not groups:
-            res.append_color(default_color)
-            res.append_str(match.group())
-        elif isinstance(groups, str):
-            res.append_color(default_color | theme.get_color(f"hl/{groups}:{syntax}"))
-            res.append_str(match.group())
+        if groups is None or isinstance(groups, str):
+            self._append(ctx, groups, match.start(), match.end())
         elif isinstance(groups, SyntaxHighlighter):
-            res.append_colorized_str(
-                groups.highlight(
-                    match.group(),
-                    theme=theme,
-                    syntax=syntax,
-                    default_color=default_color,
-                )
-            )
+            self._highlight_nested(ctx, groups, match.start(), match.end())
         else:
             pos = match.start()
-            code = match.string
-            for i, text in enumerate(match.groups()):
-                if not text or i < first_group_index:
-                    continue
-                elif i - first_group_index >= len(groups):
-                    break
+            last_group = min(first_group_index + len(groups), match.re.groups)
+            for i in range(first_group_index, last_group):
                 group = groups[i - first_group_index]
-                if not group:
+                start, end = match.span(i + 1)
+                if not group or start == end or start < pos:
                     continue
-                start = match.start(i + 1)
-                end = match.end(i + 1)
-                if start < pos:
-                    continue
-                elif start > pos:
-                    res.append_color(default_color)
-                    res.append_str(code[pos:start])
+                self._append(ctx, None, pos, start)
                 if isinstance(group, str):
-                    res.append_color(
-                        default_color | theme.get_color(f"hl/{group}:{syntax}")
-                    )
-                    res.append_str(code[start:end])
-                elif isinstance(group, SyntaxHighlighter):
-                    res.append_colorized_str(
-                        group.highlight(
-                            code[start:end],
-                            theme=theme,
-                            syntax=syntax,
-                            default_color=default_color,
-                        )
-                    )
+                    self._append(ctx, group, start, end)
+                else:
+                    self._highlight_nested(ctx, group, start, end)
                 pos = end
-            if pos < match.end():
-                res.append_color(default_color)
-                res.append_str(code[pos : match.end()])
+            self._append(ctx, None, pos, match.end())
+
+    def _highlight_nested(
+        self,
+        ctx: _HighlightContext,
+        highlighter: SyntaxHighlighter,
+        start: int,
+        end: int,
+    ):
+        if isinstance(highlighter, ReSyntaxHighlighter):
+            ctx.depth += 1
+            highlighter._highlight(ctx, start, end)
+            ctx.depth -= 1
+        else:
+            ctx.out.append_colorized_str(
+                highlighter.highlight(
+                    ctx.code[start:end],
+                    theme=ctx.theme,
+                    syntax=ctx.syntax,
+                    default_color=ctx.root_color,
+                )
+            )
 
 
 _PY_STRING_ESCAPES = ReSyntaxHighlighter(

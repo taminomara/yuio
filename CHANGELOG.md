@@ -232,6 +232,11 @@ and run `poe lint` to replace:
   regular file. Use the new `ExistingDir` and `ExistingFile` to require an
   existing one, as `GitRepo` now does.
 
+- 💥 A highlighter that `yuio.hl.ReSyntaxHighlighter` applies to a capturing
+  group now searches the whole code within the group's bounds: lookbehind sees
+  text before the group, and `^` matches only at line starts. The outer
+  highlighter's `base_color` no longer applies inside it.
+
 - ✨ Every surface asks a `yuio.desc` node instead of checking its type, so a
   node of your own takes part everywhere: `Desc.element()` names what one
   argument of a many-valued option takes, `Desc.listing(ctx)` renders the values
