@@ -410,6 +410,10 @@ and run `poe lint` to replace:
   when `COLORTERM` was dropped, as `xterm-kitty` and `xterm-ghostty` already
   did.
 
+- 🐛 The Python highlighter colors a triple-quoted string that spans several
+  lines, such as a docstring, as one string. Before, it stopped at the end of
+  the first line, and a backslash line continuation broke the string.
+
 - 🐛 A plain prompt wraps its question with the `question` decoration and a
   matching continuation indent, measures the hint against the last line of a
   multiline question, writes the listing while output is suspended, and

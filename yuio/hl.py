@@ -739,11 +739,11 @@ _PY_RULES: list[Rule | TokenDescription] = [
         push=lambda prefix, quote: _py_fstring(quote, "r" in prefix.lower()),
     ),
     (
-        r'([rfut]*)(""")((?:\\.|[^\\]|\n)*?)(?:(""")|($))',
+        r'([rfut]*)(""")((?:\\[\s\S]|[^\\])*?)(?:(""")|(\Z))',
         ("str/prefix", "str", _PY_STRING_ESCAPES, "str", "error"),
     ),
     (
-        r"([rfut]*)(''')((?:\\.|[^\\]|\n)*?)(?:(''')|($))",
+        r"([rfut]*)(''')((?:\\[\s\S]|[^\\])*?)(?:(''')|(\Z))",
         ("str/prefix", "str", _PY_STRING_ESCAPES, "str", "error"),
     ),
     (

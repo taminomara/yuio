@@ -1,0 +1,7 @@
+"""unterminated
+x = 1
+
+----------
+
+<Color fore=<GREEN>>"""unterminated
+x = 1

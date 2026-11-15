@@ -1,0 +1,15 @@
+def f():
+    """Doc.
+
+    More.
+    """
+    return 1
+
+----------
+
+<Color fore=<RED>>def<Color> f<Color fore=<WHITE>>()<Color>:
+    <Color fore=<GREEN>>"""Doc.
+
+    More.
+    """<Color>
+    <Color fore=<RED>>return<Color> <Color fore=<YELLOW>>1

@@ -1,0 +1,7 @@
+"""first \
+second"""
+
+----------
+
+<Color fore=<GREEN>>"""first <Color fore=<BLUE>>\
+<Color fore=<GREEN>>second"""
