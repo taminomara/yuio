@@ -39,8 +39,8 @@ dev = [
 ]
 test = [
     "jsonschema==4.26.0",
-    "pyright==1.1.410",
-    "pyrefly==1.2.0",
+    "pyright==1.1.414",
+    "pyrefly==1.4.1",
     "pytest-cov==7.1.0",
     "pytest-regressions==2.11.0",
     "pytest==9.2.0",
@@ -50,7 +50,7 @@ test = [
     { include-group = "type" },
 ]
 # tox's type-runtime env: ty with the runtime deps alone.
-type = ["ty==0.0.23"]
+type = ["ty==0.0.104"]
 doc = [
     "furo==2025.12.19",
     "sphinx_design==0.7.0",
@@ -133,7 +133,7 @@ exclude = [
 # covariant `Self` returns from str/parser wrappers, deprecated re-exports,
 # ignores other checkers need, and `str` shadowed by a same-named method/attr
 # in annotations (see `ReprContext.str`). Anything else is silenced inline.
-invalid-method-override = "ignore"
+incompatible-method-override = "ignore"
 deprecated = "ignore"
 unused-type-ignore-comment = "ignore"
 invalid-type-form = "ignore"

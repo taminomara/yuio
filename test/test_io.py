@@ -4435,7 +4435,7 @@ class TestModuleChannelTyping:
             """,
             expect={
                 "pyright": [(3, "reportAttributeAccessIssue")],
-                "ty": [(3, "unresolved-attribute")],
+                "ty": [(3, "missing-attribute")],
                 "pyrefly": [(3, "missing-attribute")],
             },
         )

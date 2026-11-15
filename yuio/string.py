@@ -497,7 +497,7 @@ def repr_from_rich(cls: type[RichReprProtocolT], /) -> type[RichReprProtocolT]:
 
     """
 
-    cls.__repr__ = _repr_from_rich_impl
+    cls.__repr__ = _repr_from_rich_impl  # ty: ignore[invalid-assignment]
     return cls
 
 

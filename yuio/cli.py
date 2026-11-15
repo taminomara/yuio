@@ -555,7 +555,7 @@ class ArgumentError(yuio.PrettyException, ValueError):
 
             colorable = yuio.string.Stack(
                 yuio.string.WithBaseColor(
-                    yuio.string.Format("".join(msg), *args),  # pyrefly: ignore[no-matching-overload]
+                    yuio.string.Format("".join(msg), *args),  # pyrefly: ignore[no-matching-overload]  # ty: ignore[no-matching-overload]
                     base_color="msg/text:failure",
                 ),
                 yuio.string.Indent(colorable),
@@ -3472,53 +3472,54 @@ class _CliFormatter(yuio.doc.Formatter):  # type: ignore
 
         in_opt_short_group = False
         for flag_or_group in flags_and_groups:
-            match flag_or_group:
-                case (group, flags):
-                    res.append_color(self.base_color)
-                    res.append_str(" ")
-                    res.append_color(self.punct_color)
-                    res.append_str("(" if group.required else "[")
-                    sep = False
-                    for flag in flags:
-                        if sep:
-                            res.append_str("|")
-                        usage, _ = flag.format_usage(self.ctx)
-                        res.append_colorized_str(usage.with_base_color(self.base_color))
-                        sep = True
-                    res.append_str(")" if group.required else "]")
-                case flag:
-                    usage, can_group = flag.format_usage(self.ctx)
-                    if not flag.primary_short_flag or flag.nargs != 0 or flag.required:
-                        can_group = False
+            if isinstance(flag_or_group, tuple):
+                group, flags = flag_or_group
+                res.append_color(self.base_color)
+                res.append_str(" ")
+                res.append_color(self.punct_color)
+                res.append_str("(" if group.required else "[")
+                sep = False
+                for flag in flags:
+                    if sep:
+                        res.append_str("|")
+                    usage, _ = flag.format_usage(self.ctx)
+                    res.append_colorized_str(usage.with_base_color(self.base_color))
+                    sep = True
+                res.append_str(")" if group.required else "]")
+            else:
+                flag = flag_or_group
+                usage, can_group = flag.format_usage(self.ctx)
+                if not flag.primary_short_flag or flag.nargs != 0 or flag.required:
+                    can_group = False
 
-                    if can_group:
-                        if not in_opt_short_group:
-                            res.append_color(self.base_color)
-                            res.append_str(" ")
-                            res.append_color(self.punct_color)
-                            res.append_str("[")
-                            res.append_color(self.flag_color)
-                            res.append_str("-")
-                            in_opt_short_group = True
-                        letter = (flag.primary_short_flag or "")[1:]
-                        res.append_str(letter)
-                        continue
-
-                    if in_opt_short_group:
-                        res.append_color(self.punct_color)
-                        res.append_str("]")
-                        in_opt_short_group = False
-
-                    res.append_color(self.base_color)
-                    res.append_str(" ")
-
-                    if not flag.required:
+                if can_group:
+                    if not in_opt_short_group:
+                        res.append_color(self.base_color)
+                        res.append_str(" ")
                         res.append_color(self.punct_color)
                         res.append_str("[")
-                    res.append_colorized_str(usage.with_base_color(self.base_color))
-                    if not flag.required:
-                        res.append_color(self.punct_color)
-                        res.append_str("]")
+                        res.append_color(self.flag_color)
+                        res.append_str("-")
+                        in_opt_short_group = True
+                    letter = (flag.primary_short_flag or "")[1:]
+                    res.append_str(letter)
+                    continue
+
+                if in_opt_short_group:
+                    res.append_color(self.punct_color)
+                    res.append_str("]")
+                    in_opt_short_group = False
+
+                res.append_color(self.base_color)
+                res.append_str(" ")
+
+                if not flag.required:
+                    res.append_color(self.punct_color)
+                    res.append_str("[")
+                res.append_colorized_str(usage.with_base_color(self.base_color))
+                if not flag.required:
+                    res.append_color(self.punct_color)
+                    res.append_str("]")
 
         if in_opt_short_group:
             res.append_color(self.punct_color)

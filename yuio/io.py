@@ -4603,7 +4603,7 @@ class LogTask(Task):
 
     """
 
-    _widget_class: _ClassVar[type[yuio.widget.LogTask]] = yuio.widget.LogTask  # type: ignore[assignment]
+    _widget_class: _ClassVar[type[yuio.widget.LogTask]] = yuio.widget.LogTask  # type: ignore[assignment]  # ty: ignore[incompatible-mutable-override]
     """
     Class of the widget that will be used to draw this task, can be overridden
     in subclasses.
@@ -5617,6 +5617,12 @@ class _YuioOutputWrapper(_t.TextIO):  # pragma: no cover
 
     def readlines(self, hint: int = -1) -> list[str]:
         return self._wrapped.readlines(hint)
+
+    def __iter__(self) -> _t.Iterator[str]:
+        return iter(self._wrapped)
+
+    def __next__(self) -> str:
+        return next(self._wrapped)
 
     def seek(self, offset: int, whence: int = 0) -> int:
         return self._wrapped.seek(offset, whence)

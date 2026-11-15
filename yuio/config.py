@@ -1319,7 +1319,7 @@ class Config:
                 env = f"{prefix}{field.env}"
 
             if field.is_subconfig:
-                fields[name] = field.ty.load_from_env(prefix=env)  # ty: ignore[unresolved-attribute]
+                fields[name] = field.ty.load_from_env(prefix=env)  # ty: ignore[missing-attribute]
             elif env in os.environ:
                 assert field.parser is not None
                 try:
@@ -1717,15 +1717,15 @@ class Config:
             key = field.config_key
             if key in value:
                 if field.is_subconfig:
-                    fields[name] = field.ty.__load_from_parsed_file(  # ty: ignore[unresolved-attribute]
-                        ctx.descend(value[key], key),  # ty: ignore[invalid-argument-type]
+                    fields[name] = field.ty.__load_from_parsed_file(  # ty: ignore[missing-attribute]
+                        ctx.descend(value[key], key),
                         ignore_unknown_fields,
                         field_prefix=key + ".",
                     )
                 else:
                     assert field.parser is not None
                     fields[name] = field.parser.parse_config_with_ctx(
-                        ctx.descend(value[key], key)  # ty: ignore[invalid-argument-type]
+                        ctx.descend(value[key], key)
                     )
 
         return cls(**fields)
@@ -1905,7 +1905,7 @@ class Config:
         for field in cls.__get_fields().values():
             key = field.config_key
             if field.is_subconfig:
-                properties[key] = field.ty.to_json_schema(ctx)  # ty: ignore[unresolved-attribute]
+                properties[key] = field.ty.to_json_schema(ctx)  # ty: ignore[missing-attribute]
             else:
                 assert field.parser
                 field_schema = field.parser.to_json_schema(ctx)
@@ -2681,7 +2681,7 @@ class ConfigParser(
                 raise yuio.parse.ParsingError.type_mismatch(
                     key, str, ctx=ctx.descend(value, key)
                 )
-        return self._inner._Config__load_from_parsed_file(ctx)  # pyright: ignore[reportAttributeAccessIssue]  # ty: ignore[unresolved-attribute]
+        return self._inner._Config__load_from_parsed_file(ctx)  # pyright: ignore[reportAttributeAccessIssue]  # ty: ignore[missing-attribute]
 
     def to_json_schema(
         self, ctx: yuio.json_schema.JsonSchemaContext, /

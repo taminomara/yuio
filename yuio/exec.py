@@ -532,7 +532,7 @@ def _process_io_selectors(
             return
         if process.text_mode:  # type: ignore
             decoded = (
-                chunk.decode(fh.encoding, fh.errors)  # type: ignore[attr-defined]
+                chunk.decode(fh.encoding, fh.errors)  # type: ignore[attr-defined]  # ty: ignore[missing-attribute]
                 .replace("\r\n", "\n")
                 .replace("\r", "\n")
             )

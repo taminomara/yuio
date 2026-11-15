@@ -877,7 +877,7 @@ class Meta(JsonSchemaType):
     """
 
     @property
-    def precedence(self):  # pyright: ignore[reportIncompatibleVariableOverride]
+    def precedence(self):  # pyright: ignore[reportIncompatibleVariableOverride]  # ty: ignore[incompatible-property-override]
         return 3 if self.title else self.item.precedence
 
     def render(self) -> dict[str, JsonValue]:

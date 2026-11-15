@@ -873,7 +873,7 @@ class PartialParser(abc.ABC):
 
         """
 
-        return _copy(self)  # pyright: ignore[reportReturnType]  # ty: ignore[invalid-return-type] # pyrefly: ignore[bad-return]
+        return _copy(self)  # pyright: ignore[reportReturnType]  # ty: ignore[invalid-explicit-return] # pyrefly: ignore[bad-return]
 
 
 class Parser(PartialParser, _t.Generic[T_co]):
@@ -1411,7 +1411,7 @@ class ValueParser(Parser[T], PartialParser, _t.Generic[T]):
                     "    field: typing.Annotated[pathlib.Path, Path(extensions=[...])]\n"
                     "                                          ^^^^^^^^^^^^^^^^^^^^^^"
                 )
-        return super().wrap(parser)  # pyright: ignore[reportReturnType]  # pyrefly: ignore[bad-return]
+        return super().wrap(parser)  # pyright: ignore[reportReturnType]  # ty: ignore[invalid-explicit-return] # pyrefly: ignore[bad-return]
 
     def parse_many_with_ctx(self, ctxs: _t.Sequence[StrParsingContext], /) -> T:
         raise RuntimeError("unable to parse multiple values")
@@ -1591,7 +1591,7 @@ class MappingParser(WrappingParser[T, Parser[U]], _t.Generic[T, U]):
 
     def wrap(self, parser: Parser[_t.Any]) -> Parser[_t.Any]:
         result = super().wrap(parser)
-        result._inner = parser  # pyright: ignore[reportAttributeAccessIssue]  # pyrefly: ignore[missing-attribute]
+        result._inner = parser  # pyright: ignore[reportAttributeAccessIssue]  # ty: ignore[missing-attribute] # pyrefly: ignore[missing-attribute]
         return result
 
     def supports_parse_many(self) -> bool:
@@ -1618,7 +1618,7 @@ class MappingParser(WrappingParser[T, Parser[U]], _t.Generic[T, U]):
         return f"{self.__class__.__name__}({self._inner_raw!r})"
 
     @property
-    def __wrapped_parser__(self):  # pyright: ignore[reportIncompatibleVariableOverride]
+    def __wrapped_parser__(self):  # pyright: ignore[reportIncompatibleVariableOverride]  # ty: ignore[incompatible-property-override]
         return self._inner_raw
 
 
@@ -1793,7 +1793,7 @@ def Lower(*args) -> _t.Any:
 
     """
 
-    return Map(*args, str.lower)  # pyright: ignore[reportCallIssue]  # ty: ignore[no-matching-overload] # pyrefly: ignore[no-matching-overload]
+    return Map(*args, str.lower)  # pyright: ignore[reportCallIssue] # pyrefly: ignore[no-matching-overload]
 
 
 @_t.overload
@@ -1810,7 +1810,7 @@ def Upper(*args) -> _t.Any:
 
     """
 
-    return Map(*args, str.upper)  # pyright: ignore[reportCallIssue]  # ty: ignore[no-matching-overload] # pyrefly: ignore[no-matching-overload]
+    return Map(*args, str.upper)  # pyright: ignore[reportCallIssue] # pyrefly: ignore[no-matching-overload]
 
 
 @_t.overload
@@ -1827,7 +1827,7 @@ def CaseFold(*args) -> _t.Any:
 
     """
 
-    return Map(*args, str.casefold)  # pyright: ignore[reportCallIssue]  # ty: ignore[no-matching-overload] # pyrefly: ignore[no-matching-overload]
+    return Map(*args, str.casefold)  # pyright: ignore[reportCallIssue] # pyrefly: ignore[no-matching-overload]
 
 
 @_t.overload
@@ -1844,7 +1844,7 @@ def Strip(*args) -> _t.Any:
 
     """
 
-    return Map(*args, str.strip)  # pyright: ignore[reportCallIssue]  # ty: ignore[no-matching-overload] # pyrefly: ignore[no-matching-overload]
+    return Map(*args, str.strip)  # pyright: ignore[reportCallIssue] # pyrefly: ignore[no-matching-overload]
 
 
 @_t.overload
@@ -2867,7 +2867,7 @@ class Fraction(ValueParser[fractions.Fraction]):
             and all(isinstance(v, (float, int)) for v in value)
         ):
             try:
-                return fractions.Fraction(*value)  # ty: ignore[no-matching-overload]
+                return fractions.Fraction(*value)
             except (ValueError, TypeError):
                 raise ParsingError(
                     "Can't parse `%s/%s` as `fraction`",
@@ -4192,13 +4192,13 @@ class Dict(CollectionParser[dict[K, V], tuple[K, V]], _t.Generic[K, V]):
 
     def wrap(self, parser: Parser[_t.Any]) -> _t.Self:
         result = super().wrap(parser)
-        result._inner._delimiter = self._pair_delimiter  # pyright: ignore[reportAttributeAccessIssue]  # pyrefly: ignore[missing-attribute]
+        result._inner._delimiter = self._pair_delimiter  # pyright: ignore[reportAttributeAccessIssue]  # ty: ignore[missing-attribute] # pyrefly: ignore[missing-attribute]
         return result
 
     @staticmethod
     def __config_type_iter(x) -> _t.Iterator[tuple[K, V]]:
         if isinstance(x, dict):
-            return iter(x.items())  # ty: ignore[invalid-return-type]
+            return iter(x.items())
         else:
             return iter(x)
 
