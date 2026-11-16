@@ -960,9 +960,22 @@ _SH_EXPANSIONS: list[Rule | TokenDescription] = [
     _SH_BACKTICK_START,
 ]
 
-_SH_VARIABLE: TokenDescription = (
-    r"\$(?:\w+|\{[^}\n]*\}|[@*#?$!0-9-])",
-    "str/esc",
+_SH_VARIABLES: list[Rule | TokenDescription] = [
+    Rule(
+        r"\$\{",
+        "str/esc",
+        push=lambda: _SH_PARAMETER,
+    ),
+    (
+        r"\$(?:\w+|[@*#?$!0-9-])",
+        "str/esc",
+    ),
+]
+
+_SH_ARITH_COMMAND = Rule(
+    r"(?<![^\s;&|])\(\(",
+    "kwd",
+    push=lambda: _SH_ARITH,
 )
 
 _SH_RULES: list[Rule | TokenDescription] = [
@@ -990,6 +1003,7 @@ _SH_RULES: list[Rule | TokenDescription] = [
         ("punct", "prog"),
     ),
     *_SH_EXPANSIONS,
+    _SH_ARITH_COMMAND,
     (
         r"\|\|?|&&",
         "kwd",
@@ -1034,10 +1048,20 @@ _SH_DQ = ReSyntaxHighlighter(
     [
         (r'\\[\\"$`\n]', "str/esc"),
         *_SH_EXPANSIONS,
-        _SH_VARIABLE,
+        *_SH_VARIABLES,
         Rule(r'"', "str", pop=1),
     ],
     base_color="str",
+)
+
+_SH_PARAMETER = ReSyntaxHighlighter(
+    [
+        Rule(r"\}", "str/esc", pop=1),
+        Rule(r"(?=\n)", pop=1),
+        *_SH_EXPANSIONS,
+        *_SH_VARIABLES,
+    ],
+    base_color="str/esc",
 )
 
 # Arithmetic has no strings, comments or redirections, so `<<` here is a shift.
@@ -1060,6 +1084,7 @@ _SH_ARITH_PAREN = ReSyntaxHighlighter(
 _SH_SUBST = ReSyntaxHighlighter(
     [
         Rule(r"\)", "kwd", pop=1),
+        _SH_ARITH_COMMAND,
         Rule(r"\(", "punct", push=lambda: _SH_PAREN),
         *_SH_RULES,
     ]
@@ -1068,6 +1093,7 @@ _SH_SUBST = ReSyntaxHighlighter(
 _SH_PAREN = ReSyntaxHighlighter(
     [
         Rule(r"\)", "punct", pop=1),
+        _SH_ARITH_COMMAND,
         Rule(r"\(", "punct", push=lambda: _SH_PAREN),
         *_SH_RULES,
     ]
@@ -1100,7 +1126,7 @@ def _sh_heredoc_body(delim: str, strip_tabs: bool, expand: bool) -> ReSyntaxHigh
         Rule(rf"^{indent}{re.escape(delim)}(?=\r?$)", "kwd", pop=1),
     ]
     if expand:
-        rules.extend([*_SH_EXPANSIONS, _SH_VARIABLE])
+        rules.extend([*_SH_EXPANSIONS, *_SH_VARIABLES])
     return ReSyntaxHighlighter(rules, base_color="str")
 
 
@@ -1224,9 +1250,12 @@ _YAML_FLOW_SCALAR_END = r"(?=[ \t]*\r?$|[ \t]+\#|[ \t]*[,\[\]{}])"
 
 
 def _yaml_plain(flow_indicators: str) -> str:
+    # The scalar ends on a non-space character, so spaces after it are matched
+    # only by the pattern that follows; otherwise long runs of spaces backtrack.
     return (
         rf"(?:[^\s\#'\"\[\]{{}},&*!|>%@`?:-]|[?:-](?=[^\s{flow_indicators}]))"
-        rf"(?:[^\n:\#{flow_indicators}]|:(?=[^\s{flow_indicators}])|(?<=\S)\#)*?"
+        rf"(?:[ \t]*(?:[^\s:\#{flow_indicators}]|:(?=[^\s{flow_indicators}])"
+        r"|(?<=\S)\#))*?"
     )
 
 
@@ -1284,7 +1313,7 @@ def _yaml_node_patterns(plain: str, end: str) -> list[TokenDescription]:
             "anchor",
         ),
         (
-            r'(")((?:\\[\s\S]|[^\\"])*)(")',
+            r'(")((?:\\[\s\S]|[^\\"])*)(?:(")|\Z)',
             ("str", _YAML_DQ_STRING_ESCAPES, "str"),
         ),
         (
@@ -1484,19 +1513,19 @@ register_highlighter(
                 (None, "punct", _TOML_KEY_HIGHLIGHTER, "punct"),
             ),
             (
-                rf"(?<![\w.-])({_TOML_KEY})([ \t]*)(=)",
+                rf"(?<![^\s{{,])({_TOML_KEY})([ \t]*)(=)",
                 (_TOML_KEY_HIGHLIGHTER, None, "punct"),
             ),
             (
-                r'(""")((?:\\[\s\S]|[^\\])*?)(""")',
+                r'(""")((?:\\[\s\S]|[^\\])*?)(?:(""")|\Z)',
                 ("str", _TOML_STRING_ESCAPES, "str"),
             ),
             (
-                r"'''[\s\S]*?'''",
+                r"'''[\s\S]*?(?:'''|\Z)",
                 "str",
             ),
             (
-                r'(")((?:\\.|[^\\"\n])*)(")',
+                r'(")((?:\\.|\\$|[^\\"\n])*)(?:(")|$)',
                 ("str", _TOML_STRING_ESCAPES, "str"),
             ),
             (

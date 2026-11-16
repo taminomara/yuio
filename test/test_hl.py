@@ -1,3 +1,5 @@
+import time
+
 import pytest
 
 import yuio.hl
@@ -518,6 +520,7 @@ class TestBashHighlighter:
             pytest.param("x=$(( a<<2 ))\necho hi", id="arithmetic_shift"),
             pytest.param("x=$(( a << b ))\necho hi", id="arithmetic_shift_variable"),
             pytest.param("(( x << 4 ))\necho hi", id="arithmetic_command"),
+            pytest.param("(( x = a << b ))\necho hi", id="arithmetic_command_variable"),
         ],
     )
     def test_heredocs(self, theme, code, file_regression):
@@ -1273,6 +1276,27 @@ class TestHighlightStack:
         tuples = yuio.hl.ReSyntaxHighlighter([(r"x", "a")])
         rules = yuio.hl.ReSyntaxHighlighter([yuio.hl.Rule(r"x", "a")])
         assert self.run(tuples, "xyx", theme) == self.run(rules, "xyx", theme)
+
+
+class TestAdversarialInput:
+    # Each input takes seconds when a rule rescans the rest of the code
+    # from every opening quote or brace, and milliseconds when it doesn't.
+    @pytest.mark.parametrize(
+        ("syntax", "code"),
+        [
+            pytest.param("yaml", ']\\"\n' * 6_000, id="yaml_unclosed_quotes"),
+            pytest.param("yaml", "a" + " " * 24_000 + "b", id="yaml_long_spaces"),
+            pytest.param("toml", '\\"""\n' * 8_000, id="toml_unclosed_multiline"),
+            pytest.param("toml", '\\"' * 10_000, id="toml_unclosed_basic"),
+            pytest.param("bash", '"' + "${" * 32_000, id="bash_unclosed_parameter"),
+        ],
+    )
+    def test_highlighting_is_linear(self, theme, syntax, code):
+        highlighter, name = yuio.hl.get_highlighter(syntax)
+        start = time.perf_counter()
+        result = highlighter.highlight(code, theme=theme, syntax=name)
+        assert time.perf_counter() - start < 1
+        assert str(result) == code
 
 
 class TestReSyntaxHighlighter:

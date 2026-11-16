@@ -237,8 +237,8 @@ line = highlighter.highlight(code, theme=theme, syntax=canonical_syntax)
 entries (first name in the list is canonical, used to look up
 `msg/text:code/{syntax}`). **Registered syntaxes: `text`/`plain`, `py`/`py3`/
 `python`/`python3`/`repr`, `sh`/`bash`/`console`, `sh-usage`/`bash-usage`,
-`diff`, `json`, and the `tb`/`traceback`/`py-tb`/... traceback family — there
-is no SQL highlighter.** A non-empty unknown syntax name emits a `YuioWarning`
+`diff`, `json`, `yaml`/`yml`, `toml`, and the `tb`/`traceback`/`py-tb`/...
+traceback family — there is no SQL highlighter.** A non-empty unknown syntax name emits a `YuioWarning`
 and falls back to a no-op highlighter (it renders unhighlighted, doesn't raise);
 an empty syntax name falls back silently.
 

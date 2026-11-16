@@ -3,5 +3,5 @@ echo hi
 
 ----------
 
-<Color fore=<WHITE>>((<Color> x <Color fore=<RED>><<<Color> 4 <Color fore=<WHITE>>))<Color>
+<Color fore=<RED>>((<Color> x << 4 <Color fore=<RED>>))<Color>
 <Color fore=<CYAN>>echo<Color> hi
