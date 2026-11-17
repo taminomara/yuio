@@ -6286,14 +6286,14 @@ _FROM_TYPE_HINT_DELIM_SUGGESTIONS: list[str | None] = [
 ]
 
 
-class _FromTypeHintDepth(threading.local):
+class _FromTypeHintState(threading.local):
     def __init__(self):
         self.depth: int = 0
         self.uses_delim = False
         self.hints: list[_t.Any] = []
 
 
-_FROM_TYPE_HINT_DEPTH: _FromTypeHintDepth = _FromTypeHintDepth()
+_FROM_TYPE_HINT_STATE: _FromTypeHintState = _FromTypeHintState()
 
 
 @_t.overload
@@ -6324,7 +6324,7 @@ def from_type_hint(ty: _t.Any, /) -> Parser[object]:
     """
 
     # Parsers are built eagerly, so a hint that reaches itself never ends.
-    hints = _FROM_TYPE_HINT_DEPTH.hints
+    hints = _FROM_TYPE_HINT_STATE.hints
     if ty in hints:
         raise TypeError(f"recursive type {_tx.type_repr(ty)} is not supported")
     hints.append(ty)
@@ -6351,16 +6351,16 @@ def _from_type_hint(ty: _t.Any, /) -> Parser[object]:
         return p
 
     for cb, uses_delim in reversed(_FROM_TYPE_HINT_CALLBACKS):
-        prev_uses_delim = _FROM_TYPE_HINT_DEPTH.uses_delim
-        _FROM_TYPE_HINT_DEPTH.uses_delim = uses_delim
-        _FROM_TYPE_HINT_DEPTH.depth += uses_delim
+        prev_uses_delim = _FROM_TYPE_HINT_STATE.uses_delim
+        _FROM_TYPE_HINT_STATE.uses_delim = uses_delim
+        _FROM_TYPE_HINT_STATE.depth += uses_delim
         try:
             p = cb(ty, origin, args)
             if p is not None:
                 return p
         finally:
-            _FROM_TYPE_HINT_DEPTH.uses_delim = prev_uses_delim
-            _FROM_TYPE_HINT_DEPTH.depth -= uses_delim
+            _FROM_TYPE_HINT_STATE.uses_delim = prev_uses_delim
+            _FROM_TYPE_HINT_STATE.depth -= uses_delim
 
     # An alias with no converter of its own falls back to what it names.
     # The subscripted form goes first: before 3.12 it is a `GenericAlias` that
@@ -6601,13 +6601,13 @@ def suggest_delim_for_type_hint_conversion() -> str | None:
 
     """
 
-    if not _FROM_TYPE_HINT_DEPTH.uses_delim:
+    if not _FROM_TYPE_HINT_STATE.uses_delim:
         raise RuntimeError(
             "looking up delimiters is not available in this callback; did you forget"
             " to pass `uses_delim=True` when registering this callback?"
         )
 
-    depth = _FROM_TYPE_HINT_DEPTH.depth - 1
+    depth = _FROM_TYPE_HINT_STATE.depth - 1
     if depth < len(_FROM_TYPE_HINT_DELIM_SUGGESTIONS):
         return _FROM_TYPE_HINT_DELIM_SUGGESTIONS[depth]
     else:
