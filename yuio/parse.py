@@ -442,7 +442,7 @@ parsers from type hints:
 For a converter that handles a single type, :func:`register_type_hint_conversion_for`
 does the matching:
 
-.. autofunction:: register_type_hint_conversion_for
+.. autofunction:: register_type_hint_conversion_for(ty: Any, cb: Cb) -> Cb
 
 When implementing a callback, you might need to specify a delimiter
 for a collection parser. Use :func:`suggest_delim_for_type_hint_conversion`:
@@ -6467,13 +6467,30 @@ def register_type_hint_conversion(
     return registrar(cb) if cb is not None else registrar
 
 
+@_t.overload
 def register_type_hint_conversion_for(
     ty: _t.Any,
     cb: _FromTypeHintCallback,
     /,
     *,
     uses_delim: bool = False,
-) -> _FromTypeHintCallback:
+) -> _FromTypeHintCallback: ...
+@_t.overload
+def register_type_hint_conversion_for(
+    ty: _t.Any,
+    /,
+    *,
+    uses_delim: bool = False,
+) -> _t.Callable[[_FromTypeHintCallback], _FromTypeHintCallback]: ...
+def register_type_hint_conversion_for(
+    ty: _t.Any,
+    cb: _FromTypeHintCallback | None = None,
+    /,
+    *,
+    uses_delim: bool = False,
+) -> (
+    _FromTypeHintCallback | _t.Callable[[_FromTypeHintCallback], _FromTypeHintCallback]
+):
     """
     Register a converter for a single type.
 
@@ -6484,6 +6501,8 @@ def register_type_hint_conversion_for(
 
     Like any converter, it takes precedence over those registered before it,
     so it can replace the parser Yuio builds for `ty` out of the box.
+
+    This function can be used as a decorator.
 
     :param ty:
         type or type alias to convert.
@@ -6505,9 +6524,9 @@ def register_type_hint_conversion_for(
 
         .. code-block:: python
 
-            register_type_hint_conversion_for(
-                MyType, lambda ty, origin, args: MyTypeParser()
-            )
+            @register_type_hint_conversion_for(MyType)
+            def my_type_conversion(ty, origin, args):
+                return MyTypeParser()
 
         ::
 
@@ -6520,13 +6539,16 @@ def register_type_hint_conversion_for(
 
     """
 
-    def converter(hint: _t.Any, origin: _t.Any, args: tuple[_t.Any, ...]):
-        if hint is ty or origin is ty:
-            return cb(hint, origin, args)
-        return None
+    def registrar(cb: _FromTypeHintCallback, /) -> _FromTypeHintCallback:
+        def converter(hint: _t.Any, origin: _t.Any, args: tuple[_t.Any, ...]):
+            if hint is ty or origin is ty:
+                return cb(hint, origin, args)
+            return None
 
-    register_type_hint_conversion(converter, uses_delim=uses_delim)
-    return cb
+        register_type_hint_conversion(converter, uses_delim=uses_delim)
+        return cb
+
+    return registrar(cb) if cb is not None else registrar
 
 
 def suggest_delim_for_type_hint_conversion() -> str | None:

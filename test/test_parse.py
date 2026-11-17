@@ -4291,6 +4291,18 @@ class TestRegisterTypeHintConversionFor:
         yuio.parse.register_type_hint_conversion_for(Foo, lambda *_: marker)
         assert yuio.parse.from_type_hint(Foo) is marker
 
+    def test_it_decorates_the_callback_and_returns_it(self):
+        class Foo: ...
+
+        marker = yuio.parse.Str()
+
+        @yuio.parse.register_type_hint_conversion_for(Foo)
+        def cb(ty, origin, args):
+            return marker
+
+        assert yuio.parse.from_type_hint(Foo) is marker
+        assert cb(Foo, None, ()) is marker
+
 
 class TestRecursiveTypeHint:
     @pytest.mark.skipif(

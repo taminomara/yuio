@@ -372,7 +372,7 @@ and run `poe lint` to replace:
   expression, such as `from_type_hint(int | None)`, not only for classes.
 
 - ✨ `yuio.parse.register_type_hint_conversion_for(ty, cb)` registers a converter
-  that only sees `ty` and its parametrizations.
+  that only sees `ty` and its parametrizations. It works as a decorator too.
 
 - ✨ `yuio.config.field(config_key=...)` stores a field under a different key in
   config files, for keys that aren't valid Python names such as `if`.
