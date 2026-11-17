@@ -90,14 +90,16 @@ def _materialize(stable: pathlib.Path) -> None:
         raise CannotPrepareGuidance(
             "Could not prepare the yuio AI guidance cache: %s", e
         ) from e
+    extracted = False
     try:
         yuio._pkg_data.extract_tree(_GUIDANCE_ROOT, tmp)
+        extracted = True
         os.replace(tmp, stable)
     except (OSError, ValueError, zipfile.BadZipFile) as e:
         shutil.rmtree(tmp, ignore_errors=True)
-        # A tree already at `stable` came from a concurrent or an earlier call;
-        # the caller verifies its index.
-        if not stable.exists():
+        # A publish lost to a concurrent call leaves that call's tree at
+        # `stable`; the caller verifies its index.
+        if not (extracted and stable.exists()):
             raise CannotPrepareGuidance(
                 "Could not materialize the yuio AI guidance: %s", e
             ) from e

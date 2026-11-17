@@ -158,6 +158,25 @@ class TestResolveGuidance:
         assert result == stable / "index.md"
         assert result.read_text() == "# index from race winner\n"
 
+    def test_a_failed_extraction_onto_a_damaged_cache_reports_the_cause(
+        self, tmp_path, monkeypatch
+    ):
+        _wheel_bundle(tmp_path, monkeypatch, members={"index.md": b"# index\n"})
+        cache = tmp_path / "cache"
+        monkeypatch.setattr(_resolve, "_cache_root", lambda: cache)
+        # A leftover tree without an index at the cache path.
+        (cache / _resolve._safe_version(yuio.__version__)).mkdir(parents=True)
+
+        def failing_extract(rel, dest):
+            raise OSError("disk full")
+
+        monkeypatch.setattr(yuio._pkg_data, "extract_tree", failing_extract)
+
+        with pytest.raises(_resolve.CannotPrepareGuidance) as exc:
+            _resolve.resolve_guidance()
+
+        assert isinstance(exc.value.__cause__, OSError)
+
     def test_materialized_wheel_bundle_without_index_raises_unavailable(
         self, tmp_path, monkeypatch
     ):
