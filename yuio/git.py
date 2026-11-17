@@ -1459,18 +1459,14 @@ class RemoteParser(_RefParserImpl[Remote]):
         return RefCompleter(None, {RefCompleterMode.REMOTE})
 
 
-yuio.parse.register_type_hint_conversion(
-    lambda ty, origin, args: RefParser() if ty is Ref else None
+yuio.parse.register_type_hint_conversion_for(Ref, lambda ty, origin, args: RefParser())
+
+yuio.parse.register_type_hint_conversion_for(Tag, lambda ty, origin, args: TagParser())
+
+yuio.parse.register_type_hint_conversion_for(
+    Branch, lambda ty, origin, args: BranchParser()
 )
 
-yuio.parse.register_type_hint_conversion(
-    lambda ty, origin, args: TagParser() if ty is Tag else None
-)
-
-yuio.parse.register_type_hint_conversion(
-    lambda ty, origin, args: BranchParser() if ty is Branch else None
-)
-
-yuio.parse.register_type_hint_conversion(
-    lambda ty, origin, args: RemoteParser() if ty is Remote else None
+yuio.parse.register_type_hint_conversion_for(
+    Remote, lambda ty, origin, args: RemoteParser()
 )

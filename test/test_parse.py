@@ -4095,6 +4095,29 @@ def test_the_input_widget_help_holds_the_description_node():
     assert widget.help_data.groups["Input Format"] == [([], node)]
 
 
+class TestTypeArguments:
+    @pytest.mark.parametrize(
+        ("hint", "message"),
+        [
+            (list, r"^list requires 1 type argument, got 0$"),
+            (list[int, str], r"^list requires 1 type argument, got 2$"),
+            (set, r"^set requires 1 type argument, got 0$"),
+            (frozenset, r"^frozenset requires 1 type argument, got 0$"),
+            (dict[str], r"^dict requires 2 type arguments, got 1$"),
+            (tuple, r"^tuple requires type arguments$"),
+            (_t.Literal, r"^typing.Literal requires arguments$"),
+        ],
+    )
+    def test_a_generic_with_the_wrong_number_of_arguments_says_so(
+        self, hint: object, message: str
+    ):
+        with pytest.raises(TypeError, match=message):
+            yuio.parse.from_type_hint(hint)
+
+    def test_an_empty_tuple_is_still_a_tuple(self):
+        assert isinstance(yuio.parse.from_type_hint(tuple[()]), yuio.parse.Tuple)
+
+
 class TestTypeAliasType:
     def test_a_plain_alias_converts_to_its_value(self):
         alias = _t.TypeAliasType("Count", int)

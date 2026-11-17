@@ -6614,109 +6614,104 @@ def suggest_delim_for_type_hint_conversion() -> str | None:
         return None
 
 
-register_type_hint_conversion(lambda ty, origin, args: Str() if ty is str else None)
-register_type_hint_conversion(lambda ty, origin, args: Int() if ty is int else None)
-register_type_hint_conversion(lambda ty, origin, args: Float() if ty is float else None)
-register_type_hint_conversion(lambda ty, origin, args: Bool() if ty is bool else None)
+def _check_type_args(ty, args, n, /):
+    if len(args) != n:
+        name = _tx.type_repr(_t.get_origin(ty) or ty)
+        raise TypeError(
+            f"{name} requires {n} type argument{'s' if n != 1 else ''}, got {len(args)}"
+        )
+
+
+register_type_hint_conversion_for(str, lambda ty, origin, args: Str())
+register_type_hint_conversion_for(int, lambda ty, origin, args: Int())
+register_type_hint_conversion_for(float, lambda ty, origin, args: Float())
+register_type_hint_conversion_for(bool, lambda ty, origin, args: Bool())
 register_type_hint_conversion(
     lambda ty, origin, args: (
         Enum(ty) if isinstance(ty, type) and issubclass(ty, enum.Enum) else None
     )
 )
-register_type_hint_conversion(
-    lambda ty, origin, args: Decimal() if ty is decimal.Decimal else None
+register_type_hint_conversion_for(decimal.Decimal, lambda ty, origin, args: Decimal())
+register_type_hint_conversion_for(
+    fractions.Fraction, lambda ty, origin, args: Fraction()
 )
-register_type_hint_conversion(
-    lambda ty, origin, args: Fraction() if ty is fractions.Fraction else None
+register_type_hint_conversion_for(pathlib.Path, lambda ty, origin, args: Path())
+register_type_hint_conversion_for(
+    yuio.json_schema.JsonValue, lambda ty, origin, args: Json()
 )
-register_type_hint_conversion(
-    lambda ty, origin, args: (
-        List(
-            from_type_hint(args[0]), delimiter=suggest_delim_for_type_hint_conversion()
-        )
-        if origin is list
-        else None
-    ),
-    uses_delim=True,
+register_type_hint_conversion_for(
+    datetime.datetime, lambda ty, origin, args: DateTime()
 )
-register_type_hint_conversion(
-    lambda ty, origin, args: (
-        Set(from_type_hint(args[0]), delimiter=suggest_delim_for_type_hint_conversion())
-        if origin is set
-        else None
-    ),
-    uses_delim=True,
+register_type_hint_conversion_for(datetime.date, lambda ty, origin, args: Date())
+register_type_hint_conversion_for(datetime.time, lambda ty, origin, args: Time())
+register_type_hint_conversion_for(
+    datetime.timedelta, lambda ty, origin, args: TimeDelta()
 )
-register_type_hint_conversion(
-    lambda ty, origin, args: (
-        FrozenSet(
-            from_type_hint(args[0]), delimiter=suggest_delim_for_type_hint_conversion()
-        )
-        if origin is frozenset
-        else None
-    ),
-    uses_delim=True,
-)
-register_type_hint_conversion(
-    lambda ty, origin, args: (
-        Dict(
-            from_type_hint(args[0]),
-            from_type_hint(args[1]),
-            delimiter=suggest_delim_for_type_hint_conversion(),
-        )
-        if origin is dict
-        else None
-    ),
-    uses_delim=True,
-)
-register_type_hint_conversion(
-    lambda ty, origin, args: (
-        Tuple(
-            *[from_type_hint(arg) for arg in args],
-            delimiter=suggest_delim_for_type_hint_conversion(),
-        )
-        if origin is tuple and ... not in args
-        else None
-    ),
-    uses_delim=True,
-)
-register_type_hint_conversion(
-    lambda ty, origin, args: Path() if ty is pathlib.Path else None
-)
-register_type_hint_conversion(
-    lambda ty, origin, args: Json() if ty is yuio.json_schema.JsonValue else None
-)
-register_type_hint_conversion(
-    lambda ty, origin, args: DateTime() if ty is datetime.datetime else None
-)
-register_type_hint_conversion(
-    lambda ty, origin, args: Date() if ty is datetime.date else None
-)
-register_type_hint_conversion(
-    lambda ty, origin, args: Time() if ty is datetime.time else None
-)
-register_type_hint_conversion(
-    lambda ty, origin, args: TimeDelta() if ty is datetime.timedelta else None
-)
-register_type_hint_conversion(
-    lambda ty, origin, args: (
-        Literal(*_t.cast(tuple[_t.Any, ...], args)) if origin is _t.Literal else None
+
+
+@register_type_hint_conversion_for(list, uses_delim=True)
+def __list(ty, origin, args):
+    _check_type_args(ty, args, 1)
+    return List(
+        from_type_hint(args[0]), delimiter=suggest_delim_for_type_hint_conversion()
     )
-)
 
 
-@register_type_hint_conversion
+@register_type_hint_conversion_for(set, uses_delim=True)
+def __set(ty, origin, args):
+    _check_type_args(ty, args, 1)
+    return Set(
+        from_type_hint(args[0]), delimiter=suggest_delim_for_type_hint_conversion()
+    )
+
+
+@register_type_hint_conversion_for(frozenset, uses_delim=True)
+def __frozenset(ty, origin, args):
+    _check_type_args(ty, args, 1)
+    return FrozenSet(
+        from_type_hint(args[0]), delimiter=suggest_delim_for_type_hint_conversion()
+    )
+
+
+@register_type_hint_conversion_for(dict, uses_delim=True)
+def __dict(ty, origin, args):
+    _check_type_args(ty, args, 2)
+    return Dict(
+        from_type_hint(args[0]),
+        from_type_hint(args[1]),
+        delimiter=suggest_delim_for_type_hint_conversion(),
+    )
+
+
+@register_type_hint_conversion_for(tuple, uses_delim=True)
+def __tuple(ty, origin, args):
+    if ty is tuple:
+        raise TypeError("tuple requires type arguments")
+    if ... in args:
+        return None
+    return Tuple(
+        *[from_type_hint(arg) for arg in args],
+        delimiter=suggest_delim_for_type_hint_conversion(),
+    )
+
+
+@register_type_hint_conversion_for(_t.Literal)
+def __literal(ty, origin, args):
+    if ty is _t.Literal:
+        raise TypeError(f"{_tx.type_repr(ty)} requires arguments")
+    return Literal(*_t.cast(tuple[_t.Any, ...], args))
+
+
+@register_type_hint_conversion_for(SecretValue)
 def __secret(ty, origin, args):
     if ty is SecretValue:
         raise TypeError("yuio.secret.SecretValue requires type arguments")
-    if origin is SecretValue:
-        if len(args) == 1:
-            return Secret(from_type_hint(args[0]))
-        else:  # pragma: no cover
-            raise TypeError(
-                f"yuio.secret.SecretValue requires 1 type argument, got {len(args)}"
-            )
-    return None
+    if len(args) == 1:
+        return Secret(from_type_hint(args[0]))
+    else:  # pragma: no cover
+        raise TypeError(
+            f"yuio.secret.SecretValue requires 1 type argument, got {len(args)}"
+        )
 
 
 def _is_optional_parser(parser: Parser[_t.Any] | None, /) -> bool:

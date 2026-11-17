@@ -378,6 +378,11 @@ and run `poe lint` to replace:
   config files, for keys that aren't valid Python names such as `if`.
   Environment variables and CLI flags keep using the field name.
 
+- 🔧 `yuio.parse.from_type_hint` reports a generic with the wrong number of type
+  arguments, such as `list` or `list[int, str]`, as
+  `list requires 1 type argument, got 2` instead of `unsupported type` or an
+  `IndexError`.
+
 - 🔧 A list bound to a fixed length, such as
   `LenBound(List(Int()), lower_inclusive=3, upper_inclusive=3)`, shows
   `<int> <int> <int>` in help instead of three copies of `<int>[ ...]`.
