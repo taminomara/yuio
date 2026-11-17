@@ -4261,15 +4261,25 @@ class TestRegisterTypeHintConversionFor:
         assert isinstance(yuio.parse.from_type_hint(int), yuio.parse.Int)
 
 
-class TestRecursiveTypeAlias:
+class TestRecursiveTypeHint:
     @pytest.mark.skipif(
         sys.version_info < (3, 12), reason="the type statement needs 3.12"
     )
     def test_a_self_referencing_alias_names_itself_in_the_error(self):
         ns: dict[str, object] = {}
         exec("type Json = dict[str, Json] | list[Json] | str", ns)  # noqa: S102
-        with pytest.raises(TypeError, match=r"recursive type alias Json"):
+        with pytest.raises(TypeError, match=r"recursive type Json is not supported"):
             yuio.parse.from_type_hint(ns["Json"])
+
+    @pytest.mark.skipif(
+        sys.version_info < (3, 12), reason="the type statement needs 3.12"
+    )
+    def test_a_parametrized_alias_reaching_itself_names_the_parametrization(self):
+        ns: dict[str, object] = {}
+        exec("type Nested[T] = list[Nested[T]] | T", ns)  # noqa: S102
+        nested = _t.cast(_t.Any, ns["Nested"])
+        with pytest.raises(TypeError, match=r"recursive type Nested\[int\]"):
+            yuio.parse.from_type_hint(nested[int])
 
     def test_an_undeclared_type_variable_is_reported_as_unsupported(self):
         T = _t.TypeVar("T")

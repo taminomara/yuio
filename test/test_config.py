@@ -1327,7 +1327,16 @@ class TestOr:
         assert b.x == 5
 
 
+class _Node(yuio.config.Config):
+    children: "list[_Node]" = []
+
+
 class TestConfigParser:
+    def test_a_config_whose_field_names_itself_converts(self):
+        parser = yuio.parse.from_type_hint(_Node)
+        node = parser.parse_config({"children": [{"children": []}]})
+        assert len(node.children) == 1
+
     class SubConfig(yuio.config.Config):
         a: str
         b: int = 10

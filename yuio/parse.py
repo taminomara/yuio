@@ -6290,7 +6290,7 @@ class _FromTypeHintDepth(threading.local):
     def __init__(self):
         self.depth: int = 0
         self.uses_delim = False
-        self.aliases: list[_t.Any] = []
+        self.hints: list[_t.Any] = []
 
 
 _FROM_TYPE_HINT_DEPTH: _FromTypeHintDepth = _FromTypeHintDepth()
@@ -6323,7 +6323,15 @@ def from_type_hint(ty: _t.Any, /) -> Parser[object]:
 
     """
 
-    result = _from_type_hint(ty)
+    # Parsers are built eagerly, so a hint that reaches itself never ends.
+    hints = _FROM_TYPE_HINT_DEPTH.hints
+    if ty in hints:
+        raise TypeError(f"recursive type {_tx.type_repr(ty)} is not supported")
+    hints.append(ty)
+    try:
+        result = _from_type_hint(ty)
+    finally:
+        hints.pop()
     setattr(result, "_Parser__typehint", ty)  # noqa: B010
     return result
 
@@ -6358,9 +6366,9 @@ def _from_type_hint(ty: _t.Any, /) -> Parser[object]:
     # The subscripted form goes first: before 3.12 it is a `GenericAlias` that
     # answers `isinstance` and `__value__` for the alias it wraps.
     if _tx.is_type_alias(origin):
-        return _from_type_alias(origin, args)
+        return from_type_hint(_tx.substitute_type_alias(origin, args))
     if _tx.is_type_alias(ty):
-        return _from_type_alias(ty, ())
+        return from_type_hint(_tx.substitute_type_alias(ty, ()))
 
     if _tx.is_union(origin):
         if is_optional := (type(None) in args):
@@ -6375,18 +6383,6 @@ def _from_type_hint(ty: _t.Any, /) -> Parser[object]:
         return p
     else:
         raise TypeError(f"unsupported type {_tx.type_repr(ty)}")
-
-
-def _from_type_alias(alias: _t.Any, args: tuple[_t.Any, ...], /) -> Parser[object]:
-    # Parsers are built eagerly, so an alias that reaches itself never ends.
-    aliases = _FROM_TYPE_HINT_DEPTH.aliases
-    if alias in aliases:
-        raise TypeError(f"recursive type alias {alias.__name__} is not supported")
-    aliases.append(alias)
-    try:
-        return from_type_hint(_tx.substitute_type_alias(alias, args))
-    finally:
-        aliases.pop()
 
 
 @_t.overload
