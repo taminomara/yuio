@@ -244,6 +244,15 @@ These are not necessarily bad things, but current API is a bit confusing.
 
 Also, config validation needs to be able to access parsing/error context.
 
+A type alias is another route into the same class of issue. With `type Sub = SubConfig`
+and a field `sub: Sub`, the field is a leaf: `_update_defaults` strips `Annotated` but never
+resolves aliases before the `is_subconfig` check (`yuio/config.py:521`), so the parser becomes
+`ConfigParser(Sub)`. Loading from a file works, the CLI gets one `--sub` option taking a JSON
+string, and `copy`/`update` treat it as a plain value. Before alias support landed, the same
+declaration failed at class creation with `unsupported type`, so the shape change is now silent.
+Whatever semantics the union case settles on should apply here too, and resolving aliases before
+the check is the obvious first step.
+
 ### FEATURE-A13: allow customising keys which contain fields when reading a config from a file
 
 E.g.:

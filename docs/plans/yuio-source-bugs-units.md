@@ -141,8 +141,8 @@ Change: remove `_InteractiveOption`, the prescan branch, constants, and reserved
 Size: medium.
 
 #### U-14 — Nested configs inside unions, optionals, and collections
-Items: BUG-A12 (config).
-Change: decide the semantics for `Config` values that are not directly a field's type (`yuio/config.py:524`): deep-copy them in `__copy__` (`:1432`) and merge compatible `Config` instances in `update` (`:1256-1264`), with an explicit call on `list[Sub]` (a test at `test/test_config.py:978-986` asserts shallow sharing for `list[int]`). Add `ConfigParser.describe()` so help and union errors stop printing `<config-parser>`, and extend its docstring (`:2594-2601`) to cover `Sub | None`. Give `_post_validate` an optional context argument (`:1837-1849`). Structured parsing on CLI/env instead of a JSON string is a separate design question.
+Items: BUG-A12 (config), including its type-alias route (`type Sub = SubConfig` used as a field type is a leaf field today).
+Change: decide the semantics for `Config` values that are not directly a field's type (`yuio/config.py:524`); resolve type aliases before the nested-config check so an alias of a `Config` is not silently a JSON leaf: deep-copy them in `__copy__` (`:1432`) and merge compatible `Config` instances in `update` (`:1256-1264`), with an explicit call on `list[Sub]` (a test at `test/test_config.py:978-986` asserts shallow sharing for `list[int]`). Add `ConfigParser.describe()` so help and union errors stop printing `<config-parser>`, and extend its docstring (`:2594-2601`) to cover `Sub | None`. Give `_post_validate` an optional context argument (`:1837-1849`). Structured parsing on CLI/env instead of a JSON string is a separate design question.
 Size: medium.
 
 #### U-15 — Move the JSON theme loader out of `yuio.theme`
@@ -196,6 +196,9 @@ Size: large.
 Items: BUG-10.
 Scope: store substitution definitions at `yuio/rst.py:632`, apply references at `:1618`, register inline internal targets. Or leave as the documented limitation at `:60-61`.
 Size: medium.
+
+#### U-25 — error messages for confits that can hold secrets should not leak those secrets
+Scope: either disable error messages per-config, or detect secret items automatically by traveling parsers.
 
 ## Closed without work
 
