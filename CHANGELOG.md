@@ -232,6 +232,8 @@ and run `poe lint` to replace:
   regular file. Use the new `ExistingDir` and `ExistingFile` to require an
   existing one, as `GitRepo` now does.
 
+- 💥 Yuio requires `typing-extensions` 4.16 or newer.
+
 - 💥 `yuio.hl.ReSyntaxHighlighter` highlights a capturing group with one of its
   own states, `yuio.hl.Nested("name")`, instead of another highlighter. The
   state searches the whole code within the group's bounds: lookbehind sees text
@@ -635,6 +637,7 @@ the changes that need more than a substitution.
 | changed | `yuio.exec.exec` returning the subprocess's stdout                             | it returns a `yuio.exec.ExecResult`; read `result.stdout`; see below                                                                               |
 | changed | `yuio.git.Repo.git` returning stdout as `bytes`                                | it returns `yuio.exec.ExecResult[bytes]`; read `result.stdout`; see below                                                                          |
 | changed | `yuio.parse.Union.options()` returning the values it could enumerate           | `None`, unless every parser in the union can enumerate its own                                                                                     |
+| changed | `yuio.parse.Dir` / `yuio.parse.File` requiring the path to exist               | they accept a path that doesn't exist yet; `yuio.parse.ExistingDir` / `ExistingFile` require one, as `GitRepo` does                                |
 | changed | `ReSyntaxHighlighter` rules passing another highlighter for a match or group   | `yuio.hl.Nested("name")`, naming a state of the same highlighter that holds the other highlighter's rules                                          |
 
 **A message's destination comes from its channel, not from the call.**
