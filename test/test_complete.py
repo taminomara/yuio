@@ -598,3 +598,21 @@ class TestZshScript:
         assert (zhome / ".zprofile").read_text() == (
             f"\nfpath=({data_home / 'zsh/site-functions'} $fpath)\n"
         )
+
+
+class TestWriteScript:
+    def test_a_failed_write_leaves_no_executable_script_behind(
+        self, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        def failing_write(self: pathlib.Path, *args, **kwargs):
+            raise OSError("disk full")
+
+        monkeypatch.setattr(pathlib.Path, "write_text", failing_write)
+        path = tmp_path / "_prog"
+
+        with pytest.raises(OSError):
+            yuio.complete._write_script(
+                path, "complete.zsh", "prog", "prog", tmp_path / "compdata"
+            )
+
+        assert not path.exists()
