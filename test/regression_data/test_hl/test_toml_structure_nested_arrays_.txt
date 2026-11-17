@@ -1,0 +1,13 @@
+m = [
+  [1],
+  [2]
+]
+[table]
+
+----------
+
+<Color fore=<MAGENTA>>m<Color> <Color fore=<WHITE>>=<Color> <Color fore=<WHITE>>[<Color>
+  <Color fore=<WHITE>>[<Color fore=<YELLOW>>1<Color fore=<WHITE>>],<Color>
+  <Color fore=<WHITE>>[<Color fore=<YELLOW>>2<Color fore=<WHITE>>]<Color>
+<Color fore=<WHITE>>]<Color>
+<Color fore=<WHITE>>[<Color fore=<MAGENTA>>table<Color fore=<WHITE>>]

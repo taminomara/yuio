@@ -1,0 +1,5 @@
+cat <<EOF
+
+----------
+
+<Color fore=<CYAN>>cat<Color> <Color fore=<RED>><<EOF

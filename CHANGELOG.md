@@ -232,10 +232,11 @@ and run `poe lint` to replace:
   regular file. Use the new `ExistingDir` and `ExistingFile` to require an
   existing one, as `GitRepo` now does.
 
-- 💥 A highlighter that `yuio.hl.ReSyntaxHighlighter` applies to a capturing
-  group now searches the whole code within the group's bounds: lookbehind sees
-  text before the group, and `^` matches only at line starts. The outer
-  highlighter's `base_color` no longer applies inside it.
+- 💥 `yuio.hl.ReSyntaxHighlighter` highlights a capturing group with one of its
+  own states, `yuio.hl.Nested("name")`, instead of another highlighter. The
+  state searches the whole code within the group's bounds: lookbehind sees text
+  before the group, and `^` matches only at line starts. The outer state's
+  `base_color` doesn't apply inside it.
 
 - ✨ Every surface asks a `yuio.desc` node instead of checking its type, so a
   node of your own takes part everywhere: `Desc.element()` names what one
@@ -320,11 +321,12 @@ and run `poe lint` to replace:
   or the `:` in `<int>:<str>`. Placeholders like `<int>` stay `hl/metavar`, and
   the notation around them stays `hl/punct`.
 
-- ✨ Added `yuio.hl.Rule`. A rule of a `yuio.hl.ReSyntaxHighlighter` can push
-  another highlighter, which handles the code until one of its rules pops it.
-  This lets highlighters follow nesting, code inside strings, and delimiters
-  captured earlier. `push` can be a function that builds the highlighter from
-  the rule's capturing groups.
+- ✨ `yuio.hl.ReSyntaxHighlighter` takes a dict of named states: lists of rules,
+  or `yuio.hl.State` with a `base_color` of its own. A `yuio.hl.Rule` can push a
+  state, which handles the code until one of its rules pops it, so highlighters
+  can follow nesting and code inside strings. `yuio.hl.Include` adds another
+  state's rules. A rule can use its named groups in backreferences, for example
+  to find the line that ends a heredoc.
 
 - ✨ The Bash highlighter follows `$(…)`, backticks and `$variables` inside
   double-quoted strings, and highlights heredocs.
@@ -413,6 +415,10 @@ and run `poe lint` to replace:
 - 🐛 The Python highlighter colors a triple-quoted string that spans several
   lines, such as a docstring, as one string. Before, it stopped at the end of
   the first line, and a backslash line continuation broke the string.
+
+- 🐛 The Bash highlighter starts a comment only at a `#` that begins a word.
+  Before, `$#`, `${#x}`, `a#b` and a URL with `#frag` turned the rest of the
+  line into a comment.
 
 - 🐛 A plain prompt wraps its question with the `question` decoration and a
   matching continuation indent, measures the hint against the last line of a
@@ -629,6 +635,7 @@ the changes that need more than a substitution.
 | changed | `yuio.exec.exec` returning the subprocess's stdout                             | it returns a `yuio.exec.ExecResult`; read `result.stdout`; see below                                                                               |
 | changed | `yuio.git.Repo.git` returning stdout as `bytes`                                | it returns `yuio.exec.ExecResult[bytes]`; read `result.stdout`; see below                                                                          |
 | changed | `yuio.parse.Union.options()` returning the values it could enumerate           | `None`, unless every parser in the union can enumerate its own                                                                                     |
+| changed | `ReSyntaxHighlighter` rules passing another highlighter for a match or group   | `yuio.hl.Nested("name")`, naming a state of the same highlighter that holds the other highlighter's rules                                          |
 
 **A message's destination comes from its channel, not from the call.**
 

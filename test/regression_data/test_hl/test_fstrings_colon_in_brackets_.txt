@@ -1,0 +1,5 @@
+f'{xs[1:2]} {(y:=3)}'
+
+----------
+
+<Color fore=<GREEN>>f'<Color fore=<BLUE>>{<Color>xs<Color fore=<WHITE>>[<Color fore=<YELLOW>>1<Color>:<Color fore=<YELLOW>>2<Color fore=<WHITE>>]<Color fore=<BLUE>>}<Color fore=<GREEN>> <Color fore=<BLUE>>{<Color fore=<WHITE>>(<Color>y:=<Color fore=<YELLOW>>3<Color fore=<WHITE>>)<Color fore=<BLUE>>}<Color fore=<GREEN>>'

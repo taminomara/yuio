@@ -1,0 +1,5 @@
+echo "\"$(x)\" \$(y)"
+
+----------
+
+<Color fore=<CYAN>>echo<Color> <Color fore=<GREEN>>"<Color fore=<BLUE>>\"<Color fore=<RED>>$(<Color>x<Color fore=<RED>>)<Color fore=<BLUE>>\"<Color fore=<GREEN>> <Color fore=<BLUE>>\$<Color fore=<GREEN>>(y)"

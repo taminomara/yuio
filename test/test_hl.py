@@ -1,3 +1,4 @@
+import re
 import time
 
 import pytest
@@ -388,6 +389,7 @@ class TestPythonHighlighter:
             pytest.param('f"{{lit}} {x!r:>10}"', id="conversion_and_spec"),
             pytest.param('f"{len(xs)} items"', id="call"),
             pytest.param("f\"{ {'a': 1}['a'] }\"", id="dict_in_expr"),
+            pytest.param("f'{xs[1:2]} {(y:=3)}'", id="colon_in_brackets"),
             pytest.param(r'rf"\d{x}"', id="raw"),
             pytest.param(r'rf"a\"{x}"', id="raw_escaped_quote"),
             pytest.param("f'''a\n{x}\nb'''", id="triple"),
@@ -501,6 +503,7 @@ class TestBashHighlighter:
             pytest.param('n="$(echo ${#arr[@]})" done', id="hash_in_variable"),
             pytest.param('echo "$(curl http://x/#frag)" done', id="hash_in_url"),
             pytest.param("echo $# ${#x} a#b;# comment", id="hash_not_comment"),
+            pytest.param('echo "\\"$(x)\\" \\$(y)"', id="escapes_in_string"),
         ],
     )
     def test_substitutions(self, theme, code, file_regression):
@@ -515,7 +518,14 @@ class TestBashHighlighter:
             ),
             pytest.param("cat <<'EOF'\nHi $USER\nEOF", id="quoted"),
             pytest.param("cat <<-EOF\n\tbody\n\tEOF\necho done", id="strip_tabs"),
+            pytest.param(
+                "cat <<-'EOF'\n\t$x\n\tEOF\necho done", id="quoted_strip_tabs"
+            ),
+            pytest.param("cat <<EOF\n\tEOF\nEOF\necho done", id="tab_before_delimiter"),
+            pytest.param("cat <<EOF\nEOF is here\nNOEOF\nEOF", id="delimiter_in_body"),
+            pytest.param("x=$(cat <<EOF\n$y\nEOF\n)\necho done", id="in_substitution"),
             pytest.param("cat <<EOF\nbody", id="heredoc_unterminated"),
+            pytest.param("cat <<EOF", id="heredoc_without_body"),
             pytest.param('cat <<< "x"', id="herestring"),
             pytest.param("x=$(( a<<2 ))\necho hi", id="arithmetic_shift"),
             pytest.param("x=$(( a << b ))\necho hi", id="arithmetic_shift_variable"),
@@ -756,6 +766,63 @@ class TestYamlHighlighter:
             (None, "\r\n"),
         ]
 
+    def test_yaml_markers_crlf(self, theme):
+        # A golden file can't keep CRLF: the line-ending hook rewrites it.
+        code = '---\r\n-\r\n  a: "x\\\r\n  y"\r\n...\r\n'
+        highlighter, syntax = yuio.hl.get_highlighter("yaml")
+        result = highlighter.highlight(code, theme=theme, syntax=syntax)
+        assert labeled(
+            result,
+            {
+                "meta": Color.FORE_RED,
+                "key": Color.FORE_MAGENTA,
+                "str": Color.FORE_GREEN,
+                "esc": Color.FORE_BLUE,
+                "punct": Color.FORE_WHITE,
+            },
+        ) == [
+            ("meta", "---"),
+            (None, "\r\n"),
+            ("punct", "-"),
+            (None, "\r\n  "),
+            ("key", "a"),
+            ("punct", ":"),
+            (None, " "),
+            ("str", '"x'),
+            ("esc", "\\"),
+            ("str", '\r\n  y"'),
+            (None, "\r\n"),
+            ("meta", "..."),
+            (None, "\r\n"),
+        ]
+
+    def test_yaml_default_color(self, theme):
+        code = "key: |\n  body\nk2: v"
+        highlighter, syntax = yuio.hl.get_highlighter("yaml")
+        result = highlighter.highlight(
+            code, theme=theme, syntax=syntax, default_color=Color.STYLE_BOLD
+        )
+        assert labeled(
+            result,
+            {
+                "key": Color.FORE_MAGENTA | Color.STYLE_BOLD,
+                "str": Color.FORE_GREEN | Color.STYLE_BOLD,
+                "punct": Color.FORE_WHITE | Color.STYLE_BOLD,
+                "text": Color.STYLE_BOLD,
+            },
+        ) == [
+            ("key", "key"),
+            ("punct", ":"),
+            ("text", " "),
+            ("punct", "|"),
+            ("text", "\n"),
+            ("str", "  body\n"),
+            ("key", "k2"),
+            ("punct", ":"),
+            ("text", " "),
+            ("str", "v"),
+        ]
+
     @pytest.mark.parametrize(
         "code",
         [
@@ -875,6 +942,7 @@ class TestTomlHighlighter:
             pytest.param("ports = [8000, 8001]", id="array"),
             pytest.param("point = { x = 1, y = 2 }", id="inline_table"),
             pytest.param("ports = [\n  8000,\n  8001,\n]", id="multiline_array"),
+            pytest.param("m = [\n  [1],\n  [2]\n]\n[table]", id="nested_arrays"),
             pytest.param("# comment\nkey = 1  # trailing", id="comments"),
         ],
     )
@@ -901,6 +969,34 @@ owner = { name = "root", uid = 0 }
 name = "admin"
 """
         _check_highlight("toml", code, theme, file_regression)
+
+    def test_toml_crlf(self, theme):
+        # A golden file can't keep CRLF: the line-ending hook rewrites it.
+        code = '[package]\r\nname = """a\\\r\n  b"""\r\n'
+        highlighter, syntax = yuio.hl.get_highlighter("toml")
+        result = highlighter.highlight(code, theme=theme, syntax=syntax)
+        assert labeled(
+            result,
+            {
+                "key": Color.FORE_MAGENTA,
+                "str": Color.FORE_GREEN,
+                "esc": Color.FORE_BLUE,
+                "punct": Color.FORE_WHITE,
+            },
+        ) == [
+            ("punct", "["),
+            ("key", "package"),
+            ("punct", "]"),
+            (None, "\r\n"),
+            ("key", "name"),
+            (None, " "),
+            ("punct", "="),
+            (None, " "),
+            ("str", '"""a'),
+            ("esc", "\\"),
+            ("str", '\r\n  b"""'),
+            (None, "\r\n"),
+        ]
 
 
 class TestDiffHighlighter:
@@ -1015,15 +1111,6 @@ AssertionError"""
         file_regression.check(serialize_colorized_string(tb, result), encoding="utf-8")
 
 
-class _Recorder(yuio.hl.SyntaxHighlighter):
-    def __init__(self):
-        self.seen: list[str] = []
-
-    def highlight(self, code, /, *, theme, syntax, default_color=None):
-        self.seen.append(code)
-        return yuio.string.ColorizedString(code)
-
-
 class TestHighlightEngine:
     LABELS = {"x": Color.FORE_GREEN, "outer": Color.FORE_RED}
 
@@ -1032,54 +1119,212 @@ class TestHighlightEngine:
         for label, color in self.LABELS.items():
             theme.set_color(f"hl/{label}:test", color)
 
-    def test_group_highlighter_sees_left_context(self, theme):
-        inner = yuio.hl.ReSyntaxHighlighter([(r"(?<=\[)x", "x")])
-        outer = yuio.hl.ReSyntaxHighlighter([(r"(\[)(.*?)(\])", (None, inner, None))])
-        result = outer.highlight("[x x]", theme=theme, syntax="test")
-        assert labeled(result, self.LABELS) == [
+    def run(self, states, code, theme):
+        highlighter = yuio.hl.ReSyntaxHighlighter(states)
+        result = highlighter.highlight(code, theme=theme, syntax="test")
+        assert str(result) == code
+        return labeled(result, self.LABELS)
+
+    def test_group_state_sees_left_context(self, theme):
+        states = {
+            "root": [(r"(\[)(.*?)(\])", (None, yuio.hl.Nested("inner"), None))],
+            "inner": [(r"(?<=\[)x", "x")],
+        }
+        assert self.run(states, "[x x]", theme) == [
             (None, "["),
             ("x", "x"),
             (None, " x]"),
         ]
 
-    def test_group_highlighter_does_not_inherit_base_color(self, theme):
-        inner = yuio.hl.ReSyntaxHighlighter([(r"x", "x")])
-        outer = yuio.hl.ReSyntaxHighlighter(
-            [(r"(\()(.*?)(\))", (None, inner, None))], base_color="outer"
-        )
-        result = outer.highlight("a(x y)b", theme=theme, syntax="test")
-        assert labeled(result, self.LABELS) == [
+    def test_group_state_does_not_inherit_base_color(self, theme):
+        states = {
+            "root": yuio.hl.State(
+                [(r"(\()(.*?)(\))", (None, yuio.hl.Nested("inner"), None))],
+                base_color="outer",
+            ),
+            "inner": [(r"x", "x")],
+        }
+        assert self.run(states, "a(x y)b", theme) == [
             ("outer", "a("),
             ("x", "x"),
             (None, " y"),
             ("outer", ")b"),
         ]
 
-    def test_group_highlighter_caret_needs_line_start(self, theme):
-        inner = yuio.hl.ReSyntaxHighlighter([(r"^x", "x")])
-        outer = yuio.hl.ReSyntaxHighlighter([(r"(\()(.*?)(\))", (None, inner, None))])
-        result = outer.highlight("a(x)", theme=theme, syntax="test")
-        assert labeled(result, self.LABELS) == [(None, "a(x)")]
+    def test_group_state_caret_needs_line_start(self, theme):
+        states = {
+            "root": [(r"(\()(.*?)(\))", (None, yuio.hl.Nested("inner"), None))],
+            "inner": [(r"^x", "x")],
+        }
+        assert self.run(states, "a(x)", theme) == [(None, "a(x)")]
 
-    def test_non_re_highlighter_on_group_gets_substring(self, theme):
-        recorder = _Recorder()
-        outer = yuio.hl.ReSyntaxHighlighter(
-            [(r"(\()(.*?)(\))", (None, recorder, None))]
+    def test_whole_match_state(self, theme):
+        states = {
+            "root": [(r"\(.*?\)", yuio.hl.Nested("inner"))],
+            "inner": [(r"x", "x")],
+        }
+        assert self.run(states, "x(x)", theme) == [
+            (None, "x("),
+            ("x", "x"),
+            (None, ")"),
+        ]
+
+    def test_empty_state(self, theme):
+        assert self.run([], "x\ny", theme) == [(None, "x\ny")]
+
+
+class TestHighlightStates:
+    LABELS = {"a": Color.FORE_RED, "b": Color.FORE_GREEN}
+
+    @pytest.fixture(autouse=True)
+    def setup_labels(self, theme):
+        for label, color in self.LABELS.items():
+            theme.set_color(f"hl/{label}:test", color)
+        theme.set_color("hl/bold:test", Color.STYLE_BOLD)
+
+    def run(self, states, code, theme):
+        highlighter = yuio.hl.ReSyntaxHighlighter(states)
+        result = highlighter.highlight(code, theme=theme, syntax="test")
+        assert str(result) == code
+        return labeled(
+            result, {**self.LABELS, "bold_b": Color.FORE_GREEN | Color.STYLE_BOLD}
         )
-        result = outer.highlight("a(xy)b", theme=theme, syntax="test")
-        assert recorder.seen == ["xy"]
-        assert str(result) == "a(xy)b"
 
-    def test_overridden_highlight_is_used_on_group(self, theme):
-        class Wrapping(yuio.hl.ReSyntaxHighlighter):
-            def highlight(self, code, /, *, theme, syntax, default_color=None):
-                return yuio.string.ColorizedString(f"<{code}>")
+    def test_list_is_root_state(self, theme):
+        highlighter = yuio.hl.ReSyntaxHighlighter([(r"x", "b")], base_color="bold")
+        result = highlighter.highlight("x", theme=theme, syntax="test")
+        assert labeled(result, {"bold_b": Color.FORE_GREEN | Color.STYLE_BOLD}) == [
+            ("bold_b", "x")
+        ]
 
-        outer = yuio.hl.ReSyntaxHighlighter(
-            [(r"(\()(.*?)(\))", (None, Wrapping([]), None))]
-        )
-        result = outer.highlight("a(xy)b", theme=theme, syntax="test")
-        assert str(result) == "a(<xy>)b"
+    def test_include_adds_rules_in_place(self, theme):
+        before = {
+            "root": [yuio.hl.Include("short"), (r"ab", "a")],
+            "short": [(r"a", "b")],
+        }
+        after = {
+            "root": [(r"ab", "a"), yuio.hl.Include("short")],
+            "short": [(r"a", "b")],
+        }
+        assert self.run(before, "ab", theme) == [("b", "a"), (None, "b")]
+        assert self.run(after, "ab", theme) == [("a", "ab")]
+
+    def test_include_is_transitive(self, theme):
+        states = {
+            "root": [yuio.hl.Include("middle")],
+            "middle": [yuio.hl.Include("leaf")],
+            "leaf": [(r"x", "a")],
+        }
+        assert self.run(states, "x", theme) == [("a", "x")]
+
+    def test_included_rules_use_base_color_of_including_state(self, theme):
+        states = {
+            "root": yuio.hl.State([yuio.hl.Include("leaf")], base_color="bold"),
+            "leaf": yuio.hl.State([(r"x", "b")], base_color="a"),
+        }
+        assert self.run(states, "x", theme) == [("bold_b", "x")]
+
+    def test_include_cycle(self):
+        with pytest.raises(ValueError, match="includes itself: root -> a -> root"):
+            yuio.hl.ReSyntaxHighlighter(
+                {"root": [yuio.hl.Include("a")], "a": [yuio.hl.Include("root")]}
+            )
+
+    @pytest.mark.parametrize(
+        "rule",
+        [
+            pytest.param(yuio.hl.Include("missing"), id="include"),
+            pytest.param(yuio.hl.Rule(r"x", push="missing"), id="push"),
+            pytest.param((r"x", yuio.hl.Nested("missing")), id="nested"),
+            pytest.param((r"(x)", ("a", yuio.hl.Nested("missing"))), id="nested_group"),
+        ],
+    )
+    def test_unknown_state(self, rule):
+        with pytest.raises(ValueError, match="unknown state 'missing'"):
+            yuio.hl.ReSyntaxHighlighter({"root": [rule]})
+
+    def test_no_root_state(self):
+        with pytest.raises(ValueError, match="no 'root' state"):
+            yuio.hl.ReSyntaxHighlighter({"main": []})
+
+    def test_base_color_with_states(self):
+        with pytest.raises(TypeError):
+            yuio.hl.ReSyntaxHighlighter({"root": []}, base_color="a")
+
+
+class TestRuleGroups:
+    LABELS = {"a": Color.FORE_RED, "b": Color.FORE_GREEN}
+
+    @pytest.fixture(autouse=True)
+    def setup_labels(self, theme):
+        for label, color in self.LABELS.items():
+            theme.set_color(f"hl/{label}:test", color)
+
+    def run(self, rules, code, theme):
+        highlighter = yuio.hl.ReSyntaxHighlighter(rules)
+        result = highlighter.highlight(code, theme=theme, syntax="test")
+        assert str(result) == code
+        return labeled(result, self.LABELS)
+
+    def test_backreference(self, theme):
+        rules = [(r"<(?P<tag>\w+)>.*?</(?P=tag)>", "a")]
+        assert self.run(rules, "<p>x</q></p>y", theme) == [
+            ("a", "<p>x</q></p>"),
+            (None, "y"),
+        ]
+
+    def test_same_group_name_in_two_rules(self, theme):
+        rules = [
+            (r"'(?P<word>\w+)'(?P=word)", "a"),
+            (r'"(?P<word>\w+)"(?P=word)', "b"),
+        ]
+        assert self.run(rules, "'x'x \"y\"y", theme) == [
+            ("a", "'x'x"),
+            (None, " "),
+            ("b", '"y"y'),
+        ]
+
+    def test_conditional_pattern(self, theme):
+        rules = [(r"(?P<open>\()?x(?(open)\))", "a")]
+        assert self.run(rules, "(x) x)", theme) == [
+            ("a", "(x)"),
+            (None, " "),
+            ("a", "x"),
+            (None, ")"),
+        ]
+
+    def test_named_groups_take_highlights_in_order(self, theme):
+        rules = [(r"(?P<first>a)(b)", ("b", "a"))]
+        assert self.run(rules, "ab", theme) == [("b", "a"), ("a", "b")]
+
+    def test_group_syntax_in_character_class_is_literal(self, theme):
+        rules = [(r"[(?P<x>)]+", "a")]
+        assert self.run(rules, "(?P<x>)_p", theme) == [
+            ("a", "(?P<x>)"),
+            (None, "_p"),
+        ]
+
+    def test_escaped_parenthesis_is_literal(self, theme):
+        rules = [(r"\(?P<x>", "a")]
+        assert self.run(rules, "P<x>", theme) == [("a", "P<x>")]
+
+    @pytest.mark.parametrize(
+        "pattern",
+        [
+            pytest.param(r"(a)\1", id="backreference"),
+            pytest.param(r"(a)?(?(1)b)", id="conditional"),
+        ],
+    )
+    def test_group_number_reference(self, pattern, theme):
+        highlighter = yuio.hl.ReSyntaxHighlighter([(pattern, "a")])
+        with pytest.raises(ValueError, match="refer to a group by its number"):
+            highlighter.highlight("aa", theme=theme, syntax="test")
+
+    def test_invalid_pattern_reports_the_rule(self, theme):
+        highlighter = yuio.hl.ReSyntaxHighlighter([(r"x", "a"), (r"(y", "b")])
+        with pytest.raises(re.error) as info:
+            highlighter.highlight("x", theme=theme, syntax="test")
+        assert info.value.pattern == "(y"
 
 
 class TestHighlightStack:
@@ -1091,35 +1336,35 @@ class TestHighlightStack:
         "bold_b": Color.FORE_GREEN | Color.STYLE_BOLD,
     }
 
+    INNER = [yuio.hl.Rule(r"\)", "close", pop=1), (r"x", "b")]
+
     @pytest.fixture(autouse=True)
     def setup_labels(self, theme):
         for label in ("a", "b", "open", "close"):
             theme.set_color(f"hl/{label}:test", self.LABELS[label])
 
     @pytest.fixture
-    def inner(self):
+    def outer(self):
         return yuio.hl.ReSyntaxHighlighter(
-            [yuio.hl.Rule(r"\)", "close", pop=1), (r"x", "b")]
-        )
-
-    @pytest.fixture
-    def outer(self, inner):
-        return yuio.hl.ReSyntaxHighlighter(
-            [yuio.hl.Rule(r"\(", "open", push=inner), (r"x", "a")]
+            {
+                "root": [yuio.hl.Rule(r"\(", "open", push="inner"), (r"x", "a")],
+                "inner": self.INNER,
+            }
         )
 
     @pytest.fixture
     def nest(self):
-        nest = yuio.hl.ReSyntaxHighlighter(
+        return yuio.hl.ReSyntaxHighlighter(
             [
-                yuio.hl.Rule(r"\(", "open", push=lambda: nest),
+                yuio.hl.Rule(r"\(", "open", push="root"),
                 yuio.hl.Rule(r"\)", "close", pop=1),
                 (r"x", "a"),
             ]
         )
-        return nest
 
     def run(self, highlighter, code, theme, **kwargs):
+        if not isinstance(highlighter, yuio.hl.ReSyntaxHighlighter):
+            highlighter = yuio.hl.ReSyntaxHighlighter(highlighter)
         result = highlighter.highlight(code, theme=theme, syntax="test", **kwargs)
         assert str(result) == code
         return labeled(result, self.LABELS)
@@ -1133,35 +1378,13 @@ class TestHighlightStack:
             ("a", "x"),
         ]
 
-    def test_push_callable_receives_groups(self, theme):
-        def closer(name):
-            return yuio.hl.ReSyntaxHighlighter(
-                [yuio.hl.Rule(rf"</{name}>", "close", pop=1), (r"x", "b")]
-            )
-
-        outer = yuio.hl.ReSyntaxHighlighter(
-            [yuio.hl.Rule(r"<(\w+)>", "open", push=closer), (r"x", "a")]
-        )
-        assert self.run(outer, "<p>x</q>x</p>x", theme) == [
-            ("open", "<p>"),
-            ("b", "x"),
-            (None, "</q>"),
-            ("b", "x"),
-            ("close", "</p>"),
-            ("a", "x"),
-        ]
-
     def test_pop_then_push_in_one_rule(self, theme):
-        second = yuio.hl.ReSyntaxHighlighter(
-            [yuio.hl.Rule(r"\)", "close", pop=1), (r"x", "b")]
-        )
-        first = yuio.hl.ReSyntaxHighlighter(
-            [yuio.hl.Rule(r";", "close", pop=1, push=second)]
-        )
-        outer = yuio.hl.ReSyntaxHighlighter(
-            [yuio.hl.Rule(r"\(", "open", push=first), (r"x", "a")]
-        )
-        assert self.run(outer, "(x;x)x", theme) == [
+        states = {
+            "root": [yuio.hl.Rule(r"\(", "open", push="first"), (r"x", "a")],
+            "first": [yuio.hl.Rule(r";", "close", pop=1, push="second")],
+            "second": [yuio.hl.Rule(r"\)", "close", pop=1), (r"x", "b")],
+        }
+        assert self.run(states, "(x;x)x", theme) == [
             ("open", "("),
             (None, "x"),
             ("close", ";"),
@@ -1171,22 +1394,20 @@ class TestHighlightStack:
         ]
 
     def test_pop_count(self, theme):
-        top = yuio.hl.ReSyntaxHighlighter([yuio.hl.Rule(r"\]", "close", pop=2)])
-        mid = yuio.hl.ReSyntaxHighlighter(
-            [yuio.hl.Rule(r"\[", "open", push=top), (r"x", "b")]
-        )
-        outer = yuio.hl.ReSyntaxHighlighter(
-            [yuio.hl.Rule(r"\(", "open", push=mid), (r"x", "a")]
-        )
-        assert self.run(outer, "([x]x", theme) == [
+        states = {
+            "root": [yuio.hl.Rule(r"\(", "open", push="mid"), (r"x", "a")],
+            "mid": [yuio.hl.Rule(r"\[", "open", push="top"), (r"x", "b")],
+            "top": [yuio.hl.Rule(r"\]", "close", pop=2)],
+        }
+        assert self.run(states, "([x]x", theme) == [
             ("open", "(["),
             (None, "x"),
             ("close", "]"),
             ("a", "x"),
         ]
 
-    def test_pop_below_bottom_is_ignored(self, inner, theme):
-        assert self.run(inner, "x)x", theme) == [
+    def test_pop_below_bottom_is_ignored(self, theme):
+        assert self.run(self.INNER, "x)x", theme) == [
             ("b", "x"),
             ("close", ")"),
             ("b", "x"),
@@ -1199,40 +1420,42 @@ class TestHighlightStack:
             ("b", "x"),
         ]
 
-    def test_pushed_state_ends_at_group_end(self, inner, theme):
-        group = yuio.hl.ReSyntaxHighlighter([yuio.hl.Rule(r"\(", "open", push=inner)])
-        outer = yuio.hl.ReSyntaxHighlighter(
-            [(r"(\[)([^\]]*)(\])", ("a", group, "a")), (r"x", "a")]
-        )
-        assert self.run(outer, "[(x]x", theme) == [
+    def test_pushed_state_ends_at_group_end(self, theme):
+        states = {
+            "root": [
+                (r"(\[)([^\]]*)(\])", ("a", yuio.hl.Nested("group"), "a")),
+                (r"x", "a"),
+            ],
+            "group": [yuio.hl.Rule(r"\(", "open", push="inner")],
+            "inner": self.INNER,
+        }
+        assert self.run(states, "[(x]x", theme) == [
             ("a", "["),
             ("open", "("),
             ("b", "x"),
             ("a", "]x"),
         ]
 
-    def test_zero_width_push_and_pop(self, theme):
-        zero_width = yuio.hl.ReSyntaxHighlighter(
-            [yuio.hl.Rule(r"(?=;)", pop=1), (r"x", "b")]
-        )
-        outer = yuio.hl.ReSyntaxHighlighter(
-            [yuio.hl.Rule(r"(?=x)", push=zero_width), (r"y", "a")]
-        )
-        assert self.run(outer, "yx;y", theme) == [
-            ("a", "y"),
+    def test_empty_match_pops(self, theme):
+        states = {
+            "root": [yuio.hl.Rule(r"\(", "open", push="inner"), (r";", "a")],
+            "inner": [yuio.hl.Rule(r"(?=;)", pop=1), (r"x", "b")],
+        }
+        assert self.run(states, "(x;", theme) == [
+            ("open", "("),
             ("b", "x"),
-            (None, ";"),
-            ("a", "y"),
+            ("a", ";"),
         ]
 
-    def test_zero_width_without_transition_advances(self, theme):
-        highlighter = yuio.hl.ReSyntaxHighlighter([(r"(?=x)", "a"), (r"x", "b")])
-        assert self.run(highlighter, "xx", theme) == [("b", "xx")]
+    def test_empty_match_does_not_push(self, theme):
+        states = {
+            "root": [yuio.hl.Rule(r"(?=x)", push="inner"), (r"y", "a")],
+            "inner": [(r"x", "b")],
+        }
+        assert self.run(states, "yx", theme) == [("a", "y"), (None, "x")]
 
-    def test_zero_width_cycle_terminates(self, theme):
-        a = yuio.hl.ReSyntaxHighlighter([yuio.hl.Rule(r"(?=x)", push=lambda: b)])
-        b = yuio.hl.ReSyntaxHighlighter([yuio.hl.Rule(r"(?=x)", pop=1)])
-        self.run(a, "xy", theme)
+    def test_empty_match_without_transition_advances(self, theme):
+        assert self.run([(r"(?=x)", "a"), (r"x", "b")], "xx", theme) == [("b", "xx")]
 
     def test_depth_limit(self, nest, theme):
         code = "(" * 40 + "x" + ")" * 40
@@ -1246,26 +1469,23 @@ class TestHighlightStack:
         self.run(nest, "(" * 100_000, theme)
 
     def test_group_nesting_depth_limit(self, theme):
-        highlighter = yuio.hl.ReSyntaxHighlighter([(r"x", "a")])
-        for _ in range(40):
-            highlighter = yuio.hl.ReSyntaxHighlighter(
-                [(r"(\()(.*)(\))", (None, highlighter, None))]
-            )
+        rules = [
+            (r"(\()(.*)(\))", (None, yuio.hl.Nested("root"), None)),
+            (r"x", "a"),
+        ]
         code = "(" * 40 + "x" + ")" * 40
-        assert ("a", "x") not in self.run(highlighter, code, theme)
+        assert ("a", "x") not in self.run(rules, code, theme)
 
     def test_default_color_applies_inside_pushed_state(self, outer, theme):
         result = self.run(outer, "(x)", theme, default_color=Color.STYLE_BOLD)
         assert ("bold_b", "x") in result
 
-    def test_pushed_base_color_stays_in_its_highlighter(self, theme):
-        inner = yuio.hl.ReSyntaxHighlighter(
-            [yuio.hl.Rule(r"\)", "close", pop=1), (r"x", "b")], base_color="b"
-        )
-        outer = yuio.hl.ReSyntaxHighlighter(
-            [yuio.hl.Rule(r"\(", "open", push=inner), (r"x", "a")]
-        )
-        assert self.run(outer, "(y)y", theme) == [
+    def test_pushed_base_color_stays_in_its_state(self, theme):
+        states = {
+            "root": [yuio.hl.Rule(r"\(", "open", push="inner"), (r"x", "a")],
+            "inner": yuio.hl.State(self.INNER, base_color="b"),
+        }
+        assert self.run(states, "(y)y", theme) == [
             ("open", "("),
             ("b", "y"),
             ("close", ")"),
@@ -1273,22 +1493,47 @@ class TestHighlightStack:
         ]
 
     def test_tuple_rules_still_work(self, theme):
-        tuples = yuio.hl.ReSyntaxHighlighter([(r"x", "a")])
-        rules = yuio.hl.ReSyntaxHighlighter([yuio.hl.Rule(r"x", "a")])
+        tuples = [(r"x", "a")]
+        rules = [yuio.hl.Rule(r"x", "a")]
         assert self.run(tuples, "xyx", theme) == self.run(rules, "xyx", theme)
 
 
 class TestAdversarialInput:
     # Each input takes seconds when a rule rescans the rest of the code
-    # from every opening quote or brace, and milliseconds when it doesn't.
+    # from every start position, and a small fraction of a second when it doesn't.
     @pytest.mark.parametrize(
         ("syntax", "code"),
         [
             pytest.param("yaml", ']\\"\n' * 6_000, id="yaml_unclosed_quotes"),
             pytest.param("yaml", "a" + " " * 24_000 + "b", id="yaml_long_spaces"),
+            pytest.param("yaml", "a " * 6_000 + "\u00a0x", id="yaml_odd_whitespace"),
+            pytest.param("yaml", "[" + "a " * 6_000 + "a:,", id="yaml_flow_colon"),
+            pytest.param("yaml", '"\\' * 10_000, id="yaml_trailing_backslash"),
             pytest.param("toml", '\\"""\n' * 8_000, id="toml_unclosed_multiline"),
             pytest.param("toml", '\\"' * 10_000, id="toml_unclosed_basic"),
+            pytest.param(
+                "toml", '\\"""\n' * 5_000 + "\\", id="toml_trailing_backslash"
+            ),
+            pytest.param("toml", "a . " * 6_000, id="toml_spaced_dotted_keys"),
+            pytest.param("py", '\\"""\\\n' * 5_000 + "\\", id="py_trailing_backslash"),
+            pytest.param("py", '"""\n' + "{x\n" * 16_000, id="py_unmatched_braces"),
+            pytest.param("py", '"""\n' + "%(x\n" * 32_000, id="py_unmatched_percent"),
             pytest.param("bash", '"' + "${" * 32_000, id="bash_unclosed_parameter"),
+            pytest.param(
+                "bash",
+                "".join(f"cat <<D{i}x # <<D{i}x\n" for i in range(20_000)),
+                id="bash_unclosed_heredocs",
+            ),
+            pytest.param(
+                "bash",
+                "".join(f"cat <<D{i}\nbody\nD{i}\n" for i in range(5_000)),
+                id="bash_distinct_heredoc_delimiters",
+            ),
+            pytest.param(
+                "yaml",
+                "".join(f"{' ' * i}k: |\n{' ' * (i + 1)}x\n" for i in range(2_000)),
+                id="yaml_distinct_block_indents",
+            ),
         ],
     )
     def test_highlighting_is_linear(self, theme, syntax, code):
@@ -1368,8 +1613,12 @@ class TestReSyntaxHighlighter:
         )
 
     def test_nested_highlighter(self, theme, file_regression):
-        inner = yuio.hl.ReSyntaxHighlighter([(r"x", "x")], base_color="inner")
-        outer = yuio.hl.ReSyntaxHighlighter([(r"(\[)(.*?)(\])", inner)])
+        outer = yuio.hl.ReSyntaxHighlighter(
+            {
+                "root": [(r"(\[)(.*?)(\])", yuio.hl.Nested("inner"))],
+                "inner": yuio.hl.State([(r"x", "x")], base_color="inner"),
+            }
+        )
         theme.set_color("hl/inner:test", Color.FORE_GREEN)
         theme.set_color("hl/x:test", Color.FORE_RED)
         code = "[x and x]"
@@ -1379,8 +1628,12 @@ class TestReSyntaxHighlighter:
         )
 
     def test_nested_highlighter_for_group(self, theme, file_regression):
-        inner = yuio.hl.ReSyntaxHighlighter([(r"x", "x")], base_color="inner")
-        outer = yuio.hl.ReSyntaxHighlighter([(r"(\[)(.*?)(\])", (None, inner, None))])
+        outer = yuio.hl.ReSyntaxHighlighter(
+            {
+                "root": [(r"(\[)(.*?)(\])", (None, yuio.hl.Nested("inner"), None))],
+                "inner": yuio.hl.State([(r"x", "x")], base_color="inner"),
+            }
+        )
         theme.set_color("hl/inner:test", Color.FORE_GREEN)
         theme.set_color("hl/x:test", Color.FORE_RED)
         code = "[x and x]"

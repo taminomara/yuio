@@ -1,0 +1,13 @@
+x=$(cat <<EOF
+$y
+EOF
+)
+echo done
+
+----------
+
+<Color>x=<Color fore=<RED>>$(<Color fore=<CYAN>>cat<Color> <Color fore=<RED>><<EOF<Color>
+<Color fore=<BLUE>>$y<Color fore=<GREEN>>
+<Color fore=<RED>>EOF<Color>
+<Color fore=<RED>>)<Color>
+<Color fore=<CYAN>>echo<Color> <Color fore=<RED>>done

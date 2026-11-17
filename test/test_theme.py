@@ -616,6 +616,12 @@ class TestDefaultTheme:
     def test_check(self):
         yuio.theme.DefaultTheme().check()
 
+    def test_config_highlighter_colors(self):
+        theme = yuio.theme.DefaultTheme()
+        assert theme.get_color("hl/key:yaml") == yuio.color.Color.STYLE_BOLD
+        assert theme.get_color("hl/anchor:yaml") == theme.get_color("accent_color")
+        assert theme.get_color("hl/lit/date:toml") == theme.get_color("hl/lit:toml")
+
 
 class TestCopyAndForTerm:
     def test_for_term_never_returns_the_theme_it_was_called_on(self):
