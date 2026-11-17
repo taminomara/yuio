@@ -234,6 +234,12 @@ and run `poe lint` to replace:
 
 - 💥 Yuio requires `typing-extensions` 4.16 or newer.
 
+- 💥 `yuio.parse.from_type_hint` tries converters most recent first. A converter
+  registered with `register_type_hint_conversion` takes precedence over every
+  one registered before it, Yuio's own included, so a library can parse its own
+  `Enum` or `Config` subclass its way, and an application can override how any
+  type is parsed by registering last.
+
 - 💥 `yuio.hl.ReSyntaxHighlighter` highlights a capturing group with one of its
   own states, `yuio.hl.Nested("name")`, instead of another highlighter. The
   state searches the whole code within the group's bounds: lookbehind sees text
@@ -638,6 +644,7 @@ the changes that need more than a substitution.
 | changed | `yuio.git.Repo.git` returning stdout as `bytes`                                | it returns `yuio.exec.ExecResult[bytes]`; read `result.stdout`; see below                                                                          |
 | changed | `yuio.parse.Union.options()` returning the values it could enumerate           | `None`, unless every parser in the union can enumerate its own                                                                                     |
 | changed | `yuio.parse.Dir` / `yuio.parse.File` requiring the path to exist               | they accept a path that doesn't exist yet; `yuio.parse.ExistingDir` / `ExistingFile` require one, as `GitRepo` does                                |
+| changed | converters from `register_type_hint_conversion` tried first-registered first   | most recent first; a converter registered after Yuio's own replaces them for the types it matches                                                  |
 | changed | `ReSyntaxHighlighter` rules passing another highlighter for a match or group   | `yuio.hl.Nested("name")`, naming a state of the same highlighter that holds the other highlighter's rules                                          |
 
 **A message's destination comes from its channel, not from the call.**

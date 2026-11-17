@@ -4198,6 +4198,28 @@ class TestTypeAliasType:
         )
 
 
+class TestRegisterTypeHintConversion:
+    @pytest.fixture(autouse=True)
+    def isolated_registry(self, monkeypatch: pytest.MonkeyPatch):
+        monkeypatch.setattr(
+            yuio.parse,
+            "_FROM_TYPE_HINT_CALLBACKS",
+            list(yuio.parse._FROM_TYPE_HINT_CALLBACKS),
+        )
+
+    def test_the_most_recent_converter_for_a_type_wins(self):
+        class Foo: ...
+
+        marker = yuio.parse.Str()
+        yuio.parse.register_type_hint_conversion(
+            lambda ty, *_: yuio.parse.Int() if ty is Foo else None
+        )
+        yuio.parse.register_type_hint_conversion(
+            lambda ty, *_: marker if ty is Foo else None
+        )
+        assert yuio.parse.from_type_hint(Foo) is marker
+
+
 class TestRegisterTypeHintConversionFor:
     @pytest.fixture(autouse=True)
     def isolated_registry(self, monkeypatch: pytest.MonkeyPatch):
@@ -4256,9 +4278,18 @@ class TestRegisterTypeHintConversionFor:
         yuio.parse.register_type_hint_conversion_for(alias, lambda *_: marker)
         assert yuio.parse.from_type_hint(alias) is marker
 
-    def test_a_built_in_type_keeps_its_converter(self):
-        yuio.parse.register_type_hint_conversion_for(int, lambda *_: yuio.parse.Str())
-        assert isinstance(yuio.parse.from_type_hint(int), yuio.parse.Int)
+    def test_a_converter_for_a_built_in_type_replaces_the_built_in_parser(self):
+        marker = yuio.parse.Str()
+        yuio.parse.register_type_hint_conversion_for(int, lambda *_: marker)
+        assert yuio.parse.from_type_hint(int) is marker
+
+    def test_registering_a_type_again_replaces_its_earlier_converter(self):
+        class Foo: ...
+
+        marker = yuio.parse.Str()
+        yuio.parse.register_type_hint_conversion_for(Foo, lambda *_: yuio.parse.Int())
+        yuio.parse.register_type_hint_conversion_for(Foo, lambda *_: marker)
+        assert yuio.parse.from_type_hint(Foo) is marker
 
 
 class TestRecursiveTypeHint:

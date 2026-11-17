@@ -6350,7 +6350,7 @@ def _from_type_hint(ty: _t.Any, /) -> Parser[object]:
                 p = arg.wrap(p)
         return p
 
-    for cb, uses_delim in _FROM_TYPE_HINT_CALLBACKS:
+    for cb, uses_delim in reversed(_FROM_TYPE_HINT_CALLBACKS):
         prev_uses_delim = _FROM_TYPE_HINT_DEPTH.uses_delim
         _FROM_TYPE_HINT_DEPTH.uses_delim = uses_delim
         _FROM_TYPE_HINT_DEPTH.depth += uses_delim
@@ -6416,8 +6416,8 @@ def register_type_hint_conversion(
 
     The callback should return a parser if it can, or :data:`None` otherwise.
 
-    All registered callbacks are tried in the same order
-    as they were registered.
+    Converters are tried most recent first, so a new one takes precedence
+    over everything registered before it, Yuio's own included.
 
     If `uses_delim` is :data:`True`, callback can use
     :func:`suggest_delim_for_type_hint_conversion`.
@@ -6482,9 +6482,8 @@ def register_type_hint_conversion_for(
     is `ty` itself or `ty` with type arguments, that is, when either the hint
     or its origin is `ty`.
 
-    Converters are tried in the order they were registered, so this can't
-    replace the parser of a type Yuio converts out of the box, such as
-    :class:`int` or an :class:`~enum.Enum`.
+    Like any converter, it takes precedence over those registered before it,
+    so it can replace the parser Yuio builds for `ty` out of the box.
 
     :param ty:
         type or type alias to convert.
