@@ -1951,7 +1951,16 @@ class IncludableConfig(Config):
     Override the hooks :meth:`_include_paths`, :meth:`_load_one`,
     :meth:`_on_missing`, and :meth:`_on_cycle` to customize behavior.
     To store the include list under another key in the file, redeclare the field
-    with :func:`field` and ``config_key``.
+    with :func:`field` and ``config_key``, keeping its environment variable and
+    flag disabled::
+
+        class MyConfig(IncludableConfig):
+            include: list[str] | str | None = field(
+                default=None,
+                config_key="extends",
+                env=yuio.DISABLED,
+                flags=yuio.DISABLED,
+            )
 
     .. automethod:: load_with_includes
 

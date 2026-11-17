@@ -2103,6 +2103,28 @@ class TestIncludableConfig:
         assert c.name == "a"
 
 
+class TestIncludableConfigKey:
+    def test_includes_load_from_the_redeclared_key_only(
+        self, tmp_path, monkeypatch: pytest.MonkeyPatch
+    ):
+        class C(yuio.config.IncludableConfig):
+            include: list[str] | str | None = yuio.config.field(
+                default=None,
+                config_key="extends",
+                env=yuio.DISABLED,
+                flags=yuio.DISABLED,
+            )
+            count: int = 0
+
+        (tmp_path / "a.json").write_text('{"extends": "b.json"}')
+        (tmp_path / "b.json").write_text('{"count": 5}')
+        assert C.load_with_includes(tmp_path / "a.json").count == 5
+
+        monkeypatch.setenv("INCLUDE", "b.json")
+        assert C.load_from_env().include is None
+        assert all("--include" not in opt.flags for opt in C._build_options())
+
+
 class TestConfigKey:
     def test_the_attribute_name_is_not_a_file_key(self):
         class MyConfig(yuio.config.Config):
