@@ -6290,6 +6290,7 @@ class _FromTypeHintDepth(threading.local):
     def __init__(self):
         self.depth: int = 0
         self.uses_delim = False
+        self.aliases: list[_t.Any] = []
 
 
 _FROM_TYPE_HINT_DEPTH: _FromTypeHintDepth = _FromTypeHintDepth()
@@ -6357,9 +6358,9 @@ def _from_type_hint(ty: _t.Any, /) -> Parser[object]:
     # The subscripted form goes first: before 3.12 it is a `GenericAlias` that
     # answers `isinstance` and `__value__` for the alias it wraps.
     if _tx.is_type_alias(origin):
-        return from_type_hint(_tx.substitute_type_alias(origin, args))
+        return _from_type_alias(origin, args)
     if _tx.is_type_alias(ty):
-        return from_type_hint(_tx.substitute_type_alias(ty, ()))
+        return _from_type_alias(ty, ())
 
     if _tx.is_union(origin):
         if is_optional := (type(None) in args):
@@ -6374,6 +6375,18 @@ def _from_type_hint(ty: _t.Any, /) -> Parser[object]:
         return p
     else:
         raise TypeError(f"unsupported type {_tx.type_repr(ty)}")
+
+
+def _from_type_alias(alias: _t.Any, args: tuple[_t.Any, ...], /) -> Parser[object]:
+    # Parsers are built eagerly, so an alias that reaches itself never ends.
+    aliases = _FROM_TYPE_HINT_DEPTH.aliases
+    if alias in aliases:
+        raise TypeError(f"recursive type alias {alias.__name__} is not supported")
+    aliases.append(alias)
+    try:
+        return from_type_hint(_tx.substitute_type_alias(alias, args))
+    finally:
+        aliases.pop()
 
 
 @_t.overload
@@ -6472,6 +6485,10 @@ def register_type_hint_conversion_for(
     :func:`register_type_hint_conversion`, but it is only called when the type hint
     is `ty` itself or `ty` with type arguments, that is, when either the hint
     or its origin is `ty`.
+
+    Converters are tried in the order they were registered, so this can't
+    replace the parser of a type Yuio converts out of the box, such as
+    :class:`int` or an :class:`~enum.Enum`.
 
     :param ty:
         type or type alias to convert.

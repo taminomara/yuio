@@ -4152,6 +4152,35 @@ class TestTypeAliasType:
         with pytest.raises(TypeError, match=r"Pair takes 1 type argument"):
             yuio.parse.from_type_hint(alias)
 
+    def test_too_many_arguments_name_the_alias(self):
+        A = _t.TypeVar("A")
+        alias = _t.TypeAliasType("Pair", tuple[A, A], type_params=(A,))
+        with pytest.raises(TypeError, match=r"Pair takes 1 type argument, got 2"):
+            yuio.parse.from_type_hint(alias[int, str])
+
+    @pytest.mark.skipif(
+        sys.version_info < (3, 11), reason="generic aliases can't unpack before 3.11"
+    )
+    def test_too_few_arguments_for_a_type_var_tuple_alias_name_the_alias(self):
+        A = _t.TypeVar("A")
+        B = _t.TypeVar("B")
+        Ts = _t.TypeVarTuple("Ts")
+        alias = _t.TypeAliasType(
+            "Row", tuple[A, _t.Unpack[Ts], B], type_params=(A, Ts, B)
+        )
+        with pytest.raises(TypeError, match=r"Row takes at least 2 type arguments"):
+            yuio.parse.from_type_hint(alias[int])
+
+    @pytest.mark.skipif(
+        sys.version_info < (3, 12), reason="the type statement needs 3.12"
+    )
+    def test_a_type_statement_alias_converts_like_a_constructed_one(self):
+        ns: dict[str, object] = {}
+        exec("type UserId = int\ntype Pair[T] = tuple[T, T]", ns)  # noqa: S102
+        assert isinstance(yuio.parse.from_type_hint(ns["UserId"]), yuio.parse.Int)
+        pair = _t.cast(_t.Any, ns["Pair"])
+        assert repr(yuio.parse.from_type_hint(pair[str])) == "Tuple(Str, Str)"
+
     @pytest.mark.skipif(
         sys.version_info < (3, 11), reason="generic aliases can't unpack before 3.11"
     )
@@ -4226,3 +4255,24 @@ class TestRegisterTypeHintConversionFor:
         marker = yuio.parse.Str()
         yuio.parse.register_type_hint_conversion_for(alias, lambda *_: marker)
         assert yuio.parse.from_type_hint(alias) is marker
+
+    def test_a_built_in_type_keeps_its_converter(self):
+        yuio.parse.register_type_hint_conversion_for(int, lambda *_: yuio.parse.Str())
+        assert isinstance(yuio.parse.from_type_hint(int), yuio.parse.Int)
+
+
+class TestRecursiveTypeAlias:
+    @pytest.mark.skipif(
+        sys.version_info < (3, 12), reason="the type statement needs 3.12"
+    )
+    def test_a_self_referencing_alias_names_itself_in_the_error(self):
+        ns: dict[str, object] = {}
+        exec("type Json = dict[str, Json] | list[Json] | str", ns)  # noqa: S102
+        with pytest.raises(TypeError, match=r"recursive type alias Json"):
+            yuio.parse.from_type_hint(ns["Json"])
+
+    def test_an_undeclared_type_variable_is_reported_as_unsupported(self):
+        T = _t.TypeVar("T")
+        alias = _t.TypeAliasType("Bad", list[T])
+        with pytest.raises(TypeError, match=r"unsupported type ~T"):
+            yuio.parse.from_type_hint(alias)

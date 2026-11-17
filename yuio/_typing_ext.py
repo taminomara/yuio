@@ -90,18 +90,18 @@ def _bind_type_params(alias, args):
 
 
 def _fill_type_params(hint, bound):
-    # `hint` with its type parameters replaced by what they are bound to.
+    # `hint` with its bound type parameters replaced; an unbound one stays.
     if isinstance(hint, _typing.TypeVar):
-        return bound[hint]
+        return bound.get(hint, hint)
     params = getattr(hint, "__parameters__", ())
     if not params:
         return hint
     filled = []
     for param in params:
         if _is_type_var_tuple(param):
-            filled.extend(bound[param])
+            filled.extend(bound.get(param, (_t.Unpack[param],)))
         else:
-            filled.append(bound[param])
+            filled.append(bound.get(param, param))
     return hint[tuple(filled)]
 
 
