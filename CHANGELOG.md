@@ -14,6 +14,8 @@ and run `poe lint` to replace:
 
 ## [Unreleased]
 
+## [2.5.2] - 2026-12-10
+
 - 🐛 Fixed JsonSchema for enums when `to_dash_case` is enabled.
 
 - 🐛 JSON schemas render unions and optionals as `anyOf` instead of `oneOf`. A
@@ -305,5 +307,6 @@ Release candidate for version 2.
 [2.4.0]: https://github.com/taminomara/yuio/compare/v2.3.0...v2.4.0
 [2.5.0]: https://github.com/taminomara/yuio/compare/v2.4.0...v2.5.0
 [2.5.1]: https://github.com/taminomara/yuio/compare/v2.5.0...v2.5.1
+[2.5.2]: https://github.com/taminomara/yuio/compare/v2.5.1...v2.5.2
 [github uses pipes instead of tty emulation]: https://github.com/actions/runner/issues/241
-[unreleased]: https://github.com/taminomara/yuio/compare/v2.5.1...HEAD
+[unreleased]: https://github.com/taminomara/yuio/compare/v2.5.2...HEAD
