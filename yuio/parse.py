@@ -2812,7 +2812,7 @@ class Decimal(ValueParser[decimal.Decimal]):
             decimal.Decimal,
             "Decimal",
             lambda: yuio.json_schema.Meta(
-                yuio.json_schema.OneOf(
+                yuio.json_schema.AnyOf(
                     [
                         yuio.json_schema.Number(),
                         yuio.json_schema.String(
@@ -2912,7 +2912,7 @@ class Fraction(ValueParser[fractions.Fraction]):
             fractions.Fraction,
             "Fraction",
             lambda: yuio.json_schema.Meta(
-                yuio.json_schema.OneOf(
+                yuio.json_schema.AnyOf(
                     [
                         yuio.json_schema.Number(),
                         yuio.json_schema.String(
@@ -4695,7 +4695,7 @@ class Optional(MappingParser[T | None, T], _t.Generic[T]):
     def to_json_schema(
         self, ctx: yuio.json_schema.JsonSchemaContext, /
     ) -> yuio.json_schema.JsonSchemaType:
-        return yuio.json_schema.OneOf(
+        return yuio.json_schema.AnyOf(
             [self._inner.to_json_schema(ctx), yuio.json_schema.Null()]
         )
 
@@ -5022,7 +5022,7 @@ class Union(WrappingParser[T, tuple[Parser[T], ...]], ValueParser[T], _t.Generic
     def to_json_schema(
         self, ctx: yuio.json_schema.JsonSchemaContext, /
     ) -> yuio.json_schema.JsonSchemaType:
-        return yuio.json_schema.OneOf(
+        return yuio.json_schema.AnyOf(
             [parser.to_json_schema(ctx) for parser in self._inner]
         )
 

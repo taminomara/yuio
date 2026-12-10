@@ -467,6 +467,10 @@ and run `poe lint` to replace:
 
 - 🐛 Fixed JsonSchema for enums when `to_dash_case` is enabled.
 
+- 🐛 JSON schemas render unions and optionals as `anyOf` instead of `oneOf`. A
+  value that matched more than one member, like `10` for `int | float` or `null`
+  for an optional field whose type already allows `null`, failed validation.
+
 - 🐛 Fixed `yuio.md` crashing with an `AssertionError` on image syntax
   (`![alt](url)`). Images render as hyperlinks carrying their alt text, and an
   image's alt text may now contain a link (links still can't nest in links).

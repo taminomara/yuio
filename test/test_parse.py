@@ -3016,11 +3016,19 @@ class TestOptional:
         parser = yuio.parse.Optional(yuio.parse.Int())
         assert parser.to_json_schema(
             yuio.json_schema.JsonSchemaContext()
-        ) == yuio.json_schema.OneOf(
+        ) == yuio.json_schema.AnyOf(
             [yuio.json_schema.Integer(), yuio.json_schema.Null()]
         )
         assert parser.to_json_value(None) is None
         assert parser.to_json_value(10) == 10
+
+    def test_json_schema_inner_accepts_null(self):
+        parser = yuio.parse.Optional(yuio.parse.Json())
+        ctx = yuio.json_schema.JsonSchemaContext()
+        schema: _t.Any = ctx.render(parser.to_json_schema(ctx))
+        validator = jsonschema.Draft7Validator(schema)
+        validator.validate(None)
+        validator.validate({"a": 1})
 
     def test_basics_collection(self):
         parser = yuio.parse.Optional(yuio.parse.List(yuio.parse.Int()))
@@ -3115,7 +3123,7 @@ class TestUnion:
             yuio.parse.Str(),
         )
         res = parser.to_json_schema(yuio.json_schema.JsonSchemaContext())
-        assert isinstance(res, yuio.json_schema.OneOf)
+        assert isinstance(res, yuio.json_schema.AnyOf)
         assert len(res.items) == 3
         assert isinstance(res.items[0], yuio.json_schema.Integer)
         assert isinstance(res.items[1], yuio.json_schema.Ref)
@@ -3123,6 +3131,16 @@ class TestUnion:
         assert parser.to_json_value("10") == "10"
         assert parser.to_json_value(datetime.date(2024, 1, 1)) == "2024-01-01"
         assert parser.to_json_value(10) == 5
+
+    def test_json_schema_overlapping_items(self):
+        parser = yuio.parse.Union(yuio.parse.Int(), yuio.parse.Float())
+        ctx = yuio.json_schema.JsonSchemaContext()
+        schema: _t.Any = ctx.render(parser.to_json_schema(ctx))
+        validator = jsonschema.Draft7Validator(schema)
+        validator.validate(10)
+        validator.validate(10.5)
+        with pytest.raises(jsonschema.ValidationError):
+            validator.validate("10")
 
     def test_options(self):
         class E(enum.Enum):
