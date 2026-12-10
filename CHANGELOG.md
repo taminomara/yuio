@@ -16,6 +16,10 @@ and run `poe lint` to replace:
 
 - 🐛 Fixed JsonSchema for enums when `to_dash_case` is enabled.
 
+- 🐛 JSON schemas render unions and optionals as `anyOf` instead of `oneOf`. A
+  value that matched more than one member, like `10` for `int | float` or `null`
+  for an optional field whose type already allows `null`, failed validation.
+
 ## [2.5.1] - 2026-03-25
 
 - 🐛 Further fixes to how links are displayed in CI: since GitLab (and probably
