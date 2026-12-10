@@ -1515,7 +1515,9 @@ def _percent_format_repl_str(
     return arg_index, res.with_base_color(base_color)
 
 
-def _format_interpolation(interp: _Interpolation, ctx: ReprContext) -> ColorizedString:
+def _format_interpolation(
+    interp: _Interpolation[_t.Any], ctx: ReprContext
+) -> ColorizedString:
     value = interp.value
     if (
         interp.conversion is not None
@@ -1627,7 +1629,7 @@ def colorize(
 
     """
 
-    interpolations: list[tuple[int, _Interpolation]] = []
+    interpolations: list[tuple[int, _Interpolation[_t.Any]]] = []
     if isinstance(template, _Template):
         if args:
             raise TypeError("args can't be given with template")
