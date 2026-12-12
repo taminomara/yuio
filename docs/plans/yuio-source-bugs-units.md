@@ -200,6 +200,9 @@ Size: medium.
 #### U-25 — error messages for confits that can hold secrets should not leak those secrets
 Scope: either disable error messages per-config, or detect secret items automatically by traveling parsers.
 
+#### U-26 — ForwardingParser
+Scoe: make a simple parser that forwards every call to its inner parser (derive from `WrappingParser`), for situations where user needs to adjust one function without making full new parser.
+
 ## Closed without work
 
 BUG-1 through BUG-9; BUG-A1, BUG-A2, BUG-A3, BUG-A4, BUG-A11; FEATURE-28.
