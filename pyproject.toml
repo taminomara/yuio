@@ -37,7 +37,7 @@ test = [
     "pytest-cov==7.1.0",
     "pytest-regressions==2.11.0",
     "pytest==9.2.0",
-    "PyYaml==6.0.4",
+    "PyYaml==6.0.5",
     "sybil==9.3.0",
     "toml==0.10.2",
 ]
@@ -56,7 +56,7 @@ lint = [
 ]
 ci = [
     "genbadge[coverage]==1.1.3",
-    "PyGithub==2.9.1",
+    "PyGithub==2.11.0",
     "pytest-cov==7.1.0",
     "tox==4.65.0",
     "tox-uv==1.36.1",
