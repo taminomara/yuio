@@ -25,6 +25,15 @@ wrapped, and so on. This data is encapsulated in an instance of :class:`ReprCont
 
 .. autoclass:: ReprContext
     :members:
+    :exclude-members: cache_key
+
+    .. automethod:: scope
+
+    .. automethod:: get_color
+
+    .. automethod:: get
+
+    .. autoproperty:: cache_key
 
 Repr context may not always be available when a message is created, though.
 For example, we may know that we will be printing some data, but we don't know
@@ -186,6 +195,9 @@ Formatting utilities
 .. autoclass:: WithBaseColor
     :members:
 
+.. autoclass:: InScope
+    :members:
+
 .. autoclass:: Hr
     :members:
 
@@ -243,7 +255,6 @@ import reprlib
 import string
 import sys
 import types
-import unicodedata
 from dataclasses import dataclass
 from enum import Enum
 
@@ -255,6 +266,7 @@ import yuio.util
 from yuio.color import Color as _Color
 from yuio.util import UserString as _UserString
 from yuio.util import dedent as _dedent
+from yuio.util import line_width
 
 import yuio._typing_ext as _tx
 from typing import TYPE_CHECKING
@@ -303,6 +315,7 @@ __all__ = [
     "Format",
     "Hl",
     "Hr",
+    "InScope",
     "Indent",
     "JoinRepr",
     "JoinStr",
@@ -331,59 +344,6 @@ __all__ = [
     "repr_from_rich",
     "strip_color_tags",
 ]
-
-
-def line_width(s: str, /) -> int:
-    """
-    Calculates string width when the string is displayed
-    in a terminal.
-
-    This function makes effort to detect wide characters
-    such as emojis. If does not, however, work correctly
-    with extended grapheme clusters, and so it may fail
-    for emojis with modifiers, or other complex characters.
-
-    Example where it fails is ``👩🏽‍💻``. It consists
-    of four code points:
-
-    - Unicode Character `WOMAN` (``U+1F469``, ``👩``),
-    - Unicode Character `EMOJI MODIFIER FITZPATRICK TYPE-4` (``U+1F3FD``),
-    - Unicode Character `ZERO WIDTH JOINER` (``U+200D``),
-    - Unicode Character `PERSONAL COMPUTER` (``U+1F4BB``, ``💻``).
-
-    Since :func:`line_width` can't understand that these code points
-    are combined into a single emoji, it treats them separately,
-    resulting in answer `6` (`2` for every code point except `ZERO WIDTH JOINER`)::
-
-        >>> line_width("\U0001f469\U0001f3fd\U0000200d\U0001f4bb")
-        6
-
-    In all fairness, detecting how much space such an emoji will take
-    is not so straight forward, as that will depend on unicode capabilities
-    of a specific terminal. Since a lot of terminals will not handle such emojis
-    correctly, I've decided to go with this simplistic implementation.
-
-    """
-
-    # Note: it may be better to bundle `wcwidth` and use it instead of the code below.
-    # However, there is an issue that `wcwidth`'s results are not additive.
-    # In the above example, `wcswidth('👩🏽‍💻')` will see that it is two-spaces wide,
-    # while `sum(wcwidth(c) for c in '👩🏽‍💻')` will report that it is four-spaces wide.
-    # To render it properly, the widget will have to be aware of extended grapheme
-    # clusters, and generally this will be a lot of headache. Since most terminals
-    # won't handle these edge cases correctly, I don't want to bother.
-
-    if s.isascii():
-        # Fast path. Note that our renderer replaces unprintable characters
-        # with spaces, so ascii strings always have width equal to their length.
-        return len(s)
-    else:
-        # Long path. It kinda works, but not always, but most of the times...
-        return sum(
-            (unicodedata.east_asian_width(c) in "WF") + 1
-            for c in s
-            if unicodedata.category(c)[0] not in "MC"
-        )
 
 
 RichReprResult: _t.TypeAlias = _t.Iterable[
@@ -1040,6 +1000,35 @@ class ColorizedString:
 
         return res
 
+    def _with_base_color_owned(self, base_color: _Color, /) -> ColorizedString:
+        # `with_base_color` for a string no one else holds, keeping its pending
+        # link: when the string has no link and `base_color` changes none of its
+        # colors, the string itself, with `base_color` laid under its pending color.
+        if base_color == _Color.NONE:
+            return self
+        seen: set[int] = set()
+        for part in self._parts:
+            if isinstance(part, str):
+                continue
+            if isinstance(part, _Color):
+                if id(part) in seen:
+                    continue
+                if part is not _Color.NONE and base_color | part == part:
+                    seen.add(id(part))
+                    continue
+            elif not isinstance(part, LinkMarker):
+                continue
+            # The copy moves a link marker behind a no-wrap start, as wrapping
+            # expects, but re-opens a link closed at the end.
+            res = self.with_base_color(base_color)
+            res._active_url = self._active_url
+            return res
+        if id(self._active_color) not in seen:
+            self._active_color = base_color | self._active_color
+        if self._last_color is not None and id(self._last_color) not in seen:
+            self._last_color = base_color | self._last_color
+        return self
+
     def splitlines(self) -> list[ColorizedString]:
         """
         Split this string on newlines, preserving colors, no-wrap regions,
@@ -1399,40 +1388,54 @@ _F_SYNTAX = re.compile(
 def _percent_format(
     s: ColorizedString, args: object, ctx: ReprContext
 ) -> ColorizedString:
-    seen_mapping = False
-    arg_index = 0
+    formatter = _PercentFormatter(args, ctx)
     res = ColorizedString()
     for part in s:
         if isinstance(part, str):
-            pos = 0
-            for match in _S_SYNTAX.finditer(part):
-                if pos < match.start():
-                    res.append_str(part[pos : match.start()])
-                seen_mapping = seen_mapping or bool(match.group("mapping"))
-                last_color = res.active_color
-                arg_index, replaced = _percent_format_repl(
-                    match, args, arg_index, last_color, ctx
-                )
-                res += replaced
-                res.append_color(last_color)
-                pos = match.end()
-            if pos < len(part):
-                res.append_str(part[pos:])
+            formatter.format(res, part)
         else:
             res += part
-
-    if (isinstance(args, tuple) and arg_index < len(args)) or (
-        not isinstance(args, tuple)
-        and (
-            not hasattr(args, "__getitem__")
-            or isinstance(args, (str, bytes, bytearray))
-        )
-        and not seen_mapping
-        and not arg_index
-    ):
-        raise TypeError("not all arguments converted during string formatting")
-
+    formatter.finish()
     return res
+
+
+class _PercentFormatter:
+    # Formats the text runs of one message, taking arguments in order across them.
+
+    def __init__(self, args: object, ctx: ReprContext, /):
+        self._args = args
+        self._ctx = ctx
+        self._arg_index = 0
+        self._seen_mapping = False
+
+    def format(self, res: ColorizedString, text: str, /) -> None:
+        pos = 0
+        for match in _S_SYNTAX.finditer(text):
+            if pos < match.start():
+                res.append_str(text[pos : match.start()])
+            self._seen_mapping = self._seen_mapping or bool(match.group("mapping"))
+            last_color = res.active_color
+            self._arg_index, replaced = _percent_format_repl(
+                match, self._args, self._arg_index, last_color, self._ctx
+            )
+            res += replaced
+            res.append_color(last_color)
+            pos = match.end()
+        if pos < len(text):
+            res.append_str(text[pos:])
+
+    def finish(self) -> None:
+        args = self._args
+        if (isinstance(args, tuple) and self._arg_index < len(args)) or (
+            not isinstance(args, tuple)
+            and (
+                not hasattr(args, "__getitem__")
+                or isinstance(args, (str, bytes, bytearray))
+            )
+            and not self._seen_mapping
+            and not self._arg_index
+        ):
+            raise TypeError("not all arguments converted during string formatting")
 
 
 def _percent_format_repl(
@@ -1447,56 +1450,59 @@ def _percent_format_repl(
             raise ValueError("unsupported format character '%'")
         return arg_index, "%"
 
-    if match.group("format") in "rsa":
-        return _percent_format_repl_str(match, args, arg_index, base_color, ctx)
+    # Render over the position's color, so that the open scope's color doesn't cover it.
+    with ctx.scope(base_color):
+        if match.group("format") in "rsa":
+            return _percent_format_repl_str(match, args, arg_index, base_color, ctx)
 
-    if mapping := match.group("mapping"):
-        try:
-            fmt_arg = args[mapping]  # type: ignore
-        except TypeError:
-            raise TypeError("format requires a mapping") from None
-        fmt_arg, added_color = _unwrap_base_color(fmt_arg, ctx.theme)
-        if added_color:
-            fmt_args = {mapping: fmt_arg}
+        if mapping := match.group("mapping"):
+            try:
+                fmt_arg = args[mapping]  # type: ignore
+            except TypeError:
+                raise TypeError("format requires a mapping") from None
+            fmt_arg, added_color = _unwrap_base_color(fmt_arg, ctx)
+            if added_color:
+                fmt_args = {mapping: fmt_arg}
+            else:
+                fmt_args = args
+        elif isinstance(args, tuple):
+            try:
+                fmt_arg = args[arg_index]
+            except IndexError:
+                raise TypeError("not enough arguments for format string")
+            fmt_arg, added_color = _unwrap_base_color(fmt_arg, ctx)
+            begin = arg_index + 1
+            end = arg_index = (
+                arg_index
+                + 1
+                + (match.group("width") == "*")
+                + (match.group("precision") == "*")
+            )
+            fmt_args = (fmt_arg,) + args[begin:end]
+        elif arg_index == 0:
+            fmt_args, added_color = _unwrap_base_color(args, ctx)
+            arg_index += 1
         else:
-            fmt_args = args
-    elif isinstance(args, tuple):
-        try:
-            fmt_arg = args[arg_index]
-        except IndexError:
             raise TypeError("not enough arguments for format string")
-        fmt_arg, added_color = _unwrap_base_color(fmt_arg, ctx.theme)
-        begin = arg_index + 1
-        end = arg_index = (
-            arg_index
-            + 1
-            + (match.group("width") == "*")
-            + (match.group("precision") == "*")
-        )
-        fmt_args = (fmt_arg,) + args[begin:end]
-    elif arg_index == 0:
-        fmt_args, added_color = _unwrap_base_color(args, ctx.theme)
-        arg_index += 1
-    else:
-        raise TypeError("not enough arguments for format string")
 
     fmt = match.group(0) % fmt_args
     if added_color:
-        added_color = ctx.to_color(added_color)
         fmt = ColorizedString([base_color | added_color, fmt])
     return arg_index, fmt
 
 
-def _unwrap_base_color(x, theme: yuio.theme.Theme):
-    color = None
-    while isinstance(x, WithBaseColor):
-        x, base_color = x._msg, x._base_color
-        base_color = theme.to_color(base_color)
-        if color:
-            color = color | base_color
-        else:
-            color = base_color
-    return x, color
+def _unwrap_base_color(x, ctx: ReprContext) -> tuple[object, _Color | None]:
+    if not isinstance(x, (WithBaseColor, InScope)):
+        return x, None
+    with contextlib.ExitStack() as scopes:
+        while isinstance(x, (WithBaseColor, InScope)):
+            scopes.enter_context(
+                ctx._color_scope(x._base_color)
+                if isinstance(x, WithBaseColor)
+                else ctx.scope(*x._scopes, **x._attrs)
+            )
+            x = x._msg
+        return x, ctx.get(yuio.theme.COLOR)
 
 
 def _percent_format_repl_str(
@@ -1559,7 +1565,7 @@ def _percent_format_repl_str(
     multiline = "+" in flag
     highlighted = "#" in flag
 
-    res = ctx.convert(
+    res = ctx._convert(
         fmt_arg,
         match.group("format"),  # type: ignore
         multiline=multiline,
@@ -1576,7 +1582,7 @@ def _percent_format_repl_str(
         align = ">"
     res = _apply_format(res, width, precision, align, " ")
 
-    return arg_index, res.with_base_color(base_color)
+    return arg_index, res._with_base_color_owned(base_color)
 
 
 def _format_interpolation(
@@ -1588,7 +1594,7 @@ def _format_interpolation(
         or getattr(type(value), "__format__", None) is object.__format__
         or isinstance(value, (str, ColorizedString))
     ):
-        value = ctx.convert(value, interp.conversion, interp.format_spec)
+        value = ctx._convert(value, interp.conversion, interp.format_spec)
     else:
         value = ColorizedString(format(value, interp.format_spec))
 
@@ -1651,7 +1657,7 @@ def _apply_format(
 
 __TAG_RE = re.compile(
     rf"""
-          <c (?P<tag_open>[a-z0-9 _/@:-]+)>         # _Color tag open.
+          <c[ ](?P<tag_open>[ ]*[a-z][a-z0-9_-]*(?:[ ]+[a-z][a-z0-9_-]*)*[ ]*)>  # _Color tag open.
         | </c>                                      # _Color tag close.
         | \\(?P<punct>[{re.escape(string.punctuation)}])  # Escape character.
         | (?<!`)(`+)(?!`)(?P<code>.*?)(?<!`)\3(?!`) # Inline code block (backticks).
@@ -1661,32 +1667,41 @@ __TAG_RE = re.compile(
 __NEG_NUM_RE = re.compile(r"^-(0x[0-9a-fA-F]+|0b[01]+|\d+(e[+-]?\d+)?)$")
 __FLAG_RE = re.compile(r"^-[-a-zA-Z0-9_]*$")
 
+# Reading a color recurses through the open scopes, and opening one copies their path.
+__MAX_TAG_SCOPES = 64
+
 
 def colorize(
     template: str | _Template,
     /,
     *args: _t.Any,
     ctx: ReprContext,
-    default_color: _Color | str = _Color.NONE,
+    default_color: str | _Color | None = None,
 ) -> ColorizedString:
-    """colorize(line: str, /, *args: typing.Any, ctx: ReprContext, default_color: ~yuio.color.Color | str = Color.NONE, parse_cli_flags_in_backticks: bool = False) -> ColorizedString
-    colorize(line: ~string.templatelib.Template, /, *, ctx: ReprContext, default_color: ~yuio.color.Color | str = Color.NONE, parse_cli_flags_in_backticks: bool = False) -> ColorizedString
+    """colorize(line: str, /, *args: typing.Any, ctx: ReprContext, default_color: str | ~yuio.color.Color | None = None) -> ColorizedString
+    colorize(line: ~string.templatelib.Template, /, *, ctx: ReprContext, default_color: str | ~yuio.color.Color | None = None) -> ColorizedString
 
     Parse color tags and produce a colorized string.
 
     Apply ``default_color`` to the entire paragraph, and process color tags
-    and backticks within it.
+    and backticks within it. A color tag opens its names as scopes,
+    and a backtick span opens ``code`` or ``flag``, so a theme rule
+    can restyle them by context. Tags open at most 64 scopes at a time;
+    names past that add no color.
 
     :param line:
         text to colorize.
     :param args:
-        if given, string will be ``%``-formatted after parsing.
+        if given, string will be ``%``-formatted; each argument renders
+        with the tags around it open.
         Can't be given if `line` is :class:`~string.templatelib.Template`.
     :param ctx:
         :class:`ReprContext` that will be used to look up color tags
         and format arguments.
     :param default_color:
-        color or color tag to apply to the entire text.
+        color of the entire text: color names, opened as scopes around it;
+        or a :class:`~yuio.color.Color`, laid over the color of the open scope.
+        :data:`None` adds nothing.
     :returns:
         a colorized string.
 
@@ -1709,70 +1724,86 @@ def colorize(
     else:
         line = template
 
-    default_color = ctx.to_color(default_color)
-
-    res = ColorizedString(default_color)
-    stack = [default_color]
+    formatter = _PercentFormatter(args, ctx) if args else None
+    res = ColorizedString()
     last_pos = 0
     last_interp = 0
+
+    def append_text(s: str):
+        if formatter is None:
+            res.append_str(s)
+        else:
+            formatter.format(res, s)
 
     def append_to_res(s: str, start: int):
         nonlocal last_interp
 
+        res.append_color(ctx.get(yuio.theme.COLOR))
         index = 0
         while (
             last_interp < len(interpolations)
             and start + len(s) >= interpolations[last_interp][0]
         ):
             interp_start, interp = interpolations[last_interp]
-            res.append_str(
+            append_text(
                 s[
                     index : interp_start
                     - start
                     - 1  # This compensates for that `\0` we added above.
                 ]
             )
-            res.append_colorized_str(
-                _format_interpolation(interp, ctx).with_base_color(res.active_color)
-            )
+            field = _format_interpolation(interp, ctx)
+            res.append_colorized_str(field._with_base_color_owned(res.active_color))
             index = interp_start - start
             last_interp += 1
-        res.append_str(s[index:])
+        append_text(s[index:])
 
-    for tag in __TAG_RE.finditer(line):
-        append_to_res(line[last_pos : tag.start()], last_pos)
-        last_pos = tag.end()
+    guards: list[_t.ContextManager[None]] = []
+    if default_color is not None:
+        guards.append(ctx._color_scope(default_color))
+        guards[0].__enter__()
+    bottom = len(guards)
+    max_depth = len(ctx._scope.path) + __MAX_TAG_SCOPES
+    try:
+        for tag in __TAG_RE.finditer(line):
+            append_to_res(line[last_pos : tag.start()], last_pos)
+            last_pos = tag.end()
 
-        if name := tag.group("tag_open"):
-            color = stack[-1] | ctx.get_color(name)
-            res.append_color(color)
-            stack.append(color)
-        elif code := tag.group("code"):
-            code = code.replace("\n", " ")
-            code_pos = tag.start("code")
-            if code.startswith(" ") and code.endswith(" ") and not code.isspace():
-                code = code[1:-1]
-                code_pos += 1
-            if __FLAG_RE.match(code) and not __NEG_NUM_RE.match(code):
-                res.append_color(stack[-1] | ctx.get_color("flag"))
-            else:
-                res.append_color(stack[-1] | ctx.get_color("code"))
-            res.start_no_wrap()
-            append_to_res(code, code_pos)
-            res.end_no_wrap()
-            res.append_color(stack[-1])
-        elif punct := tag.group("punct"):
-            append_to_res(punct, tag.start("punct"))
-        elif len(stack) > 1:
-            stack.pop()
-            res.append_color(stack[-1])
+            if name := tag.group("tag_open"):
+                # With no room left this opens nothing, but still pairs with a `</c>`.
+                names = name.split()[: max_depth - len(ctx._scope.path)]
+                guard = ctx.scope(*names)
+                guard.__enter__()
+                guards.append(guard)
+            elif code := tag.group("code"):
+                code = code.replace("\n", " ")
+                code_pos = tag.start("code")
+                if code.startswith(" ") and code.endswith(" ") and not code.isspace():
+                    code = code[1:-1]
+                    code_pos += 1
+                if __FLAG_RE.match(code) and not __NEG_NUM_RE.match(code):
+                    span = "flag"
+                else:
+                    span = "code"
+                with ctx.scope(span):
+                    res.start_no_wrap()
+                    append_to_res(code, code_pos)
+                    res.end_no_wrap()
+            elif punct := tag.group("punct"):
+                # Not `%`-formatted, so `\%` escapes a format directive.
+                res.append_color(ctx.get(yuio.theme.COLOR))
+                res.append_str(punct)
+            elif len(guards) > bottom:
+                guards.pop().__exit__(None, None, None)
 
-    append_to_res(line[last_pos:], last_pos)
+        append_to_res(line[last_pos:], last_pos)
+    finally:
+        while guards:
+            guards.pop().__exit__(None, None, None)
 
-    if args:
-        return res.percent_format(args, ctx)
-    else:
-        return res
+    if formatter is not None:
+        formatter.finish()
+    return res
 
 
 def strip_color_tags(s: str) -> str:
@@ -2244,7 +2275,7 @@ class _ReprContextState(Enum):
 
 
 @_t.final
-class ReprContext:
+class ReprContext(yuio.theme._StyleContext):
     """
     Context object that tracks repr settings and ensures that recursive objects
     are handled properly.
@@ -2287,17 +2318,10 @@ class ReprContext:
         max_depth: int | None = None,
         width: int | None = None,
     ):
-        self.term = term
-        """
-        Current term.
+        super().__init__(theme, term.is_unicode)
 
-        """
-
-        self.theme = theme
-        """
-        Current theme.
-
-        """
+        self._term = term
+        self._theme = theme
 
         self.multiline: bool = multiline if multiline is not None else False
         """
@@ -2334,45 +2358,175 @@ class ReprContext:
         import yuio.hl
 
         self._hl, _ = yuio.hl.get_highlighter("repr")
-        self._base_color = theme.get_color("msg/text:code/repr")
+
+    @property
+    def term(self) -> yuio.term.Term:
+        """
+        Current term.
+
+        """
+
+        return self._term
+
+    @property
+    def theme(self) -> yuio.theme.Theme:
+        """
+        Current theme.
+
+        """
+
+        return self._theme
 
     @staticmethod
-    def make_dummy(is_unicode: bool = True) -> ReprContext:
+    def make_dummy(
+        *,
+        theme: yuio.theme.Theme | None = None,
+        is_unicode: bool = True,
+        color_support: yuio.term.ColorSupport = yuio.term.ColorSupport.NONE,
+        palette: yuio.term.TerminalPalette | None = None,
+    ) -> ReprContext:
         """
-        Make a dummy repr context with default settings and no width.
+        Make a dummy repr context with default settings and no width,
+        for a terminal that writes nowhere.
+
+        A context made with no `theme` reads color names and rules as an empty
+        theme, whatever is later set on its theme; pass `theme` to get a dummy
+        context with colors and rules.
+
+        :param theme:
+            theme to adapt for the terminal with
+            :meth:`~yuio.theme.Theme.for_term`. By default, a new empty
+            :class:`~yuio.theme.Theme` is used as is.
+        :param is_unicode:
+            whether the terminal supports unicode characters.
+        :param color_support:
+            terminal's capability for coloring output.
+        :param palette:
+            colors the terminal reported, passed to
+            :meth:`~yuio.theme.Theme.for_term`.
 
         """
 
-        return ReprContext(
-            term=yuio.term.Term(yuio.util.ClosedIO(), is_unicode=is_unicode),
-            theme=yuio.theme.Theme(),
+        term = yuio.term.Term(
+            yuio.util.ClosedIO(), color_support=color_support, is_unicode=is_unicode
         )
+        if theme is None:
+            theme = yuio.theme.Theme()
+        else:
+            theme = theme.for_term(term, palette)
+        return ReprContext(term=term, theme=theme)
 
-    def get_color(self, paths: str, /) -> yuio.color.Color:
+    def _convert(
+        self,
+        value: _t.Any,
+        conversion: _t.Literal["a", "r", "s"] | None,
+        format_spec: str | None = None,
+        /,
+        *,
+        multiline: bool | None = None,
+        highlighted: bool | None = None,
+        width: int | None | yuio.Missing = yuio.MISSING,
+        max_depth: int | None = None,
+    ) -> ColorizedString:
+        # `convert` without the open scope's color laid under the result.
+        if format_spec:
+            match = _F_SYNTAX.match(format_spec)
+            if not match:
+                raise ValueError(f"invalid format specifier {format_spec!r}")
+            fill = match.group("fill")
+            align = match.group("align")
+            if align == "=":
+                raise ValueError("'=' alignment not allowed in string format specifier")
+            flags = match.group("flags")
+            if "#" in flags:
+                highlighted = True
+            if "+" in flags:
+                multiline = True
+            zero = match.group("zero")
+            if zero and not fill:
+                fill = zero
+            format_width = match.group("width")
+            if format_width:
+                format_width = int(format_width)
+            else:
+                format_width = None
+            format_width_grouping = match.group("width_grouping")
+            if format_width_grouping:
+                raise ValueError(f"cannot specify {format_width_grouping!r} with 's'")
+            format_precision = match.group("precision")
+            if format_precision:
+                format_precision = int(format_precision)
+            else:
+                format_precision = None
+            type = match.group("type")
+            if type and type != "s":
+                raise ValueError(f"unknown format code {type!r}")
+        else:
+            format_width = format_precision = align = fill = None
+
+        if conversion == "r":
+            res = self._print(
+                value,
+                multiline=multiline,
+                highlighted=highlighted,
+                use_str=False,
+                width=width,
+                max_depth=max_depth,
+            )
+        elif conversion == "a":
+            res = ColorizedString()
+            for part in self._print(
+                value,
+                multiline=multiline,
+                highlighted=highlighted,
+                use_str=False,
+                width=width,
+                max_depth=max_depth,
+            ):
+                if isinstance(part, _UserString):
+                    res += part._wrap(
+                        part.encode(encoding="unicode_escape").decode("ascii")
+                    )
+                elif isinstance(part, str):
+                    res += part.encode(encoding="unicode_escape").decode("ascii")
+                else:
+                    res += part
+        elif not conversion or conversion == "s":
+            res = self._print(
+                value,
+                multiline=multiline,
+                highlighted=highlighted,
+                use_str=True,
+                width=width,
+                max_depth=max_depth,
+            )
+        else:
+            raise ValueError(
+                f"unknown conversion {conversion!r}, should be 'a', 'r', or 's'"
+            )
+
+        return _apply_format(res, format_width, format_precision, align, fill)
+
+    @property
+    def cache_key(self) -> _t.Hashable:
         """
-        Lookup a color by path.
+        A key that differs when the open scopes, the settings of this context,
+        or the terminal's support for Unicode or colors differ.
+
+        Keep it beside text rendered in this context, and render the text again
+        when the key differs. Keys are compared for equality only.
 
         """
 
-        return self.theme.get_color(paths)
-
-    def to_color(
-        self, color_or_path: yuio.color.Color | str | None, /
-    ) -> yuio.color.Color:
-        """
-        Convert color or color path to color.
-
-        """
-
-        return self.theme.to_color(color_or_path)
-
-    def get_msg_decoration(self, name: str, /) -> str:
-        """
-        Get message decoration by name.
-
-        """
-
-        return self.theme.get_msg_decoration(name, is_unicode=self.term.is_unicode)
+        return (
+            super().cache_key,
+            self.width,
+            self.multiline,
+            self.highlighted,
+            self.max_depth,
+            # Links print their URL when there are no colors.
+            self._term.supports_colors,
+        )
 
     def _flush_sep(self, trim: bool = False):
         if self._pending_sep is not None:
@@ -2384,7 +2538,8 @@ class ReprContext:
 
     def _flush_line(self):
         if self.multiline:
-            self._line.append_color(self._base_color)
+            code = self.scope("hl", syntax="repr")
+            self._line.append_color(code.get(yuio.theme.COLOR))
             self._line.append_str("\n")
             if self._indent:
                 self._line.append_str("  " * self._indent)
@@ -2401,9 +2556,7 @@ class ReprContext:
 
     def _push_color(self, tag: str):
         if self.highlighted:
-            self._line.append_color(
-                self._base_color | self.theme.to_color(f"hl/{tag}:repr")
-            )
+            self._line.append_color(self.scope("hl", syntax="repr").get_color(tag))
 
     def _push_token(self, content: str, tag: str):
         self._flush_sep_and_line()
@@ -2455,7 +2608,8 @@ class ReprContext:
         :param max_depth:
             if given, overrides settings passed to :class:`ReprContext` for this call.
         :returns:
-            a colorized string containing representation of the `value`.
+            a colorized string containing representation of the `value`,
+            laid over the color of the open scope.
         :raises:
             this method does not raise any errors. If any inner object raises an
             exception, this function returns a colorized string with
@@ -2470,7 +2624,7 @@ class ReprContext:
             use_str=False,
             width=width,
             max_depth=max_depth,
-        )
+        )._with_base_color_owned(self.get(yuio.theme.COLOR))
 
     def str(
         self,
@@ -2496,7 +2650,8 @@ class ReprContext:
         :param max_depth:
             if given, overrides settings passed to :class:`ReprContext` for this call.
         :returns:
-            a colorized string containing string representation of the `value`.
+            a colorized string containing string representation of the `value`,
+            laid over the color of the open scope.
         :raises:
             this method does not raise any errors. If any inner object raises an
             exception, this function returns a colorized string with
@@ -2511,7 +2666,7 @@ class ReprContext:
             use_str=True,
             width=width,
             max_depth=max_depth,
-        )
+        )._with_base_color_owned(self.get(yuio.theme.COLOR))
 
     def convert(
         self,
@@ -2551,7 +2706,8 @@ class ReprContext:
         :param max_depth:
             if given, overrides settings passed to :class:`ReprContext` for this call.
         :returns:
-            a colorized string containing string representation of the `value`.
+            a colorized string containing string representation of the `value`,
+            padded, and laid over the color of the open scope.
         :raises:
             :class:`ValueError` if `conversion` or `format_spec` are invalid.
 
@@ -2623,80 +2779,15 @@ class ReprContext:
 
         """
 
-        if format_spec:
-            match = _F_SYNTAX.match(format_spec)
-            if not match:
-                raise ValueError(f"invalid format specifier {format_spec!r}")
-            fill = match.group("fill")
-            align = match.group("align")
-            if align == "=":
-                raise ValueError("'=' alignment not allowed in string format specifier")
-            flags = match.group("flags")
-            if "#" in flags:
-                highlighted = True
-            if "+" in flags:
-                multiline = True
-            zero = match.group("zero")
-            if zero and not fill:
-                fill = zero
-            format_width = match.group("width")
-            if format_width:
-                format_width = int(format_width)
-            else:
-                format_width = None
-            format_width_grouping = match.group("width_grouping")
-            if format_width_grouping:
-                raise ValueError(f"cannot specify {format_width_grouping!r} with 's'")
-            format_precision = match.group("precision")
-            if format_precision:
-                format_precision = int(format_precision)
-            else:
-                format_precision = None
-            type = match.group("type")
-            if type and type != "s":
-                raise ValueError(f"unknown format code {type!r}")
-        else:
-            format_width = format_precision = align = fill = None
-
-        if conversion == "r":
-            res = self.repr(
-                value,
-                multiline=multiline,
-                highlighted=highlighted,
-                width=width,
-                max_depth=max_depth,
-            )
-        elif conversion == "a":
-            res = ColorizedString()
-            for part in self.repr(
-                value,
-                multiline=multiline,
-                highlighted=highlighted,
-                width=width,
-                max_depth=max_depth,
-            ):
-                if isinstance(part, _UserString):
-                    res += part._wrap(
-                        part.encode(encoding="unicode_escape").decode("ascii")
-                    )
-                elif isinstance(part, str):
-                    res += part.encode(encoding="unicode_escape").decode("ascii")
-                else:
-                    res += part
-        elif not conversion or conversion == "s":
-            res = self.str(
-                value,
-                multiline=multiline,
-                highlighted=highlighted,
-                width=width,
-                max_depth=max_depth,
-            )
-        else:
-            raise ValueError(
-                f"unknown conversion {conversion!r}, should be 'a', 'r', or 's'"
-            )
-
-        return _apply_format(res, format_width, format_precision, align, fill)
+        return self._convert(
+            value,
+            conversion,
+            format_spec,
+            multiline=multiline,
+            highlighted=highlighted,
+            width=width,
+            max_depth=max_depth,
+        )._with_base_color_owned(self.get(yuio.theme.COLOR))
 
     def hl(
         self,
@@ -2714,18 +2805,18 @@ class ReprContext:
         :param value:
             result of :func:`repr` that needs highlighting.
         :returns:
-            highlighted string.
+            highlighted string, laid over the color of the open scope.
 
         """
 
         highlighted = highlighted if highlighted is not None else self.highlighted
 
         if highlighted:
-            return self._hl.highlight(
-                value, theme=self.theme, syntax="repr", default_color=self._base_color
-            )
+            res = self._hl.highlight(value, self, syntax="repr")
         else:
-            return ColorizedString(value)
+            res = ColorizedString(value)
+        # A highlighter may return a string it keeps.
+        return res.with_base_color(self.get(yuio.theme.COLOR))
 
     @contextlib.contextmanager
     def with_settings(
@@ -2873,12 +2964,7 @@ class ReprContext:
         self._flush_sep_and_line()
 
         if hl and self.highlighted:
-            self._line += self._hl.highlight(
-                convert(value),
-                theme=self.theme,
-                syntax="repr",
-                default_color=self._base_color,
-            )
+            self._line += self._hl.highlight(convert(value), self, syntax="repr")
         else:
             self._line.append_str(convert(value))
 
@@ -3322,46 +3408,47 @@ class _JoinBase(_StrBase):
 
     def _render(
         self,
-        theme: yuio.theme.Theme,
+        ctx: ReprContext,
         to_str: _t.Callable[[_t.Any], ColorizedString],
     ) -> ColorizedString:
         res = ColorizedString()
-        color = theme.to_color(self._color)
 
         size = len(self._collection)
         if not size:
             res += self._fallback
             return res
-        elif size == 1:
-            return to_str(self._collection[0]).with_base_color(color)
-        elif size == 2:
-            res.append_colorized_str(to_str(self._collection[0]).with_base_color(color))
-            res.append_str(self._sep if self._sep_two is None else self._sep_two)
-            res.append_colorized_str(to_str(self._collection[1]).with_base_color(color))
+
+        with ctx._color_scope(self._color):
+            if size == 1:
+                return to_str(self._collection[0])
+            elif size == 2:
+                res.append_colorized_str(to_str(self._collection[0]))
+                res.append_str(self._sep if self._sep_two is None else self._sep_two)
+                res.append_colorized_str(to_str(self._collection[1]))
+                return res
+
+            if self._limit:
+                limit = last_i = self._limit
+            else:
+                limit = size
+                last_i = size - 1
+
+            sep = self._sep
+            sep_last = self._sep if self._sep_last is None else self._sep_last
+
+            do_sep = False
+            for i, value in enumerate(self._collection):
+                if i == last_i and limit + 1 < size:
+                    res.append_str(self._limit_msg.format(n=size - limit))
+                    break
+                if do_sep:
+                    if i == last_i:
+                        res.append_str(sep_last)
+                    else:
+                        res.append_str(sep)
+                res.append_colorized_str(to_str(value))
+                do_sep = True
             return res
-
-        if self._limit:
-            limit = last_i = self._limit
-        else:
-            limit = size
-            last_i = size - 1
-
-        sep = self._sep
-        sep_last = self._sep if self._sep_last is None else self._sep_last
-
-        do_sep = False
-        for i, value in enumerate(self._collection):
-            if i == last_i and limit + 1 < size:
-                res.append_str(self._limit_msg.format(n=size - limit))
-                break
-            if do_sep:
-                if i == last_i:
-                    res.append_str(sep_last)
-                else:
-                    res.append_str(sep)
-            res.append_colorized_str(to_str(value).with_base_color(color))
-            do_sep = True
-        return res
 
 
 @_t.final
@@ -3383,7 +3470,10 @@ class JoinStr(_JoinBase):
     :param fallback:
         printed if collection is empty.
     :param color:
-        color applied to elements of the collection.
+        color of the elements of the collection: color names, opened as scopes
+        around each element, so a theme rule can restyle them by context;
+        or a :class:`~yuio.color.Color`, laid over the color of the open scope.
+        :data:`None` adds nothing.
     :param limit:
         truncate number of entries to this limit.
     :param limit_msg:
@@ -3399,7 +3489,7 @@ class JoinStr(_JoinBase):
     """
 
     def __colorized_str__(self, ctx: ReprContext) -> ColorizedString:
-        return self._render(ctx.theme, ctx.str)
+        return self._render(ctx, ctx.str)
 
 
 @_t.final
@@ -3421,7 +3511,10 @@ class JoinRepr(_JoinBase):
     :param fallback:
         printed if collection is empty.
     :param color:
-        color applied to elements of the collection.
+        color of the elements of the collection: color names, opened as scopes
+        around each element, so a theme rule can restyle them by context;
+        or a :class:`~yuio.color.Color`, laid over the color of the open scope.
+        :data:`None` adds nothing.
     :param limit:
         truncate number of entries to this limit.
     :param limit_msg:
@@ -3437,7 +3530,7 @@ class JoinRepr(_JoinBase):
     """
 
     def __colorized_str__(self, ctx: ReprContext) -> ColorizedString:
-        return self._render(ctx.theme, ctx.repr)
+        return self._render(ctx, ctx.repr)
 
 
 And = JoinStr.and_
@@ -3827,7 +3920,7 @@ class Hl(_StrBase):
 
         res = ColorizedString()
         res.start_no_wrap()
-        res += highlighter.highlight(code, theme=ctx.theme, syntax=syntax_name)
+        res += highlighter.highlight(code, ctx, syntax=syntax_name)
         res.end_no_wrap()
         if self._args:
             res = res.percent_format(self._args, ctx)
@@ -3864,7 +3957,8 @@ class Wrap(_StrBase):
         if set to :data:`True` (default), words that don't fit into a single line
         will be split into multiple lines.
     :param overflow:
-        Pass :data:`True` to trim overflowing lines and replace them with ellipsis.
+        Pass :data:`True` to trim overflowing lines and end them with
+        :data:`yuio.theme.OVERFLOW`.
     :param break_long_nowrap_words:
         if set to :data:`True`, words in no-wrap regions that don't fit
         into a single line will be split into multiple lines.
@@ -3929,7 +4023,7 @@ class Wrap(_StrBase):
 
         overflow = self._overflow
         if overflow is True:
-            overflow = ctx.get_msg_decoration("overflow")
+            overflow = ctx.get(yuio.theme.OVERFLOW)
 
         res = ColorizedString()
         res.start_no_wrap()
@@ -3968,7 +4062,9 @@ class WithBaseColor(_StrBase):
     :param msg:
         message to highlight.
     :param base_color:
-        color that will be added under the message.
+        color names, opened as scopes around the message, so a theme rule
+        can restyle them by context; or a :class:`~yuio.color.Color`, laid over
+        the color of the open scope. :data:`None` adds nothing.
 
     """
 
@@ -3977,7 +4073,7 @@ class WithBaseColor(_StrBase):
         msg: Colorable,
         /,
         *,
-        base_color: str | _Color,
+        base_color: str | _Color | None,
     ):
         self._msg = msg
         self._base_color = base_color
@@ -3987,7 +4083,68 @@ class WithBaseColor(_StrBase):
         yield "base_color", self._base_color
 
     def __colorized_str__(self, ctx: ReprContext) -> ColorizedString:
-        return ctx.str(self._msg).with_base_color(ctx.to_color(self._base_color))
+        with ctx._color_scope(self._base_color):
+            return ctx.str(self._msg)
+
+
+@_t.final
+@repr_from_rich
+class InScope(_StrBase):
+    """
+    Lazy wrapper that renders the given colorable inside a scope, so theme rules
+    for that scope apply to it. The scope's :data:`~yuio.theme.MARKER` is not drawn.
+
+    :param msg:
+        message to render inside the scope.
+    :param scopes:
+        scopes to open, each directly inside the one before,
+        as in :meth:`ReprContext.scope`.
+    :param attrs:
+        attributes of the last scope, when all scopes are given as names.
+    :raises:
+        :class:`ValueError` and :class:`TypeError`, as :meth:`ReprContext.scope` does.
+    :example:
+        .. code-block:: python
+
+            yuio.io.info(
+                "Backup: %s",
+                yuio.string.InScope("no space left", "row", status="failed"),
+            )
+
+    """
+
+    @_t.overload
+    def __init__(
+        self,
+        msg: Colorable,
+        /,
+        *scopes: str | _Color | tuple[str, _t.Mapping[str, str | int | None]],
+    ): ...
+    @_t.overload
+    def __init__(
+        self, msg: Colorable, name: str, /, *names: str, **attrs: str | int | None
+    ): ...
+    def __init__(
+        self,
+        msg: Colorable,
+        /,
+        *scopes: yuio.theme._ScopeArg,
+        **attrs: str | int | None,
+    ):
+        self._msg = msg
+        self._scopes = scopes
+        self._attrs = attrs
+        yuio.theme._check_scopes(scopes, attrs)
+
+    def __rich_repr__(self) -> RichReprResult:
+        yield None, self._msg
+        for scope in self._scopes:
+            yield None, scope
+        yield from self._attrs.items()
+
+    def __colorized_str__(self, ctx: ReprContext) -> ColorizedString:
+        with ctx.scope(*self._scopes, **self._attrs):
+            return ctx.str(self._msg)
 
 
 @repr_from_rich
@@ -4005,14 +4162,16 @@ class Hr(_StrBase):
         -   ``1`` prints normal ruler,
         -   ``2`` prints bold ruler.
 
-        Additional styles can be added through
-        :attr:`Theme.msg_decorations <yuio.theme.Theme.msg_decorations_unicode>`.
+        More weights come from theme rules that set :data:`yuio.theme.RULER`
+        on ``hr[weight=…]``.
     :param width:
         if given, overrides the width from the context.
     :param overflow:
         pass :data:`False` to disable trimming `msg` to terminal width.
+        A trimmed line ends with :data:`yuio.theme.OVERFLOW`.
     :param kwargs:
-        Other keyword arguments override corresponding decorations from the theme:
+        Other keyword arguments override the corresponding fields
+        of :data:`yuio.theme.RULER`:
 
         :`left_start`:
             start of the ruler to the left of the message.
@@ -4077,19 +4236,22 @@ class Hr(_StrBase):
         if width is None:
             width = 80
 
-        color = ctx.get_color(f"msg/decoration:hr/{self._weight}")
+        msg = ctx.str(self._msg)
+        # As text: a bool weight names a ruler, and an int enum is its number.
+        hr = ctx.scope("hr", weight=f"{self._weight}")
+        color = hr.get(yuio.theme.COLOR)
+        parts = hr.get(yuio.theme.RULER)
 
         res = ColorizedString(color)
         res.start_no_wrap()
 
-        msg = ctx.str(self._msg)
         if not msg:
-            res.append_str(self._make_whole(width, ctx))
+            res.append_str(self._make_whole(width, parts))
             return res
 
         overflow = self._overflow
         if overflow is True:
-            overflow = ctx.get_msg_decoration("overflow")
+            overflow = ctx.get(yuio.theme.OVERFLOW)
 
         sep = False
         for line in msg.wrap(
@@ -4108,71 +4270,38 @@ class Hr(_StrBase):
                 res.append_colorized_str(line)
                 return res
 
-            res.append_str(self._make_left(line_w_fill_l, ctx))
+            res.append_str(self._make_left(line_w_fill_l, parts))
             res.append_colorized_str(line)
-            res.append_str(self._make_right(line_w_fill_r, ctx))
+            res.append_str(self._make_right(line_w_fill_r, parts))
 
             sep = True
 
         return res
 
-    def _make_left(self, w: int, ctx: ReprContext):
-        weight = self._weight
-        start = (
-            self._left_start
-            if self._left_start is not None
-            else ctx.get_msg_decoration(f"hr/{weight}/left_start")
-        )
+    def _make_left(self, w: int, parts: yuio.theme.RulerParts):
+        start = self._left_start if self._left_start is not None else parts.left_start
         middle = (
-            self._left_middle
-            if self._left_middle is not None
-            else ctx.get_msg_decoration(f"hr/{weight}/left_middle")
+            self._left_middle if self._left_middle is not None else parts.left_middle
         ) or " "
-        end = (
-            self._left_end
-            if self._left_end is not None
-            else ctx.get_msg_decoration(f"hr/{weight}/left_end")
-        )
+        end = self._left_end if self._left_end is not None else parts.left_end
 
         return _make_left(w, start, middle, end)
 
-    def _make_right(self, w: int, ctx: ReprContext):
-        weight = self._weight
+    def _make_right(self, w: int, parts: yuio.theme.RulerParts):
         start = (
-            self._right_start
-            if self._right_start is not None
-            else ctx.get_msg_decoration(f"hr/{weight}/right_start")
+            self._right_start if self._right_start is not None else parts.right_start
         )
         middle = (
-            self._right_middle
-            if self._right_middle is not None
-            else ctx.get_msg_decoration(f"hr/{weight}/right_middle")
+            self._right_middle if self._right_middle is not None else parts.right_middle
         ) or " "
-        end = (
-            self._right_end
-            if self._right_end is not None
-            else ctx.get_msg_decoration(f"hr/{weight}/right_end")
-        )
+        end = self._right_end if self._right_end is not None else parts.right_end
 
         return _make_right(w, start, middle, end)
 
-    def _make_whole(self, w: int, ctx: ReprContext):
-        weight = self._weight
-        start = (
-            self._left_start
-            if self._left_start is not None
-            else ctx.get_msg_decoration(f"hr/{weight}/left_start")
-        )
-        middle = (
-            self._middle
-            if self._middle is not None
-            else ctx.get_msg_decoration(f"hr/{weight}/middle")
-        ) or " "
-        end = (
-            self._right_end
-            if self._right_end is not None
-            else ctx.get_msg_decoration(f"hr/{weight}/right_end")
-        )
+    def _make_whole(self, w: int, parts: yuio.theme.RulerParts):
+        start = self._left_start if self._left_start is not None else parts.left_start
+        middle = (self._middle if self._middle is not None else parts.middle) or " "
+        end = self._right_end if self._right_end is not None else parts.right_end
 
         start_w = line_width(start)
         middle_w = line_width(middle)

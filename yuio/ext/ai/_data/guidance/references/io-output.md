@@ -40,10 +40,13 @@ so importing `yuio.io` constructs nothing. The proxies use that same object, so
 `yuio.io.stderr.enabled = False` silences `yuio.io.info` and the rest.
 
 `info`/`warning`/`success`/`error`/`failure`/`error_with_tb`/
-`failure_with_tb`/`heading` each set their own defaults (`tag="info"`/
+`failure_with_tb` each set their own defaults (`tag="info"`/
 `"warning"`/etc., `wrap=True`, `add_newline=True`) before delegating to
-`raw()`; `heading` sets `tag=f"heading/{level}"` and is otherwise printed like
-any other message. `error_with_tb`/`failure_with_tb` default `exc_info=True`,
+`raw()`. `heading` sets `wrap=True` and `add_newline=True` too, but doesn't
+call `raw()`: it prints through the same pipeline inside the scope
+`heading[level=…]` instead of `msg[tag=…]`, so a channel that overrides `raw()`
+doesn't see headings (passing `tag=` makes it a plain `raw(..., tag=...)`
+call). `error_with_tb`/`failure_with_tb` default `exc_info=True`,
 which captures `sys.exc_info()` — call them from an `except`/`__exit__` block.
 `br` skips all that and prints a bare `"\n"` straight through `raw()` (no
 defaults set); `hr` builds a `yuio.string.Hr(...)` and routes through `info()`
@@ -54,7 +57,7 @@ setting its own.
 any other destination, construct your own `MessageChannel(term)` or
 `MessageChannel.from_stream(stream)` (see "MessageChannel" below).
 
-### `raw()` — the primitive every print function delegates to
+### `raw()` — print a message with no defaults
 
 ```python
 def raw(
@@ -74,10 +77,14 @@ same parameters and forwards them to `yuio.io.stderr.raw()`.
 `theme=`/`multiline=`/`highlighted=`/`max_depth=`/`width=`; set those on the
 channel, which formats for its own destination.
 
-- `tag`: looks up decoration by path `{tag}` and color by path `msg/text:{tag}`
-  (see `theming.md`). Pass a custom `tag="<name>"` to select a
-  `msg/text:<name>` color defined in a `Theme` subclass instead of inline
-  `<c>` tags per call.
+- `tag`: the message renders inside the scope `msg[tag=<tag>]`. The scope's
+  color is the text's, and its `yuio.theme.MARKER`, drawn in the color of the
+  `marker` leaf, goes before the first line (see `theming.md`). Pass a custom
+  `tag="<name>"` and give a `Theme` subclass a rule
+  `"msg[tag=<name>]": [color, yuio.theme.MARKER("* ")]` instead of inline
+  `<c>` tags per call. A selector can test only a tag made of `[A-Za-z0-9_:-]`;
+  any other tag, such as `error/fatal`, still opens `msg` but takes only the
+  rules for a bare `msg`.
 - To print past a pause use `SuspendOutput().stderr` (or `.stdout`) — a channel
   has no bypass of its own. A pause only holds `yuio.io.stderr`/`yuio.io.stdout`
   when they write to the terminal that tasks are drawn on, plus any channel over
@@ -180,7 +187,8 @@ them by purpose — full signatures live in `strings.md`:
   (not classes — they return a `JoinStr`).
 - Count-aware text: `Plural`, and `Ordinal` (a function returning a `Plural`).
 - Lazy value/type rendering: `Format`, `Repr`, `TypeRepr`.
-- Layout: `Indent`, `Stack`, `Wrap`, `Hr`, `WithBaseColor`.
+- Layout: `Indent`, `Stack`, `Wrap`, `Hr`.
+- Color of one value: `WithBaseColor`, `InScope`.
 - Links & structured text: `Link`, `Md` / `Rst` / `Hl`.
 
 ```python
@@ -230,12 +238,23 @@ Highlighting registry, keyed by syntax name:
 
 ```python
 highlighter, canonical_syntax = yuio.hl.get_highlighter("python")
-line = highlighter.highlight(code, theme=theme, syntax=canonical_syntax)
+line = highlighter.highlight(code, ctx, syntax=canonical_syntax)
 ```
 
+`ctx` is a `yuio.string.ReprContext` (`channel.make_repr_context()`, or
+`yuio.string.ReprContext.make_dummy(theme=...)`); open `ctx.scope(color)`
+around the call to lay a color under the code. `highlight` draws inside the
+scope `hl[syntax=<canonical>]`, and each token is a scope inside it: theme rules
+name the canonical syntax, `hl[syntax=py] kwd`, never `python`. A highlighted
+value that `ReprContext` prints (`%#r`), and a multiline one (`%+r`) from its
+first line break, draw under `hl[syntax=repr]`, which a rule on `hl[syntax=py]`
+doesn't reach. A highlighter of your own subclasses
+`yuio.hl.SyntaxHighlighter` and implements
+`_highlight_code(code, ctx, /, *, syntax)`, which runs with `hl` open.
+
 `yuio.hl.register_highlighter(syntaxes: list[str], highlighter)` adds new
-entries (first name in the list is canonical, used to look up
-`msg/text:code/{syntax}`). **Registered syntaxes: `text`/`plain`, `py`/`py3`/
+entries (first name in the list is canonical, the value of `hl`'s `syntax`
+attribute). **Registered syntaxes: `text`/`plain`, `py`/`py3`/
 `python`/`python3`/`repr`, `sh`/`bash`/`console`, `sh-usage`/`bash-usage`,
 `diff`, `json`, `yaml`/`yml`, `toml`, and the `tb`/`traceback`/`py-tb`/...
 traceback family — there is no SQL highlighter.** A non-empty unknown syntax name emits a `YuioWarning`
@@ -335,17 +354,20 @@ they are. Yuio wraps them on its own the first time it needs the task display
 (a task, a question, a message to the terminal, or the first `setup`), so
 `setup(wrap_stdio=False)` has to be the first call into `yuio.io` to prevent it.
 
-`raw()` on a channel goes `make_repr_context` → `_get_indent` → apply
-`wrap`/`Indent` → `_print`. To redirect a channel's output (e.g. into a rolling
-pane, as `LogTask` does — see `io-tasks.md`), override the protected hooks —
-**override, never call directly**:
+`raw()` on a channel goes `make_repr_context` → `_get_indent` → the message's
+marker → apply `wrap`/`Indent` → `_print`. To redirect a channel's output (e.g.
+into a rolling pane, as `LogTask` does — see `io-tasks.md`), override the
+protected hooks — **override, never call directly**:
 
 ```python
 def _print(self, msg: ColorizedString, ctx: ReprContext) -> None: ...
-def _get_indent(self, tag: str | None, ctx) -> tuple[AnyString, AnyString]: ...
+def _get_indent(self, ctx: ReprContext, /) -> tuple[AnyString, AnyString]: ...
 ```
 
-`_print` is where a channel writes to its destination.
+`_print` is where a channel writes to its destination. `_get_indent` returns
+only the channel's own prefix for the first and the following lines, read
+before the message's scope opens (`("", "")` by default); `raw()` adds the
+message's marker after it.
 `MessageChannelBase._print` raises `NotImplementedError`: derive from
 `MessageChannelBase` and implement it (as `LogTask.channel` does), or derive
 from `MessageChannel` to inherit the direct write to `term.ostream`.
@@ -420,7 +442,9 @@ the count through the table above (any count `>= 2` maps to `DEBUG`) and calls
 
 `yuio.io.Handler(level: int | str = 0)` is a `logging.Handler` subclass that
 routes records through yuio's print pipeline; `yuio.io.Formatter` is its
-`logging.Formatter` (colorizes each field via `log/{field}:{level}`, adds a
+`logging.Formatter` (opens `log[level=<level>]`, the level name in lower case,
+and colorizes each field with `field[name=<field>]` inside it, so a rule such
+as `"log[level=error] field[name=levelname]"` styles it; adds a
 `%(colMessage)s` placeholder).
 
 Records go through `yuio.io.stderr`, so they follow its terminal, width, theme
@@ -434,7 +458,7 @@ tag/annotate records from child loggers before they're formatted. The default
 `Formatter.default_format` (`"%(asctime)s %(name)s %(levelname)s
 %(colMessage)s"`) never references `record.tag` — pass a custom `fmt=` that
 does. (This `record.tag` is a plain logging field, unrelated to `raw()`'s
-`tag=` kwarg, which selects a `msg/text:<name>` color path instead.)
+`tag=` kwarg, which opens the scope `msg[tag=<name>]` instead.)
 
 ```python
 class TagFilter(logging.Filter):
@@ -468,7 +492,7 @@ root.
 
 - `yuio.string` module inventory, `ReprContext`/`colorize()` internals,
   `line_width` — `strings.md`.
-- `Theme.colors`, `tag=` → `msg/text:<name>` paths, `msg_decorations_*` —
+- `Theme.rules`, `tag=` → `msg[tag=<name>]` scopes, `yuio.theme.MARKER` —
   `theming.md`.
 - `Color`/`ColorValue`/`ColorSupport`, `NO_WRAP_START`/`NO_WRAP_END` —
   `theming.md`.

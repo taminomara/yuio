@@ -1,10 +1,11 @@
 import re
-import time
+import timeit
 
 import pytest
 
 import yuio.hl
 import yuio.string
+import yuio.theme
 from yuio.color import Color
 
 
@@ -36,75 +37,84 @@ def labeled(
     return runs
 
 
+@pytest.fixture
+def theme() -> yuio.theme.Theme:
+    # TestTheme has colors named `b`, `flag` and `path`; tokens here use those names.
+    return yuio.theme.Theme()
+
+
+def _highlight(highlighter, code, theme, syntax, tint=None):
+    ctx = yuio.string.ReprContext.make_dummy(theme=theme)
+    with ctx.scope(*([tint] if tint else [])):
+        return highlighter.highlight(code, ctx, syntax=syntax)
+
+
 @pytest.fixture(autouse=True)
 def setup_hl_colors(theme):
     """Setup theme colors for syntax highlighting tests."""
     # Python highlighter colors
-    theme.set_color("hl/kwd:py", Color.FORE_RED)
-    theme.set_color("hl/str:py", Color.FORE_GREEN)
-    theme.set_color("hl/str/prefix:py", Color.FORE_GREEN)
-    theme.set_color("hl/str/esc:py", Color.FORE_BLUE)
-    theme.set_color("hl/lit/num/dec:py", Color.FORE_YELLOW)
-    theme.set_color("hl/lit/num/hex:py", Color.FORE_YELLOW)
-    theme.set_color("hl/lit/num/oct:py", Color.FORE_YELLOW)
-    theme.set_color("hl/lit/num/bin:py", Color.FORE_YELLOW)
-    theme.set_color("hl/lit/builtin:py", Color.FORE_CYAN)
-    theme.set_color("hl/type/builtin:py", Color.FORE_MAGENTA)
-    theme.set_color("hl/type/user:py", Color.FORE_MAGENTA)
-    theme.set_color("hl/punct:py", Color.FORE_WHITE)
-    theme.set_color("hl/comment:py", Color.FORE_BLACK)
-    theme.set_color("hl/error:py", Color.FORE_RED | Color.STYLE_BOLD)
+    theme.add_rule("hl[syntax=py] kwd", Color.FORE_RED)
+    theme.add_rule("hl[syntax=py] str", Color.FORE_GREEN)
+    theme.add_rule("hl[syntax=py] str prefix", Color.FORE_GREEN)
+    theme.add_rule("hl[syntax=py] str esc", Color.FORE_BLUE)
+    theme.add_rule("hl[syntax=py] lit num dec", Color.FORE_YELLOW)
+    theme.add_rule("hl[syntax=py] lit num hex", Color.FORE_YELLOW)
+    theme.add_rule("hl[syntax=py] lit num oct", Color.FORE_YELLOW)
+    theme.add_rule("hl[syntax=py] lit num bin", Color.FORE_YELLOW)
+    theme.add_rule("hl[syntax=py] lit builtin", Color.FORE_CYAN)
+    theme.add_rule("hl[syntax=py] type builtin", Color.FORE_MAGENTA)
+    theme.add_rule("hl[syntax=py] type user", Color.FORE_MAGENTA)
+    theme.add_rule("hl[syntax=py] punct", Color.FORE_WHITE)
+    theme.add_rule("hl[syntax=py] comment", Color.FORE_BLACK)
+    theme.add_rule("hl[syntax=py] error", Color.FORE_RED | Color.STYLE_BOLD)
 
     # Bash highlighter colors
-    theme.set_color("hl/kwd:sh", Color.FORE_RED)
-    theme.set_color("hl/prog:sh", Color.FORE_CYAN)
-    theme.set_color("hl/str:sh", Color.FORE_GREEN)
-    theme.set_color("hl/str/esc:sh", Color.FORE_BLUE)
-    theme.set_color("hl/flag:sh", Color.FORE_YELLOW)
-    theme.set_color("hl/punct:sh", Color.FORE_WHITE)
-    theme.set_color("hl/comment:sh", Color.FORE_BLACK)
+    theme.add_rule("hl[syntax=sh] kwd", Color.FORE_RED)
+    theme.add_rule("hl[syntax=sh] prog", Color.FORE_CYAN)
+    theme.add_rule("hl[syntax=sh] str", Color.FORE_GREEN)
+    theme.add_rule("hl[syntax=sh] str esc", Color.FORE_BLUE)
+    theme.add_rule("hl[syntax=sh] flag", Color.FORE_YELLOW)
+    theme.add_rule("hl[syntax=sh] punct", Color.FORE_WHITE)
+    theme.add_rule("hl[syntax=sh] comment", Color.FORE_BLACK)
 
     # JSON highlighter colors
-    theme.set_color("hl/lit/builtin:json", Color.FORE_CYAN)
-    theme.set_color("hl/lit/num/dec:json", Color.FORE_YELLOW)
-    theme.set_color("hl/str:json", Color.FORE_GREEN)
-    theme.set_color("hl/str/esc:json", Color.FORE_BLUE)
-    theme.set_color("hl/punct:json", Color.FORE_WHITE)
+    theme.add_rule("hl[syntax=json] lit builtin", Color.FORE_CYAN)
+    theme.add_rule("hl[syntax=json] lit num dec", Color.FORE_YELLOW)
+    theme.add_rule("hl[syntax=json] str", Color.FORE_GREEN)
+    theme.add_rule("hl[syntax=json] str esc", Color.FORE_BLUE)
+    theme.add_rule("hl[syntax=json] punct", Color.FORE_WHITE)
 
     # YAML and TOML highlighter colors
     for syntax in ("yaml", "toml"):
-        theme.set_color(f"hl/key:{syntax}", Color.FORE_MAGENTA)
-        theme.set_color(f"hl/str:{syntax}", Color.FORE_GREEN)
-        theme.set_color(f"hl/str/esc:{syntax}", Color.FORE_BLUE)
-        theme.set_color(f"hl/lit:{syntax}", Color.FORE_YELLOW)
-        theme.set_color(f"hl/lit/builtin:{syntax}", Color.FORE_CYAN)
-        theme.set_color(f"hl/lit/date:{syntax}", Color.STYLE_BOLD)
-        theme.set_color(f"hl/punct:{syntax}", Color.FORE_WHITE)
-        theme.set_color(f"hl/comment:{syntax}", Color.FORE_BLACK)
-    theme.set_color("hl/meta:yaml", Color.FORE_RED)
-    theme.set_color("hl/type:yaml", Color.FORE_CYAN | Color.STYLE_BOLD)
-    theme.set_color("hl/anchor:yaml", Color.FORE_RED | Color.STYLE_BOLD)
+        theme.add_rule(f"hl[syntax={syntax}] key", Color.FORE_MAGENTA)
+        theme.add_rule(f"hl[syntax={syntax}] str", Color.FORE_GREEN)
+        theme.add_rule(f"hl[syntax={syntax}] str esc", Color.FORE_BLUE)
+        theme.add_rule(f"hl[syntax={syntax}] lit", Color.FORE_YELLOW)
+        theme.add_rule(f"hl[syntax={syntax}] lit builtin", Color.FORE_CYAN)
+        theme.add_rule(f"hl[syntax={syntax}] lit date", Color.STYLE_BOLD)
+        theme.add_rule(f"hl[syntax={syntax}] punct", Color.FORE_WHITE)
+        theme.add_rule(f"hl[syntax={syntax}] comment", Color.FORE_BLACK)
+    theme.add_rule("hl[syntax=yaml] meta", Color.FORE_RED)
+    theme.add_rule("hl[syntax=yaml] type", Color.FORE_CYAN | Color.STYLE_BOLD)
+    theme.add_rule("hl[syntax=yaml] anchor", Color.FORE_RED | Color.STYLE_BOLD)
 
     # Diff highlighter colors
-    theme.set_color("hl/meta:diff", Color.FORE_CYAN)
-    theme.set_color("hl/added:diff", Color.FORE_GREEN)
-    theme.set_color("hl/removed:diff", Color.FORE_RED)
+    theme.add_rule("hl[syntax=diff] meta", Color.FORE_CYAN)
+    theme.add_rule("hl[syntax=diff] added", Color.FORE_GREEN)
+    theme.add_rule("hl[syntax=diff] removed", Color.FORE_RED)
 
     # Traceback highlighter colors
-    theme.set_color("tb/heading", Color.FORE_RED)
-    theme.set_color("tb/message", Color.FORE_RED)
-    theme.set_color("tb/frame/usr/file", Color.FORE_WHITE)
-    theme.set_color("tb/frame/usr/file/path", Color.FORE_CYAN)
-    theme.set_color("tb/frame/usr/file/line", Color.FORE_YELLOW)
-    theme.set_color("tb/frame/usr/file/module", Color.FORE_MAGENTA)
-    theme.set_color("tb/frame/usr/code", Color.FORE_WHITE)
-    theme.set_color("tb/frame/usr/highlight", Color.FORE_RED)
-    theme.set_color("tb/frame/lib/file", Color.FORE_BLACK)
-    theme.set_color("tb/frame/lib/file/path", Color.FORE_BLACK)
-    theme.set_color("tb/frame/lib/file/line", Color.FORE_BLACK)
-    theme.set_color("tb/frame/lib/file/module", Color.FORE_BLACK)
-    theme.set_color("tb/frame/lib/code", Color.FORE_BLACK)
-    theme.set_color("tb/frame/lib/highlight", Color.FORE_BLACK)
+    theme.add_rule("traceback heading", Color.FORE_RED)
+    theme.add_rule("traceback message", Color.FORE_RED)
+    theme.add_rule("frame[origin=usr]", Color.FORE_WHITE)
+    theme.add_rule("frame[origin=usr] > path", Color.FORE_CYAN)
+    theme.add_rule("frame[origin=usr] > lineno", Color.FORE_YELLOW)
+    theme.add_rule("frame[origin=usr] > func", Color.FORE_MAGENTA)
+    theme.add_rule("frame[origin=usr] > hl", Color.FORE_WHITE)
+    theme.add_rule("frame[origin=usr] > error", Color.FORE_RED)
+    theme.add_rule("frame[origin=lib]", Color.FORE_BLACK)
+    for leaf in ("path", "lineno", "func", "hl", "error"):
+        theme.add_rule(f"frame[origin=lib] > {leaf}", Color.FORE_BLACK)
 
 
 class TestGetHighlighter:
@@ -220,7 +230,7 @@ class TestTextHighlighter:
     def test_simple(self, theme, file_regression):
         code = "Foo bar!\nBar baz!\n"
         highlighter, syntax = yuio.hl.get_highlighter("text")
-        result = highlighter.highlight(code, theme=theme, syntax=syntax)
+        result = _highlight(highlighter, code, theme, syntax)
         file_regression.check(
             serialize_colorized_string(code, result), encoding="utf-8"
         )
@@ -244,7 +254,7 @@ class TestPythonHighlighter:
     )
     def test_keywords(self, theme, code, file_regression):
         highlighter, syntax = yuio.hl.get_highlighter("python")
-        result = highlighter.highlight(code, theme=theme, syntax=syntax)
+        result = _highlight(highlighter, code, theme, syntax)
         file_regression.check(
             serialize_colorized_string(code, result), encoding="utf-8"
         )
@@ -272,7 +282,7 @@ class TestPythonHighlighter:
     )
     def test_strings(self, theme, code, file_regression):
         highlighter, syntax = yuio.hl.get_highlighter("python")
-        result = highlighter.highlight(code, theme=theme, syntax=syntax)
+        result = _highlight(highlighter, code, theme, syntax)
         file_regression.check(
             serialize_colorized_string(code, result), encoding="utf-8"
         )
@@ -294,7 +304,7 @@ class TestPythonHighlighter:
     )
     def test_string_escapes(self, theme, code, file_regression):
         highlighter, syntax = yuio.hl.get_highlighter("python")
-        result = highlighter.highlight(code, theme=theme, syntax=syntax)
+        result = _highlight(highlighter, code, theme, syntax)
         file_regression.check(
             serialize_colorized_string(code, result), encoding="utf-8"
         )
@@ -314,7 +324,7 @@ class TestPythonHighlighter:
     )
     def test_numbers(self, theme, code, file_regression):
         highlighter, syntax = yuio.hl.get_highlighter("python")
-        result = highlighter.highlight(code, theme=theme, syntax=syntax)
+        result = _highlight(highlighter, code, theme, syntax)
         file_regression.check(
             serialize_colorized_string(code, result), encoding="utf-8"
         )
@@ -329,7 +339,7 @@ class TestPythonHighlighter:
     )
     def test_builtins(self, theme, code, file_regression):
         highlighter, syntax = yuio.hl.get_highlighter("python")
-        result = highlighter.highlight(code, theme=theme, syntax=syntax)
+        result = _highlight(highlighter, code, theme, syntax)
         file_regression.check(
             serialize_colorized_string(code, result), encoding="utf-8"
         )
@@ -347,7 +357,7 @@ class TestPythonHighlighter:
     )
     def test_builtin_types(self, theme, code, file_regression):
         highlighter, syntax = yuio.hl.get_highlighter("python")
-        result = highlighter.highlight(code, theme=theme, syntax=syntax)
+        result = _highlight(highlighter, code, theme, syntax)
         file_regression.check(
             serialize_colorized_string(code, result), encoding="utf-8"
         )
@@ -362,7 +372,7 @@ class TestPythonHighlighter:
     )
     def test_user_types(self, theme, code, file_regression):
         highlighter, syntax = yuio.hl.get_highlighter("python")
-        result = highlighter.highlight(code, theme=theme, syntax=syntax)
+        result = _highlight(highlighter, code, theme, syntax)
         file_regression.check(
             serialize_colorized_string(code, result), encoding="utf-8"
         )
@@ -376,7 +386,7 @@ class TestPythonHighlighter:
     )
     def test_comments(self, theme, code, file_regression):
         highlighter, syntax = yuio.hl.get_highlighter("python")
-        result = highlighter.highlight(code, theme=theme, syntax=syntax)
+        result = _highlight(highlighter, code, theme, syntax)
         file_regression.check(
             serialize_colorized_string(code, result), encoding="utf-8"
         )
@@ -406,7 +416,7 @@ class TestPythonHighlighter:
             'def foo(x: int) -> str:\n    """Docstring."""\n    return f"result: {x}"'
         )
         highlighter, syntax = yuio.hl.get_highlighter("python")
-        result = highlighter.highlight(code, theme=theme, syntax=syntax)
+        result = _highlight(highlighter, code, theme, syntax)
         file_regression.check(
             serialize_colorized_string(code, result), encoding="utf-8"
         )
@@ -414,7 +424,7 @@ class TestPythonHighlighter:
     def test_doctests(self, theme, file_regression):
         code = ">>> for i in x:\n...     print(i)\n1\n2\n3\nNone\n"
         highlighter, syntax = yuio.hl.get_highlighter("python")
-        result = highlighter.highlight(code, theme=theme, syntax=syntax)
+        result = _highlight(highlighter, code, theme, syntax)
         file_regression.check(
             serialize_colorized_string(code, result), encoding="utf-8"
         )
@@ -422,7 +432,7 @@ class TestPythonHighlighter:
     def test_doctests_multiple_statements(self, theme, file_regression):
         code = ">>> for i in x:\n...     print(i)\n1\n2\n3\n>>> print('hello!')\n'hello!'\n"
         highlighter, syntax = yuio.hl.get_highlighter("python")
-        result = highlighter.highlight(code, theme=theme, syntax=syntax)
+        result = _highlight(highlighter, code, theme, syntax)
         file_regression.check(
             serialize_colorized_string(code, result), encoding="utf-8"
         )
@@ -441,7 +451,7 @@ class TestBashHighlighter:
     )
     def test_keywords(self, theme, code, file_regression):
         highlighter, syntax = yuio.hl.get_highlighter("bash")
-        result = highlighter.highlight(code, theme=theme, syntax=syntax)
+        result = _highlight(highlighter, code, theme, syntax)
         file_regression.check(
             serialize_colorized_string(code, result), encoding="utf-8"
         )
@@ -457,7 +467,7 @@ class TestBashHighlighter:
     )
     def test_programs(self, theme, code, file_regression):
         highlighter, syntax = yuio.hl.get_highlighter("bash")
-        result = highlighter.highlight(code, theme=theme, syntax=syntax)
+        result = _highlight(highlighter, code, theme, syntax)
         file_regression.check(
             serialize_colorized_string(code, result), encoding="utf-8"
         )
@@ -471,7 +481,7 @@ class TestBashHighlighter:
     )
     def test_strings(self, theme, code, file_regression):
         highlighter, syntax = yuio.hl.get_highlighter("bash")
-        result = highlighter.highlight(code, theme=theme, syntax=syntax)
+        result = _highlight(highlighter, code, theme, syntax)
         file_regression.check(
             serialize_colorized_string(code, result), encoding="utf-8"
         )
@@ -486,7 +496,7 @@ class TestBashHighlighter:
     )
     def test_operators(self, theme, code, file_regression):
         highlighter, syntax = yuio.hl.get_highlighter("bash")
-        result = highlighter.highlight(code, theme=theme, syntax=syntax)
+        result = _highlight(highlighter, code, theme, syntax)
         file_regression.check(
             serialize_colorized_string(code, result), encoding="utf-8"
         )
@@ -540,7 +550,7 @@ class TestBashHighlighter:
         # A golden file can't keep CRLF: the line-ending hook rewrites it.
         code = "cat <<EOF\r\nbody\r\nEOF\r\necho done\r\n"
         highlighter, syntax = yuio.hl.get_highlighter("bash")
-        result = highlighter.highlight(code, theme=theme, syntax=syntax)
+        result = _highlight(highlighter, code, theme, syntax)
         assert labeled(
             result,
             {
@@ -565,7 +575,7 @@ class TestBashHighlighter:
     def test_comment(self, theme, file_regression):
         code = "# This is a comment"
         highlighter, syntax = yuio.hl.get_highlighter("bash")
-        result = highlighter.highlight(code, theme=theme, syntax=syntax)
+        result = _highlight(highlighter, code, theme, syntax)
         file_regression.check(
             serialize_colorized_string(code, result), encoding="utf-8"
         )
@@ -582,7 +592,7 @@ class TestJsonHighlighter:
     )
     def test_keywords(self, theme, code, file_regression):
         highlighter, syntax = yuio.hl.get_highlighter("json")
-        result = highlighter.highlight(code, theme=theme, syntax=syntax)
+        result = _highlight(highlighter, code, theme, syntax)
         file_regression.check(
             serialize_colorized_string(code, result), encoding="utf-8"
         )
@@ -599,7 +609,7 @@ class TestJsonHighlighter:
     )
     def test_numbers(self, theme, code, file_regression):
         highlighter, syntax = yuio.hl.get_highlighter("json")
-        result = highlighter.highlight(code, theme=theme, syntax=syntax)
+        result = _highlight(highlighter, code, theme, syntax)
         file_regression.check(
             serialize_colorized_string(code, result), encoding="utf-8"
         )
@@ -617,7 +627,7 @@ class TestJsonHighlighter:
     )
     def test_strings_and_escapes(self, theme, code, file_regression):
         highlighter, syntax = yuio.hl.get_highlighter("json")
-        result = highlighter.highlight(code, theme=theme, syntax=syntax)
+        result = _highlight(highlighter, code, theme, syntax)
         file_regression.check(
             serialize_colorized_string(code, result), encoding="utf-8"
         )
@@ -625,7 +635,7 @@ class TestJsonHighlighter:
     def test_complex_json(self, theme, file_regression):
         code = '{"key": [1, 2, 3], "nested": {"value": true}}'
         highlighter, syntax = yuio.hl.get_highlighter("json")
-        result = highlighter.highlight(code, theme=theme, syntax=syntax)
+        result = _highlight(highlighter, code, theme, syntax)
         file_regression.check(
             serialize_colorized_string(code, result), encoding="utf-8"
         )
@@ -633,7 +643,7 @@ class TestJsonHighlighter:
 
 def _check_highlight(syntax_name, code, theme, file_regression):
     highlighter, syntax = yuio.hl.get_highlighter(syntax_name)
-    result = highlighter.highlight(code, theme=theme, syntax=syntax)
+    result = _highlight(highlighter, code, theme, syntax)
     assert str(result) == code
     file_regression.check(serialize_colorized_string(code, result), encoding="utf-8")
 
@@ -743,7 +753,7 @@ class TestYamlHighlighter:
         # A golden file can't keep CRLF: the line-ending hook rewrites it.
         code = "script: |\r\n  echo a\r\n\r\n  echo b\r\nnext: 1\r\n"
         highlighter, syntax = yuio.hl.get_highlighter("yaml")
-        result = highlighter.highlight(code, theme=theme, syntax=syntax)
+        result = _highlight(highlighter, code, theme, syntax)
         assert labeled(
             result,
             {
@@ -770,7 +780,7 @@ class TestYamlHighlighter:
         # A golden file can't keep CRLF: the line-ending hook rewrites it.
         code = '---\r\n-\r\n  a: "x\\\r\n  y"\r\n...\r\n'
         highlighter, syntax = yuio.hl.get_highlighter("yaml")
-        result = highlighter.highlight(code, theme=theme, syntax=syntax)
+        result = _highlight(highlighter, code, theme, syntax)
         assert labeled(
             result,
             {
@@ -796,12 +806,10 @@ class TestYamlHighlighter:
             (None, "\r\n"),
         ]
 
-    def test_yaml_default_color(self, theme):
+    def test_yaml_tint(self, theme):
         code = "key: |\n  body\nk2: v"
         highlighter, syntax = yuio.hl.get_highlighter("yaml")
-        result = highlighter.highlight(
-            code, theme=theme, syntax=syntax, default_color=Color.STYLE_BOLD
-        )
+        result = _highlight(highlighter, code, theme, syntax, tint=Color.STYLE_BOLD)
         assert labeled(
             result,
             {
@@ -974,7 +982,7 @@ name = "admin"
         # A golden file can't keep CRLF: the line-ending hook rewrites it.
         code = '[package]\r\nname = """a\\\r\n  b"""\r\n'
         highlighter, syntax = yuio.hl.get_highlighter("toml")
-        result = highlighter.highlight(code, theme=theme, syntax=syntax)
+        result = _highlight(highlighter, code, theme, syntax)
         assert labeled(
             result,
             {
@@ -1010,7 +1018,7 @@ class TestDiffHighlighter:
     )
     def test_metadata(self, theme, code, file_regression):
         highlighter, syntax = yuio.hl.get_highlighter("diff")
-        result = highlighter.highlight(code, theme=theme, syntax=syntax)
+        result = _highlight(highlighter, code, theme, syntax)
         file_regression.check(
             serialize_colorized_string(code, result), encoding="utf-8"
         )
@@ -1025,7 +1033,7 @@ class TestDiffHighlighter:
     )
     def test_lines(self, theme, code, file_regression):
         highlighter, syntax = yuio.hl.get_highlighter("diff")
-        result = highlighter.highlight(code, theme=theme, syntax=syntax)
+        result = _highlight(highlighter, code, theme, syntax)
         file_regression.check(
             serialize_colorized_string(code, result), encoding="utf-8"
         )
@@ -1035,7 +1043,7 @@ class TestTracebackHighlighter:
     def test_heading(self, theme, file_regression):
         code = "Traceback (most recent call last):"
         highlighter, syntax = yuio.hl.get_highlighter("traceback")
-        result = highlighter.highlight(code, theme=theme, syntax=syntax)
+        result = _highlight(highlighter, code, theme, syntax)
         file_regression.check(
             serialize_colorized_string(code, result), encoding="utf-8"
         )
@@ -1043,7 +1051,7 @@ class TestTracebackHighlighter:
     def test_exception_group_heading(self, theme, file_regression):
         code = "Exception Group Traceback (most recent call last):"
         highlighter, syntax = yuio.hl.get_highlighter("traceback")
-        result = highlighter.highlight(code, theme=theme, syntax=syntax)
+        result = _highlight(highlighter, code, theme, syntax)
         file_regression.check(
             serialize_colorized_string(code, result), encoding="utf-8"
         )
@@ -1051,7 +1059,7 @@ class TestTracebackHighlighter:
     def test_file_line(self, theme, file_regression):
         code = 'Traceback (most recent call last):\n  File "test.py", line 10, in foo'
         highlighter, syntax = yuio.hl.get_highlighter("traceback")
-        result = highlighter.highlight(code, theme=theme, syntax=syntax)
+        result = _highlight(highlighter, code, theme, syntax)
         file_regression.check(
             serialize_colorized_string(code, result), encoding="utf-8"
         )
@@ -1059,7 +1067,7 @@ class TestTracebackHighlighter:
     def test_error_message(self, theme, file_regression):
         code = "ValueError: invalid value"
         highlighter, syntax = yuio.hl.get_highlighter("traceback")
-        result = highlighter.highlight(code, theme=theme, syntax=syntax)
+        result = _highlight(highlighter, code, theme, syntax)
         file_regression.check(
             serialize_colorized_string(code, result), encoding="utf-8"
         )
@@ -1071,7 +1079,7 @@ class TestTracebackHighlighter:
         ~~^~~
 ZeroDivisionError: division by zero"""
         highlighter, syntax = yuio.hl.get_highlighter("traceback")
-        result = highlighter.highlight(tb, theme=theme, syntax=syntax)
+        result = _highlight(highlighter, tb, theme, syntax)
         file_regression.check(serialize_colorized_string(tb, result), encoding="utf-8")
 
     def test_library_frames(self, theme, file_regression):
@@ -1080,7 +1088,7 @@ ZeroDivisionError: division by zero"""
     x = 1
 ValueError: error"""
         highlighter, syntax = yuio.hl.get_highlighter("traceback")
-        result = highlighter.highlight(tb, theme=theme, syntax=syntax)
+        result = _highlight(highlighter, tb, theme, syntax)
         file_regression.check(serialize_colorized_string(tb, result), encoding="utf-8")
 
     def test_fstring_in_traceback_frame(self, theme, file_regression):
@@ -1089,7 +1097,7 @@ ValueError: error"""
     print(f"{x}")
 ValueError: error"""
         highlighter, syntax = yuio.hl.get_highlighter("traceback")
-        result = highlighter.highlight(tb, theme=theme, syntax=syntax)
+        result = _highlight(highlighter, tb, theme, syntax)
         file_regression.check(serialize_colorized_string(tb, result), encoding="utf-8")
 
     def test_traceback_stack(self, theme, file_regression):
@@ -1107,7 +1115,7 @@ Traceback (most recent call last):
            ^^^^^
 AssertionError"""
         highlighter, syntax = yuio.hl.get_highlighter("traceback")
-        result = highlighter.highlight(tb, theme=theme, syntax=syntax)
+        result = _highlight(highlighter, tb, theme, syntax)
         file_regression.check(serialize_colorized_string(tb, result), encoding="utf-8")
 
 
@@ -1117,11 +1125,11 @@ class TestHighlightEngine:
     @pytest.fixture(autouse=True)
     def setup_labels(self, theme):
         for label, color in self.LABELS.items():
-            theme.set_color(f"hl/{label}:test", color)
+            theme.add_rule(f"hl[syntax=test] {label}", color)
 
     def run(self, states, code, theme):
         highlighter = yuio.hl.ReSyntaxHighlighter(states)
-        result = highlighter.highlight(code, theme=theme, syntax="test")
+        result = _highlight(highlighter, code, theme, "test")
         assert str(result) == code
         return labeled(result, self.LABELS)
 
@@ -1179,12 +1187,12 @@ class TestHighlightStates:
     @pytest.fixture(autouse=True)
     def setup_labels(self, theme):
         for label, color in self.LABELS.items():
-            theme.set_color(f"hl/{label}:test", color)
-        theme.set_color("hl/bold:test", Color.STYLE_BOLD)
+            theme.add_rule(f"hl[syntax=test] {label}", color)
+        theme.add_rule("hl[syntax=test] bold", Color.STYLE_BOLD)
 
     def run(self, states, code, theme):
         highlighter = yuio.hl.ReSyntaxHighlighter(states)
-        result = highlighter.highlight(code, theme=theme, syntax="test")
+        result = _highlight(highlighter, code, theme, "test")
         assert str(result) == code
         return labeled(
             result, {**self.LABELS, "bold_b": Color.FORE_GREEN | Color.STYLE_BOLD}
@@ -1192,7 +1200,7 @@ class TestHighlightStates:
 
     def test_list_is_root_state(self, theme):
         highlighter = yuio.hl.ReSyntaxHighlighter([(r"x", "b")], base_color="bold")
-        result = highlighter.highlight("x", theme=theme, syntax="test")
+        result = _highlight(highlighter, "x", theme, "test")
         assert labeled(result, {"bold_b": Color.FORE_GREEN | Color.STYLE_BOLD}) == [
             ("bold_b", "x")
         ]
@@ -1252,17 +1260,208 @@ class TestHighlightStates:
             yuio.hl.ReSyntaxHighlighter({"root": []}, base_color="a")
 
 
+class TestTokenNames:
+    @pytest.mark.parametrize("token", ["Str", "str//esc", "str esc", "str/", "1x"])
+    def test_a_step_that_is_not_a_name_is_rejected(self, token):
+        with pytest.raises(ValueError, match="is not a name"):
+            yuio.hl.ReSyntaxHighlighter([(r"x", token)])
+
+    def test_a_step_in_a_group_is_checked(self):
+        with pytest.raises(ValueError, match="'Bad' is not a name"):
+            yuio.hl.ReSyntaxHighlighter([(r"(x)(y)", ("str", "Bad"))])
+
+    def test_a_base_color_is_checked(self):
+        with pytest.raises(ValueError, match="is not a name"):
+            yuio.hl.ReSyntaxHighlighter({"root": yuio.hl.State([], base_color="a b")})
+
+    def test_an_unreachable_state_is_checked(self):
+        with pytest.raises(ValueError, match="is not a name"):
+            yuio.hl.ReSyntaxHighlighter({"root": [], "unused": [(r"x", "X")]})
+
+    def test_an_empty_token_is_no_token(self):
+        yuio.hl.ReSyntaxHighlighter(
+            [(r"x", ""), (r"(y)(z)", ("", None))], base_color=""
+        )
+
+
+class _Probe(yuio.hl.SyntaxHighlighter):
+    def _highlight_code(self, code, ctx, /, *, syntax):
+        return yuio.string.ColorizedString(ctx.get(yuio.theme.COLOR), code)
+
+
+class TestHighlighterScope:
+    def test_highlight_opens_hl_with_its_syntax(self):
+        theme = yuio.theme.Theme()
+        theme.add_rule("hl[syntax=py]", Color.FORE_RED)
+        ctx = yuio.string.ReprContext.make_dummy(theme=theme)
+        assert list(_Probe().highlight("x", ctx, syntax="py")) == [Color.FORE_RED, "x"]
+        assert ctx.get(yuio.theme.COLOR) == Color.NONE
+
+    def test_a_rule_for_an_alias_matches_nothing(self):
+        theme = yuio.theme.Theme()
+        theme.add_rule("hl[syntax=python] kwd", Color.FORE_RED)
+        highlighter, syntax = yuio.hl.get_highlighter("python")
+        assert syntax == "py"
+        assert Color.FORE_RED not in list(
+            _highlight(highlighter, "if x", theme, syntax)
+        )
+
+    def test_token_steps_nest(self):
+        theme = yuio.theme.Theme()
+        theme.add_rule("hl > str > esc", Color.FORE_BLUE)
+        highlighter = yuio.hl.ReSyntaxHighlighter([(r"x", "str/esc")])
+        assert list(_highlight(highlighter, "x", theme, "test")) == [
+            Color.FORE_BLUE,
+            "x",
+        ]
+
+    @pytest.mark.parametrize(
+        "rule", [(r"x", "str/esc"), (r"(x)", ("str/esc",))], ids=["token", "group"]
+    )
+    def test_a_token_in_a_state_reads_under_its_base(self, rule):
+        theme = yuio.theme.Theme()
+        theme.add_rule("str > str > esc", Color.FORE_BLUE)
+        inner = [yuio.hl.Rule(r"\)", "str", pop=1), rule]
+        highlighter = yuio.hl.ReSyntaxHighlighter(
+            {
+                "root": [yuio.hl.Rule(r"\(", "str", push="inner"), (r"x", "str/esc")],
+                "inner": yuio.hl.State(inner, base_color="str"),
+            }
+        )
+        result = _highlight(highlighter, "x(x)", theme, "test")
+        assert labeled(result, {"esc": Color.FORE_BLUE}) == [
+            (None, "x("),
+            ("esc", "x"),
+            (None, ")"),
+        ]
+
+    def test_a_tint_lays_under_highlighted_code(self):
+        theme = yuio.theme.Theme()
+        theme.add_rule("hl[syntax=test] a", Color.FORE_RED)
+        highlighter = yuio.hl.ReSyntaxHighlighter([(r"a", "a")])
+        result = _highlight(highlighter, "ab", theme, "test", tint=Color.STYLE_BOLD)
+        assert list(result) == [
+            Color.FORE_RED | Color.STYLE_BOLD,
+            "a",
+            Color.STYLE_BOLD,
+            "b",
+        ]
+
+    def test_doctest_output_takes_the_color_outside_hl(self):
+        theme = yuio.theme.Theme()
+        theme.add_rule("hl", Color.FORE_RED)
+        highlighter, syntax = yuio.hl.get_highlighter("python")
+        result = _highlight(highlighter, ">>> x\n1\n", theme, syntax, Color.STYLE_BOLD)
+        labels = {"code": Color.FORE_RED | Color.STYLE_BOLD, "out": Color.STYLE_BOLD}
+        assert labeled(result, labels) == [("code", ">>> x\n"), ("out", "1\n")]
+
+    def test_an_unknown_syntax_draws_in_its_hl_scope(self):
+        theme = yuio.theme.Theme()
+        theme.add_rule("hl[syntax=nonesuch]", Color.FORE_RED)
+        with pytest.warns(yuio.YuioWarning):
+            highlighter, syntax = yuio.hl.get_highlighter("nonesuch")
+        result = _highlight(highlighter, "x", theme, syntax)
+        assert labeled(result, {"hl": Color.FORE_RED}) == [("hl", "x")]
+
+
+_TB = (
+    "Traceback (most recent call last):\n"
+    '  File "/usr/lib/python3.12/b.py", line 2, in g\n'
+    "    return h\n"
+    "           ^\n"
+    '  File "/home/me/a.py", line 1, in f\n'
+    "    return g()\n"
+    "NameError: h\n"
+)
+
+
+def _tb_runs(theme, labels, tint=None):
+    highlighter, syntax = yuio.hl.get_highlighter("python-traceback")
+    return labeled(_highlight(highlighter, _TB, theme, syntax, tint), labels)
+
+
+class TestTracebackScopes:
+    def test_frames_and_leaves_open_by_origin(self):
+        theme = yuio.theme.Theme()
+        labels = {
+            "traceback heading": Color.FORE_RED,
+            "traceback message": Color.FORE_MAGENTA,
+            "frame[origin=usr] > path": Color.FORE_GREEN,
+            "frame[origin=lib] > path": Color.FORE_WHITE,
+            "frame > lineno": Color.FORE_YELLOW,
+            "frame > func": Color.FORE_CYAN,
+            "frame[origin=lib] > error": Color.FORE_BLUE,
+        }
+        for selector, color in labels.items():
+            theme.add_rule(selector, color)
+        assert [run for run in _tb_runs(theme, labels) if run[0]] == [
+            ("traceback heading", "Traceback (most recent call last):\n"),
+            ("frame[origin=lib] > path", '"/usr/lib/python3.12/b.py"'),
+            ("frame > lineno", "2"),
+            ("frame > func", "g"),
+            ("frame[origin=lib] > error", "         ^\n"),
+            ("frame[origin=usr] > path", '"/home/me/a.py"'),
+            ("frame > lineno", "1"),
+            ("frame > func", "f"),
+            ("traceback message", "NameError: h\n"),
+        ]
+
+    def test_a_source_line_is_python_inside_its_frame(self):
+        theme = yuio.theme.Theme()
+        theme.add_rule("frame[origin=lib] hl[syntax=py] kwd", Color.FORE_RED)
+        runs = _tb_runs(theme, {"kwd": Color.FORE_RED})
+        assert [run for run in runs if run[0]] == [("kwd", "return")]
+        assert runs[runs.index(("kwd", "return")) - 1][1].endswith("in g\n    ")
+
+    def test_indentation_keeps_no_color(self):
+        theme = yuio.theme.Theme()
+        theme.add_rule("traceback", Color.FORE_RED)
+        runs = _tb_runs(theme, {"none": Color.NONE}, tint=Color.STYLE_ITALIC)
+        assert [text for label, text in runs if label == "none"] == ["  "] * 5
+
+
+class TestDefaultThemeTraceback:
+    def test_frame_leaves_cancel_the_general_rules(self):
+        highlighter, syntax = yuio.hl.get_highlighter("python-traceback")
+        parts = list(_highlight(highlighter, _TB, yuio.theme.DefaultTheme(), syntax))
+        path = parts[parts.index('"/home/me/a.py"') - 1]
+        caret = parts[parts.index("         ^\n") - 1]
+        assert path.fore == Color.FORE_MAGENTA.fore
+        assert not path.underline
+        assert caret.fore == Color.FORE_RED.fore
+        assert not caret.bold
+
+
+class TestDefaultThemeTokens:
+    def test_a_token_under_a_base_keeps_its_own_color(self):
+        theme = yuio.theme.DefaultTheme()
+        highlighter, syntax = yuio.hl.get_highlighter("sh")
+        parts = list(_highlight(highlighter, 'echo "a $(ls) \\$y"', theme, syntax))
+        string = parts[parts.index('"') - 1]
+        assert parts[parts.index("$(") - 1] == string | Color.STYLE_BOLD
+        assert (
+            parts[parts.index("ls") - 1]
+            == string | Color.STYLE_BOLD | Color.STYLE_UNDERLINE
+        )
+        assert parts[parts.index("\\$") - 1].fore == Color.FORE_MAGENTA.fore
+
+        highlighter, syntax = yuio.hl.get_highlighter("toml")
+        parts = list(_highlight(highlighter, "a.b = 1", theme, syntax))
+        punct = parts[parts.index("=") - 1]
+        assert parts[parts.index(".") - 1] == punct | Color.STYLE_BOLD
+
+
 class TestRuleGroups:
     LABELS = {"a": Color.FORE_RED, "b": Color.FORE_GREEN}
 
     @pytest.fixture(autouse=True)
     def setup_labels(self, theme):
         for label, color in self.LABELS.items():
-            theme.set_color(f"hl/{label}:test", color)
+            theme.add_rule(f"hl[syntax=test] {label}", color)
 
     def run(self, rules, code, theme):
         highlighter = yuio.hl.ReSyntaxHighlighter(rules)
-        result = highlighter.highlight(code, theme=theme, syntax="test")
+        result = _highlight(highlighter, code, theme, "test")
         assert str(result) == code
         return labeled(result, self.LABELS)
 
@@ -1318,12 +1517,12 @@ class TestRuleGroups:
     def test_group_number_reference(self, pattern, theme):
         highlighter = yuio.hl.ReSyntaxHighlighter([(pattern, "a")])
         with pytest.raises(ValueError, match="refer to a group by its number"):
-            highlighter.highlight("aa", theme=theme, syntax="test")
+            _highlight(highlighter, "aa", theme, "test")
 
     def test_invalid_pattern_reports_the_rule(self, theme):
         highlighter = yuio.hl.ReSyntaxHighlighter([(r"x", "a"), (r"(y", "b")])
         with pytest.raises(re.error) as info:
-            highlighter.highlight("x", theme=theme, syntax="test")
+            _highlight(highlighter, "x", theme, "test")
         assert info.value.pattern == "(y"
 
 
@@ -1341,7 +1540,7 @@ class TestHighlightStack:
     @pytest.fixture(autouse=True)
     def setup_labels(self, theme):
         for label in ("a", "b", "open", "close"):
-            theme.set_color(f"hl/{label}:test", self.LABELS[label])
+            theme.add_rule(f"hl[syntax=test] {label}", self.LABELS[label])
 
     @pytest.fixture
     def outer(self):
@@ -1362,10 +1561,10 @@ class TestHighlightStack:
             ]
         )
 
-    def run(self, highlighter, code, theme, **kwargs):
+    def run(self, highlighter, code, theme, tint=None):
         if not isinstance(highlighter, yuio.hl.ReSyntaxHighlighter):
             highlighter = yuio.hl.ReSyntaxHighlighter(highlighter)
-        result = highlighter.highlight(code, theme=theme, syntax="test", **kwargs)
+        result = _highlight(highlighter, code, theme, "test", tint)
         assert str(result) == code
         return labeled(result, self.LABELS)
 
@@ -1476,8 +1675,8 @@ class TestHighlightStack:
         code = "(" * 40 + "x" + ")" * 40
         assert ("a", "x") not in self.run(rules, code, theme)
 
-    def test_default_color_applies_inside_pushed_state(self, outer, theme):
-        result = self.run(outer, "(x)", theme, default_color=Color.STYLE_BOLD)
+    def test_a_tint_applies_inside_pushed_state(self, outer, theme):
+        result = self.run(outer, "(x)", theme, tint=Color.STYLE_BOLD)
         assert ("bold_b", "x") in result
 
     def test_pushed_base_color_stays_in_its_state(self, theme):
@@ -1499,66 +1698,122 @@ class TestHighlightStack:
 
 
 class TestAdversarialInput:
-    # Each input takes seconds when a rule rescans the rest of the code
-    # from every start position, and a small fraction of a second when it doesn't.
+    # Code that a careless rule rescans to the end from every start position.
     @pytest.mark.parametrize(
-        ("syntax", "code"),
+        ("syntax", "make_code", "n"),
         [
-            pytest.param("yaml", ']\\"\n' * 6_000, id="yaml_unclosed_quotes"),
-            pytest.param("yaml", "a" + " " * 24_000 + "b", id="yaml_long_spaces"),
-            pytest.param("yaml", "a " * 6_000 + "\u00a0x", id="yaml_odd_whitespace"),
-            pytest.param("yaml", "[" + "a " * 6_000 + "a:,", id="yaml_flow_colon"),
-            pytest.param("yaml", '"\\' * 10_000, id="yaml_trailing_backslash"),
-            pytest.param("toml", '\\"""\n' * 8_000, id="toml_unclosed_multiline"),
-            pytest.param("toml", '\\"' * 10_000, id="toml_unclosed_basic"),
             pytest.param(
-                "toml", '\\"""\n' * 5_000 + "\\", id="toml_trailing_backslash"
+                "yaml", lambda n: ']\\"\n' * n, 150, id="yaml_unclosed_quotes"
             ),
-            pytest.param("toml", "a . " * 6_000, id="toml_spaced_dotted_keys"),
-            pytest.param("py", '\\"""\\\n' * 5_000 + "\\", id="py_trailing_backslash"),
-            pytest.param("py", '"""\n' + "{x\n" * 16_000, id="py_unmatched_braces"),
-            pytest.param("py", '"""\n' + "%(x\n" * 32_000, id="py_unmatched_percent"),
-            pytest.param("bash", '"' + "${" * 32_000, id="bash_unclosed_parameter"),
+            pytest.param(
+                "yaml", lambda n: "a" + " " * n + "b", 600, id="yaml_long_spaces"
+            ),
+            pytest.param(
+                "yaml", lambda n: "a " * n + "\u00a0x", 150, id="yaml_odd_whitespace"
+            ),
+            pytest.param(
+                "yaml", lambda n: "[" + "a " * n + "a:,", 150, id="yaml_flow_colon"
+            ),
+            pytest.param(
+                "yaml", lambda n: '"\\' * n, 250, id="yaml_trailing_backslash"
+            ),
+            pytest.param(
+                "toml", lambda n: '\\"""\n' * n, 200, id="toml_unclosed_multiline"
+            ),
+            pytest.param("toml", lambda n: '\\"' * n, 250, id="toml_unclosed_basic"),
+            pytest.param(
+                "toml",
+                lambda n: '\\"""\n' * n + "\\",
+                150,
+                id="toml_trailing_backslash",
+            ),
+            pytest.param(
+                "toml", lambda n: "a . " * n, 150, id="toml_spaced_dotted_keys"
+            ),
+            pytest.param(
+                "py",
+                lambda n: '\\"""\\\n' * n + "\\",
+                250,
+                id="py_trailing_backslash",
+            ),
+            pytest.param(
+                "py", lambda n: '"""\n' + "{x\n" * n, 400, id="py_unmatched_braces"
+            ),
+            pytest.param(
+                "py", lambda n: '"""\n' + "%(x\n" * n, 800, id="py_unmatched_percent"
+            ),
+            pytest.param(
+                "bash", lambda n: '"' + "${" * n, 800, id="bash_unclosed_parameter"
+            ),
             pytest.param(
                 "bash",
-                "".join(f"cat <<D{i}x # <<D{i}x\n" for i in range(20_000)),
+                lambda n: "".join(f"cat <<D{i}x # <<D{i}x\n" for i in range(n)),
+                100,
                 id="bash_unclosed_heredocs",
-            ),
-            pytest.param(
-                "bash",
-                "".join(f"cat <<D{i}\nbody\nD{i}\n" for i in range(5_000)),
-                id="bash_distinct_heredoc_delimiters",
-            ),
-            pytest.param(
-                "yaml",
-                "".join(f"{' ' * i}k: |\n{' ' * (i + 1)}x\n" for i in range(2_000)),
-                id="yaml_distinct_block_indents",
             ),
         ],
     )
-    def test_highlighting_is_linear(self, theme, syntax, code):
+    def test_highlighting_is_linear(self, theme, syntax, make_code, n):
         highlighter, name = yuio.hl.get_highlighter(syntax)
-        start = time.perf_counter()
-        result = highlighter.highlight(code, theme=theme, syntax=name)
-        assert time.perf_counter() - start < 1
+        ctx = yuio.string.ReprContext.make_dummy(theme=theme)
+        short, long = make_code(n), make_code(10 * n)
+
+        def highlight(code):
+            return highlighter.highlight(code, ctx, syntax=name)
+
+        assert str(highlight(long)) == long
+
+        # Ten short inputs take as long as one long input if time is linear, and
+        # up to ten times less if it's quadratic. A slow machine slows both.
+        short_times = []
+        long_times = []
+        for _ in range(3):
+            short_times.append(timeit.timeit(lambda: highlight(short), number=10))
+            long_times.append(timeit.timeit(lambda: highlight(long), number=1))
+        assert min(long_times) < 3 * min(short_times)
+
+    @pytest.mark.parametrize(
+        ("syntax", "make_code"),
+        [
+            pytest.param(
+                "bash",
+                lambda i: f"cat <<D{i}\nbody\nD{i}\n",
+                id="bash_heredoc_delimiter",
+            ),
+            pytest.param(
+                "yaml",
+                lambda i: f"{' ' * i}k: |\n{' ' * (i + 1)}x\n",
+                id="yaml_block_indent",
+            ),
+        ],
+    )
+    def test_code_does_not_become_patterns(self, theme, monkeypatch, syntax, make_code):
+        highlighter, name = yuio.hl.get_highlighter(syntax)
+        # States compile on first use.
+        _highlight(highlighter, make_code(41), theme, name)
+
+        code = make_code(43)
+        with monkeypatch.context() as patch:
+            patch.setattr(re, "compile", lambda *_: pytest.fail("compiled a pattern"))
+            result = _highlight(highlighter, code, theme, name)
         assert str(result) == code
 
 
 class TestReSyntaxHighlighter:
     def test_no_color(self, theme, file_regression):
         highlighter = yuio.hl.ReSyntaxHighlighter([(r"\d+", None)])
-        theme.set_color("hl/number:test", Color.FORE_YELLOW)
+        theme.add_rule("hl[syntax=test] number", Color.FORE_YELLOW)
         code = "The answer is 42"
-        result = highlighter.highlight(code, theme=theme, syntax="test")
+        result = _highlight(highlighter, code, theme, "test")
         file_regression.check(
             serialize_colorized_string(code, result), encoding="utf-8"
         )
 
     def test_basic_pattern(self, theme, file_regression):
         highlighter = yuio.hl.ReSyntaxHighlighter([(r"\d+", "number")])
-        theme.set_color("hl/number:test", Color.FORE_YELLOW)
+        theme.add_rule("hl[syntax=test] number", Color.FORE_YELLOW)
         code = "The answer is 42"
-        result = highlighter.highlight(code, theme=theme, syntax="test")
+        result = _highlight(highlighter, code, theme, "test")
         file_regression.check(
             serialize_colorized_string(code, result), encoding="utf-8"
         )
@@ -1567,10 +1822,10 @@ class TestReSyntaxHighlighter:
         highlighter = yuio.hl.ReSyntaxHighlighter(
             [(r"\d+", "number"), (r"[a-z]+", "word")]
         )
-        theme.set_color("hl/number:test", Color.FORE_YELLOW)
-        theme.set_color("hl/word:test", Color.FORE_CYAN)
+        theme.add_rule("hl[syntax=test] number", Color.FORE_YELLOW)
+        theme.add_rule("hl[syntax=test] word", Color.FORE_CYAN)
         code = "abc 123 def 456"
-        result = highlighter.highlight(code, theme=theme, syntax="test")
+        result = _highlight(highlighter, code, theme, "test")
         file_regression.check(
             serialize_colorized_string(code, result), encoding="utf-8"
         )
@@ -1579,10 +1834,10 @@ class TestReSyntaxHighlighter:
         highlighter = yuio.hl.ReSyntaxHighlighter(
             [(r"\d+", "number")], base_color="base"
         )
-        theme.set_color("hl/base:test", Color.FORE_RED)
-        theme.set_color("hl/number:test", Color.FORE_YELLOW)
+        theme.add_rule("hl[syntax=test] base", Color.FORE_RED)
+        theme.add_rule("hl[syntax=test] number", Color.FORE_YELLOW)
         code = "text 42 more"
-        result = highlighter.highlight(code, theme=theme, syntax="test")
+        result = _highlight(highlighter, code, theme, "test")
         file_regression.check(
             serialize_colorized_string(code, result), encoding="utf-8"
         )
@@ -1591,10 +1846,10 @@ class TestReSyntaxHighlighter:
         highlighter = yuio.hl.ReSyntaxHighlighter(
             [(r'(")(.*?)(")', ("quote", "content", "quote"))]
         )
-        theme.set_color("hl/quote:test", Color.FORE_RED)
-        theme.set_color("hl/content:test", Color.FORE_GREEN)
+        theme.add_rule("hl[syntax=test] quote", Color.FORE_RED)
+        theme.add_rule("hl[syntax=test] content", Color.FORE_GREEN)
         code = '"hello world"'
-        result = highlighter.highlight(code, theme=theme, syntax="test")
+        result = _highlight(highlighter, code, theme, "test")
         file_regression.check(
             serialize_colorized_string(code, result), encoding="utf-8"
         )
@@ -1603,11 +1858,11 @@ class TestReSyntaxHighlighter:
         highlighter = yuio.hl.ReSyntaxHighlighter(
             [(r'(")(hello (world))(")', ("quote", "content", "content2", "quote"))]
         )
-        theme.set_color("hl/quote:test", Color.FORE_RED)
-        theme.set_color("hl/content:test", Color.FORE_GREEN)
-        theme.set_color("hl/content2:test", Color.FORE_RED)
+        theme.add_rule("hl[syntax=test] quote", Color.FORE_RED)
+        theme.add_rule("hl[syntax=test] content", Color.FORE_GREEN)
+        theme.add_rule("hl[syntax=test] content2", Color.FORE_RED)
         code = '"hello world"'
-        result = highlighter.highlight(code, theme=theme, syntax="test")
+        result = _highlight(highlighter, code, theme, "test")
         file_regression.check(
             serialize_colorized_string(code, result), encoding="utf-8"
         )
@@ -1619,10 +1874,10 @@ class TestReSyntaxHighlighter:
                 "inner": yuio.hl.State([(r"x", "x")], base_color="inner"),
             }
         )
-        theme.set_color("hl/inner:test", Color.FORE_GREEN)
-        theme.set_color("hl/x:test", Color.FORE_RED)
+        theme.add_rule("hl[syntax=test] inner", Color.FORE_GREEN)
+        theme.add_rule("hl[syntax=test] x", Color.FORE_RED)
         code = "[x and x]"
-        result = outer.highlight(code, theme=theme, syntax="test")
+        result = _highlight(outer, code, theme, "test")
         file_regression.check(
             serialize_colorized_string(code, result), encoding="utf-8"
         )
@@ -1634,10 +1889,10 @@ class TestReSyntaxHighlighter:
                 "inner": yuio.hl.State([(r"x", "x")], base_color="inner"),
             }
         )
-        theme.set_color("hl/inner:test", Color.FORE_GREEN)
-        theme.set_color("hl/x:test", Color.FORE_RED)
+        theme.add_rule("hl[syntax=test] inner", Color.FORE_GREEN)
+        theme.add_rule("hl[syntax=test] x", Color.FORE_RED)
         code = "[x and x]"
-        result = outer.highlight(code, theme=theme, syntax="test")
+        result = _highlight(outer, code, theme, "test")
         file_regression.check(
             serialize_colorized_string(code, result), encoding="utf-8"
         )

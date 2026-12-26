@@ -1,3 +1,4 @@
+import contextlib
 import io
 import os
 import string
@@ -12,7 +13,7 @@ import yuio.term
 import yuio.theme
 import yuio.widget
 
-from .conftest import RcCompare, WidgetChecker
+from .conftest import BAD_SCOPES, RcCompare, WidgetChecker, color_at, make_term
 from .conftest import TestTheme as _TestTheme
 
 from typing import TYPE_CHECKING
@@ -289,16 +290,15 @@ class TestRenderContext:
             ]
         )
 
-    def test_set_color_path(self, ostream: io.StringIO, rc: yuio.widget.RenderContext):
+    def test_write_names_a_color(
+        self, ostream: io.StringIO, rc: yuio.widget.RenderContext
+    ):
         rc.write("foo")
-        rc.set_color_path("red")
-        rc.write("bar")
-        rc.set_color_path("green")
+        rc.write("bar", color="red")
         rc.set_pos(0, 1)
-        rc.write("baz")
-        rc.set_color_path("yellow")
+        rc.write("baz", color="green")
         rc.move_pos(2, 0)
-        rc.write("qux")
+        rc.write("qux", color="yellow")
         rc.render()
 
         assert RcCompare.from_commands(ostream.getvalue()) == RcCompare(
@@ -318,16 +318,15 @@ class TestRenderContext:
             ],
         )
 
-    def test_set_color(self, ostream: io.StringIO, rc: yuio.widget.RenderContext):
+    def test_write_lays_a_color(
+        self, ostream: io.StringIO, rc: yuio.widget.RenderContext
+    ):
         rc.write("foo")
-        rc.set_color(yuio.color.Color.FORE_RED)
-        rc.write("bar")
-        rc.set_color(yuio.color.Color.FORE_GREEN)
+        rc.write("bar", color=yuio.color.Color.FORE_RED)
         rc.set_pos(0, 1)
-        rc.write("baz")
-        rc.set_color(yuio.color.Color.FORE_YELLOW)
+        rc.write("baz", color=yuio.color.Color.FORE_GREEN)
         rc.move_pos(2, 0)
-        rc.write("qux")
+        rc.write("qux", color=yuio.color.Color.FORE_YELLOW)
         rc.render()
 
         assert RcCompare.from_commands(ostream.getvalue()) == RcCompare(
@@ -365,7 +364,7 @@ class TestRenderContext:
             ],
             [
                 " r                  ",
-                "rg                  ",
+                " g                  ",
                 "                    ",
                 "                    ",
                 "                    ",
@@ -442,7 +441,6 @@ class TestRenderContext:
 
     def test_frame_write(self, ostream: io.StringIO, rc: yuio.widget.RenderContext):
         rc.set_pos(1, 1)
-        rc.set_color(yuio.color.Color.FORE_BLACK)
         with rc.frame(4, 1, width=5, height=2):
             assert rc._frame_cursor_x == 0
             assert rc._frame_cursor_y == 0
@@ -450,7 +448,7 @@ class TestRenderContext:
             rc.write("!")
         assert rc._frame_cursor_x == 1
         assert rc._frame_cursor_y == 1
-        rc.write("@")
+        rc.write("@", color=yuio.color.Color.FORE_BLACK)
         rc.render()
 
         assert RcCompare.from_commands(ostream.getvalue()) == RcCompare(
@@ -567,8 +565,9 @@ class TestRenderContext:
         self, ostream: io.StringIO, rc: yuio.widget.RenderContext
     ):
         rc.set_pos(1, 1)
-        rc.set_color_path("green")
-        rc.write_text([["Hello", yuio.color.Color.FORE_RED, ","], "world!"])
+        rc.write_text(
+            [["Hello", yuio.color.Color.FORE_RED, ","], "world!"], color="green"
+        )
         rc.write("+")
         rc.render()
 
@@ -582,8 +581,8 @@ class TestRenderContext:
             ],
             [
                 "                    ",
-                " gggggr             ",
-                " rrrrrrr            ",
+                " gggggr".ljust(20),
+                " gggggg".ljust(20),
                 "                    ",
                 "                    ",
             ],
@@ -609,23 +608,161 @@ class TestRenderContext:
         assert seen == [term.ostream]
 
 
+class TestRenderContextScopes:
+    @pytest.fixture
+    def rc(self, term):
+        rules = {"task[status=running]": "red"}
+        colors = {"red": yuio.color.Color.FORE_RED}
+        theme = type(
+            "Themed", (yuio.theme.Theme,), {"rules": rules, "colors": colors}
+        )()
+        rc = yuio.widget.RenderContext(term, theme)
+        rc._override_wh = (20, 5)
+        rc.prepare()
+        return rc
+
+    def test_a_string_context_starts_at_the_drawing_contexts_chain(self, rc):
+        red = yuio.color.Color.FORE_RED
+        assert rc.make_repr_context().get(yuio.theme.COLOR) == yuio.color.Color.NONE
+        with rc.scope("task", status="running"):
+            assert rc.get(yuio.theme.COLOR) == red
+            assert rc.make_repr_context().get(yuio.theme.COLOR) == red
+            assert rc.make_repr_context()._scope is rc._scope
+
+    def test_the_key_covers_width_and_height(self, rc):
+        whole = rc.cache_key
+        hash(whole)
+        with rc.frame(0, 0, width=10):
+            narrow = rc.cache_key
+        with rc.frame(0, 0, height=2):
+            short = rc.cache_key
+        assert len({whole, narrow, short}) == 3
+        assert rc.cache_key == whole
+
+    def test_the_key_covers_unicode_support(self, rc):
+        def drawing(is_unicode):
+            term = make_term(io.StringIO(), io.StringIO(), is_unicode=is_unicode)
+            other = yuio.widget.RenderContext(term, rc.theme)
+            other._override_wh = (20, 5)
+            other.prepare()
+            return other
+
+        same, plain = drawing(True), drawing(False)
+        with rc.scope("task"), same.scope("task"), plain.scope("task"):
+            assert rc.cache_key == same.cache_key
+            assert rc.cache_key != plain.cache_key
+
+    @pytest.mark.parametrize("spec", ["msg/text:info", "task/log", "#ff8800"])
+    def test_a_path_or_a_color_code_is_not_a_name(self, rc, spec):
+        with pytest.raises(ValueError):
+            rc.get_color(spec)
+        with pytest.raises(ValueError):
+            rc.write("x", color=spec)
+
+
+_BLUE, _BOLD = yuio.color.Color.FORE_BLUE, yuio.color.Color.STYLE_BOLD
+
+
+class TestWriteNamesItsColor:
+    @pytest.fixture
+    def theme(self) -> yuio.theme.Theme:
+        class Boxes(_TestTheme):
+            rules = {"box": "red", "box mark": "green"}
+
+        return Boxes()
+
+    @pytest.mark.parametrize(
+        ("write", "colors"),
+        [
+            (lambda rc: rc.write("ab"), "rr"),
+            (lambda rc: rc.write("ab", color="mark"), "gg"),
+            (lambda rc: rc.write("ab", color=_BOLD), "RR"),
+            (
+                lambda rc: rc.write(
+                    yuio.string.ColorizedString("a", _BLUE, "b", _BOLD, "c")
+                ),
+                "rbR",
+            ),
+            (lambda rc: rc.write_text(["ab"], color="mark"), "gg"),
+        ],
+    )
+    def test_a_write_draws_in_the_color_it_names(self, ostream, rc, write, colors):
+        with rc.scope("box"):
+            write(rc)
+        rc.render()
+        assert (
+            RcCompare.from_commands(ostream.getvalue()).colors[0][: len(colors)]
+            == colors
+        )
+
+    def test_a_frame_draws_in_the_open_scope(self, ostream, rc):
+        with rc.scope("box"), rc.frame(0, 1):
+            rc.write("ab")
+        rc.write("cd")
+        rc.render()
+        colors = RcCompare.from_commands(ostream.getvalue()).colors
+        assert (colors[0][:2], colors[1][:2]) == ("  ", "rr")
+
+
+class _Probe(yuio.widget.Widget[_t.Never]):
+    node = None
+
+    def layout(self, rc, /):
+        return 1, 1
+
+    def draw(self, rc, /):
+        self.scope = rc._scope
+        rc.write("x")
+
+
+class _Keyed(yuio.widget.Widget[None]):
+    def layout(self, rc, /):
+        return 0, 0
+
+    def draw(self, rc, /):
+        pass
+
+    @yuio.widget.bind("/", ctrl=True, show_in_inline_help=True)
+    @yuio.widget.help(msg="find")
+    def find(self):
+        pass
+
+
+class TestWidgetScope:
+    def test_run_opens_widget_once(self, widget_checker, theme):
+        theme.add_rule("widget", "red")
+        probe = _Probe()
+        widget_checker.expect_screen(["x".ljust(20)], colors=["r".ljust(20)])
+        widget_checker.expect_widget_to_continue()
+        widget_checker.check(yuio.widget.VerticalLayout(probe))
+        assert probe.scope.path == (("widget", ()),)
+
+
+class TestKeyLabels:
+    def test_a_label_comes_from_its_slot_and_a_character_from_itself(
+        self, widget_checker, theme
+    ):
+        # No selector can test `kbd[key=/]`, so `/` reads no label and shows itself.
+        theme.add_rule("kbd[key=ctrl]", yuio.theme.KEY_LABEL("^"))
+        widget_checker.expect_screen(["^/ find • f1 help".ljust(20)])
+        widget_checker.expect_widget_to_continue()
+        widget_checker.check(_Keyed())
+
+
 class TestLine:
     def test_decoration_goes_before_the_text(
-        self, widget_checker: WidgetChecker[yuio.widget.Line]
+        self, widget_checker: WidgetChecker[yuio.widget.Line], theme
     ):
+        theme.add_rule("box", yuio.theme.MARKER("> "))
+        theme.add_rule("box > marker", "magenta")
         widget_checker.expect_screen(
             ["> Text 1 2 3 4 5 6 7"],
             colors=["mm" + " " * 18],
         )
         widget_checker.expect_widget_to_continue()
 
-        widget_checker.check(
-            yuio.widget.Line(
-                "Text 1 2 3 4 5 6 7 8 9 0",
-                decoration_path="menu/question/decoration",
-                decoration_color_path="menu/decoration:question",
-            )
-        )
+        line = yuio.widget.Line("Text 1 2 3 4 5 6 7 8 9 0", marker=True)
+        widget_checker.check(yuio.widget.InScope(line, "box"))
 
     def test_simple(self, widget_checker: WidgetChecker[yuio.widget.Line]):
         widget_checker.expect_screen(
@@ -687,8 +824,10 @@ class TestLine:
 
 class TestText:
     def test_decoration_indents_the_wrapped_lines(
-        self, widget_checker: WidgetChecker[yuio.widget.Text]
+        self, widget_checker: WidgetChecker[yuio.widget.Text], theme
     ):
+        theme.add_rule("box", yuio.theme.MARKER("> "))
+        theme.add_rule("box > marker", "magenta")
         widget_checker.expect_screen(
             [
                 "> Text 1 2 3 4 5 6 7",
@@ -698,13 +837,8 @@ class TestText:
         )
         widget_checker.expect_widget_to_continue()
 
-        widget_checker.check(
-            yuio.widget.Text(
-                "Text 1 2 3 4 5 6 7 8 9 0",
-                decoration_path="menu/question/decoration",
-                decoration_color_path="menu/decoration:question",
-            )
-        )
+        text = yuio.widget.Text("Text 1 2 3 4 5 6 7 8 9 0", marker=True)
+        widget_checker.check(yuio.widget.InScope(text, "box"))
 
     def test_simple(self, widget_checker: WidgetChecker[yuio.widget.Text]):
         widget_checker.expect_screen(
@@ -778,6 +912,154 @@ class TestText:
         )
 
 
+class _Counting:
+    renders = 0
+
+    def __colorized_str__(self, ctx):
+        self.renders += 1
+        return yuio.string.ColorizedString("text")
+
+
+class TestLineAndText:
+    @pytest.mark.parametrize("cls", [yuio.widget.Line, yuio.widget.Text])
+    def test_text_is_built_again_only_when_the_key_changes(self, rc, cls):
+        text = _Counting()
+        widget = cls(text)
+        # The frame step goes last: a step after it would rebuild on width alone.
+        steps = [
+            contextlib.nullcontext(),
+            contextlib.nullcontext(),
+            rc.scope("box"),
+            rc.frame(0, 0, width=10),
+        ]
+        for step, renders in zip(steps, [1, 1, 2, 3]):
+            with step:
+                widget.layout(rc)
+                widget.draw(rc)
+            assert text.renders == renders
+
+    @pytest.mark.parametrize("cls", [yuio.widget.Line, yuio.widget.Text])
+    def test_a_new_text_is_drawn(self, ostream, rc, cls):
+        widget = cls("old")
+        for text in ("old", "new"):
+            widget.text = text
+            rc.prepare()
+            widget.layout(rc)
+            widget.draw(rc)
+            rc.render()
+            drawn = RcCompare.from_commands(ostream.getvalue())
+            assert drawn.screen[0].rstrip() == text
+
+    @pytest.mark.parametrize("cls", [yuio.widget.Line, yuio.widget.Text])
+    @pytest.mark.parametrize(
+        ("kwargs", "line"), [({}, "Text"), ({"marker": True}, "! Text")]
+    )
+    def test_the_marker_is_drawn_on_request(
+        self, widget_checker, theme, cls, kwargs, line
+    ):
+        theme.add_rule("widget", yuio.theme.MARKER("! "))
+        widget_checker.expect_screen([line.ljust(20)])
+        widget_checker.expect_widget_to_continue()
+        widget_checker.check(cls("Text", **kwargs))
+
+
+class TestInScope:
+    def test_the_widget_draws_inside_the_scopes(self, widget_checker, theme):
+        theme.add_rule("box > row[n=1]", ["red", yuio.theme.MARKER("! ")])
+        widget_checker.expect_screen(["! Text".ljust(20)], colors=["rrrrrr" + " " * 14])
+        widget_checker.expect_widget_to_continue()
+        text = yuio.widget.Text("Text", marker=True)
+        widget_checker.check(yuio.widget.InScope(text, "box", "row", n=1))
+
+    def test_a_chain_with_attributes_on_every_scope(self, widget_checker, theme):
+        theme.add_rule("box[kind=a] > row[n=1]", "red")
+        widget_checker.expect_screen(["Text".ljust(20)], colors=["rrrr" + " " * 16])
+        widget_checker.expect_widget_to_continue()
+        widget_checker.check(
+            yuio.widget.InScope(
+                yuio.widget.Text("Text"), ("box", {"kind": "a"}), ("row", {"n": 1})
+            )
+        )
+
+    def test_the_widget_gets_events_and_shows_its_help(self, widget_checker):
+        widget_checker.expect_screen(["> x".ljust(20), "f1 help".ljust(20)])
+        widget_checker.key(yuio.widget.Key.ENTER)
+        result = widget_checker.check(
+            yuio.widget.InScope(yuio.widget.Input(text="x"), "box")
+        )
+        assert result == "x"
+
+    @pytest.mark.parametrize(("scopes", "attrs", "error"), BAD_SCOPES)
+    def test_a_bad_scope_raises_when_the_widget_is_made(self, scopes, attrs, error):
+        with pytest.raises(error):
+            yuio.widget.InScope(yuio.widget.Empty(), *scopes, **attrs)
+
+
+class TestScopeChange:
+    @pytest.fixture
+    def theme(self) -> yuio.theme.Theme:
+        class States(_TestTheme):
+            rules = {
+                "input": "green",
+                "input placeholder": "blue",
+                "form[state=bad] input": "red",
+                "form[state=bad] input placeholder": "yellow",
+                "form[state=bad] option[active=yes]": yuio.theme.MARKER("=====> "),
+                "form[state=bad] option[selected=yes]": yuio.theme.CHECK_MARK("[yes] "),
+            }
+
+        return States()
+
+    @pytest.fixture
+    def width(self) -> int:
+        return 40
+
+    def draw(self, ostream, rc, widget, state) -> RcCompare:
+        rc.prepare()
+        with rc.scope("form", state=state):
+            widget.layout(rc)
+            widget.draw(rc)
+        rc.render()
+        return RcCompare.from_commands(ostream.getvalue(), 40)
+
+    @pytest.mark.parametrize(
+        ("kwargs", "ok", "bad"),
+        [({"text": "type"}, "gggg", "rrrr"), ({"placeholder": "type"}, "bbbb", "yyyy")],
+    )
+    def test_an_input_takes_the_colors_of_the_scope_it_is_drawn_in(
+        self, ostream, rc, kwargs, ok, bad
+    ):
+        widget = yuio.widget.Input(**kwargs)
+        for state, colors in [("ok", ok), ("bad", bad), ("ok", ok)]:
+            drawn = self.draw(ostream, rc, widget, state)
+            assert _cells(drawn, 0, "type") == colors
+
+    @pytest.mark.parametrize(
+        ("checkable", "ok", "bad"),
+        [
+            (False, "> first [comment]", "=====> first   [comment]"),
+            (True, "> ◉ first   [comment]", "=====> [yes] first   [comment]"),
+        ],
+    )
+    def test_a_grid_fits_its_columns_to_the_marks_of_the_scope_it_is_drawn_in(
+        self, ostream, rc, checkable, ok, bad
+    ):
+        option = yuio.widget.Option(0, "first", comment="comment", selected=checkable)
+        widget = yuio.widget.Grid([option], checkable=checkable)
+        for state, line in [("ok", ok), ("bad", bad), ("ok", ok)]:
+            drawn = self.draw(ostream, rc, widget, state)
+            assert drawn.screen[0].rstrip() == line
+
+    def test_a_grid_drops_a_column_when_its_marks_get_wider(self, ostream, rc):
+        options = [yuio.widget.Option(i, f"option{i}") for i in range(6)]
+        widget = yuio.widget.Grid(options, min_rows=None)
+        columns = []
+        for state in ["ok", "bad", "ok"]:
+            drawn = self.draw(ostream, rc, widget, state)
+            columns.append(drawn.screen[0].count("option"))
+        assert columns == [3, 2, 3]
+
+
 class TestInput:
     def test_simple(self, widget_checker: WidgetChecker[yuio.widget.Input]):
         widget_checker.expect_screen(
@@ -818,7 +1100,7 @@ class TestInput:
         widget_checker.check(yuio.widget.Input(placeholder="type something"))
 
     def test_decoration(self, widget_checker: WidgetChecker[yuio.widget.Input], theme):
-        theme.set_msg_decoration_unicode("custom_decoration", "//= ")
+        theme.add_rule("input", yuio.theme.MARKER("//= "))
         widget_checker.expect_screen(
             [
                 "//=                 ",
@@ -830,9 +1112,12 @@ class TestInput:
         )
         widget_checker.expect_widget_to_continue()
 
-        widget_checker.check(yuio.widget.Input(decoration_path="custom_decoration"))
+        widget_checker.check(yuio.widget.Input())
 
-    def test_no_decoration(self, widget_checker: WidgetChecker[yuio.widget.Input]):
+    def test_no_decoration(
+        self, widget_checker: WidgetChecker[yuio.widget.Input], theme
+    ):
+        theme.add_rule("input", yuio.theme.MARKER(""))
         widget_checker.expect_screen(
             [
                 "                    ",
@@ -854,7 +1139,7 @@ class TestInput:
         )
         widget_checker.expect_widget_to_continue()
 
-        widget_checker.check(yuio.widget.Input(decoration_path=""))
+        widget_checker.check(yuio.widget.Input())
 
     def test_single_line(self, widget_checker: WidgetChecker[yuio.widget.Input]):
         widget_checker.expect_screen(
@@ -2003,6 +2288,66 @@ class TestInput:
         widget_checker.check(widget, term, theme, width, height)
 
 
+def _cells(drawn: RcCompare, row: int, text: str, nth: int = 0) -> str:
+    # The color letters under the `nth` occurrence of `text` on a screen row.
+    line = drawn.screen[row]
+    pos = -1
+    for _ in range(nth + 1):
+        pos = line.index(text, pos + 1)
+    return drawn.colors[row][pos : pos + len(text)]
+
+
+def _screenshot(widget_checker, ostream, width, widget, *keys) -> RcCompare:
+    # The screen after the last key, read while the widget still runs.
+    shots: list[RcCompare] = []
+    for key in keys:
+        widget_checker.key(key)
+    widget_checker.call(
+        lambda _: shots.append(RcCompare.from_commands(ostream.getvalue(), width))
+    )
+    widget_checker.expect_widget_to_continue()
+    widget_checker.check(widget)
+    return shots[0]
+
+
+class TestInputParts:
+    @pytest.fixture
+    def theme(self) -> yuio.theme.Theme:
+        class Parts(_TestTheme):
+            rules = {
+                "input": "yellow",
+                "input > marker": "magenta",
+                "input esc": "cyan",
+                "input error": "red",
+                "input placeholder": "green",
+            }
+
+        return Parts()
+
+    def test_each_part_of_an_input_draws_in_its_own_scope(
+        self, widget_checker, ostream
+    ):
+        widget = yuio.widget.Input(text="ab\x1bcd", allow_special_characters=True)
+        widget.err_region = (3, 4)
+        drawn = _screenshot(widget_checker, ostream, 20, widget)
+        line = drawn.screen[0].rstrip()
+        esc = line[4:-2]
+        assert (line[:4], line[-2:], esc) == ("> ab", "cd", "<ESC>")
+        assert [_cells(drawn, 0, s) for s in ("> ", "ab", esc, "c", "d")] == [
+            "mm",
+            "yy",
+            "ccccc",
+            "R",  # `input error` is bold red in TestTheme's own table
+            "y",
+        ]
+
+    def test_a_placeholder_draws_in_its_own_scope(self, widget_checker, ostream):
+        drawn = _screenshot(
+            widget_checker, ostream, 20, yuio.widget.Input(placeholder="type")
+        )
+        assert [_cells(drawn, 0, s) for s in ("> ", "type")] == ["mm", "gggg"]
+
+
 class TestGrid:
     def test_empty(self, widget_checker: WidgetChecker[yuio.widget.Grid[str]]):
         widget_checker.expect_screen(
@@ -2100,7 +2445,7 @@ class TestGrid:
     def test_decoration(
         self, widget_checker: WidgetChecker[yuio.widget.Grid[str]], theme
     ):
-        theme.set_msg_decoration_unicode("custom_decoration", "=/ ")
+        theme.add_rule("option[active=yes]", yuio.theme.MARKER("=/ "))
         widget_checker.expect_screen(
             [
                 "=/ a                ",
@@ -2119,14 +2464,13 @@ class TestGrid:
                     yuio.widget.Option("b", "b"),
                     yuio.widget.Option("c", "c"),
                 ],
-                active_item_decoration_path="custom_decoration",
             )
         )
 
     def test_long_decoration(
         self, widget_checker: WidgetChecker[yuio.widget.Grid[str]], theme
     ):
-        theme.set_msg_decoration_unicode("custom_decoration", "~" * 20)
+        theme.add_rule("option[active=yes]", yuio.theme.MARKER("~" * 20))
         widget_checker.expect_screen(
             [
                 "~~~~~~~~~~~~~~~~~~~~",
@@ -2145,7 +2489,6 @@ class TestGrid:
                     yuio.widget.Option("b", "b"),
                     yuio.widget.Option("c", "c"),
                 ],
-                active_item_decoration_path="custom_decoration",
             )
         )
 
@@ -2912,6 +3255,113 @@ class TestGrid:
         widget_checker.check(widget)
 
 
+class TestGridChains:
+    @pytest.fixture
+    def theme(self) -> yuio.theme.Theme:
+        class Kinds(_TestTheme):
+            rules = {
+                "option[kind=dir]": "blue",
+                "option[selected=yes]": "green",
+                "option[active=yes]": "red",
+            }
+
+        return Kinds()
+
+    def draw(self, ostream, rc, grid) -> RcCompare:
+        grid.layout(rc)
+        grid.draw(rc)
+        rc.render()
+        return RcCompare.from_commands(ostream.getvalue())
+
+    def test_the_cursor_and_the_tick_win_over_the_kind(self, ostream, rc):
+        options = [
+            yuio.widget.Option(s, s, color_tag="dir", selected=s == "c") for s in "abc"
+        ]
+        drawn = self.draw(ostream, rc, yuio.widget.Grid(options))
+        assert [line[2] for line in drawn.colors[:3]] == ["r", "b", "g"]
+
+    @pytest.mark.parametrize(
+        ("checkable", "screen"),
+        [(True, ["> ○ a", "  ◉ b"]), (False, ["> a", "  b"])],
+    )
+    def test_check_marks_show_only_where_options_can_be_ticked(
+        self, ostream, rc, checkable, screen
+    ):
+        options = [yuio.widget.Option(s, s, selected=s == "b") for s in "ab"]
+        drawn = self.draw(ostream, rc, yuio.widget.Grid(options, checkable=checkable))
+        assert [line.rstrip() for line in drawn.screen[:2]] == screen
+
+
+class TestGridParts:
+    @pytest.fixture
+    def theme(self) -> yuio.theme.Theme:
+        class Parts(_TestTheme):
+            rules = {
+                "option[selected=no]": "white",
+                "option[kind=dir]": "cyan",
+                "option marker": "magenta",
+                "option prefix": "red",
+                "option suffix": "green",
+                "option aside": "yellow",
+                "option aside punct": "blue",
+                "grid > empty": "green",
+                "grid status": "white",
+                "grid status number": "black",
+            }
+
+        return Parts()
+
+    @pytest.fixture
+    def width(self) -> int:
+        return 30
+
+    def draw(self, ostream, rc, grid) -> RcCompare:
+        rc.prepare()
+        grid.layout(rc)
+        grid.draw(rc)
+        rc.render()
+        return RcCompare.from_commands(ostream.getvalue(), 30)
+
+    def test_each_part_of_an_option_draws_in_its_own_scope(self, ostream, rc):
+        options = [
+            yuio.widget.Option(
+                0,
+                "dir",
+                color_tag="dir",
+                display_text_prefix="p/",
+                display_text_suffix="/",
+                comment="c",
+            ),
+            yuio.widget.Option(1, "two", color_tag="dir", display_text_suffix="*"),
+            yuio.widget.Option(2, "three"),
+        ]
+        drawn = self.draw(ostream, rc, yuio.widget.Grid(options, checkable=True))
+        assert [l.rstrip() for l in drawn.screen[:2]] == [
+            "> ○ p/dir/   [c]",
+            "  ○ two*",
+        ]
+        parts = [
+            _cells(drawn, 0, s) for s in ["> ", "○ ", "p/", "dir/", " [", "c", "]"]
+        ]
+        assert parts == ["mm", "mm", "rr", "cccg", "bb", "y", "b"]
+        assert [_cells(drawn, 1, s) for s in ["○ ", "two", "*"]] == ["mm", "ccc", "g"]
+        # An option that can be ticked and isn't opens `selected=no`.
+        assert _cells(drawn, 2, "three") == "wwwww"
+
+    def test_the_page_line_and_an_empty_grid_draw_in_their_own_scopes(
+        self, ostream, rc
+    ):
+        options = [yuio.widget.Option(i, f"o{i}") for i in range(30)]
+        drawn = self.draw(ostream, rc, yuio.widget.Grid(options))
+        row = next(i for i, l in enumerate(drawn.screen) if l.startswith("Page"))
+        line = drawn.screen[row].rstrip()  # "Page 1 of N"
+        assert _cells(drawn, row, "Page 1 of ") == "wwwwwkwwww"
+        assert drawn.colors[row][len(line) - 1] == "k"
+        drawn = self.draw(ostream, rc, yuio.widget.Grid([]))
+        assert drawn.screen[0].startswith("No options")
+        assert set(_cells(drawn, 0, "No options to display")) == {"g"}
+
+
 class TestChoice:
     def test_empty(self, widget_checker: WidgetChecker[yuio.widget.Choice[int]]):
         widget_checker.expect_screen(
@@ -3192,6 +3642,20 @@ class TestChoice:
 
         assert result == 1
 
+    def test_the_search_row_reads_its_marker_in_search(self, widget_checker, theme):
+        theme.add_rule("search input", yuio.theme.MARKER("? "))
+        widget_checker.key("/")
+        widget_checker.expect_screen(
+            [
+                s.ljust(20)
+                for s in ["> a", "  b", "  c", "? Filter options...", "f1 help"]
+            ]
+        )
+        widget_checker.expect_widget_to_continue()
+        widget_checker.check(
+            yuio.widget.Choice([yuio.widget.Option(i, s) for i, s in enumerate("abc")])
+        )
+
     def test_filter(self, widget_checker: WidgetChecker[yuio.widget.Choice[int]]):
         widget_checker.text("/1")
         widget_checker.expect_screen(
@@ -3303,9 +3767,9 @@ class TestMultiselect:
     def test_decorations(
         self, widget_checker: WidgetChecker[yuio.widget.Multiselect[int]], theme
     ):
-        theme.set_msg_decoration_unicode("menu/choice/decoration/active_item", ">> ")
-        theme.set_msg_decoration_unicode("menu/choice/decoration/selected_item", "@@ ")
-        theme.set_msg_decoration_unicode("menu/choice/decoration/deselected_item", "-")
+        theme.add_rule("option[active=yes]", yuio.theme.MARKER(">> "))
+        theme.add_rule("option[selected=yes]", yuio.theme.CHECK_MARK("@@ "))
+        theme.add_rule("option[selected=no]", yuio.theme.CHECK_MARK("-"))
         widget_checker.expect_screen(
             [
                 ">> -  a             ",
@@ -4572,6 +5036,307 @@ def test_event_stream(
     assert next(stream) == yuio.widget.KeyboardEvent("$")
 
 
+class TestTaskWidget:
+    @pytest.fixture
+    def theme(self) -> yuio.theme.Theme:
+        class Statuses(_TestTheme):
+            rules = {
+                "task[status=running]": "red",
+                "task[status=done]": ["green", yuio.theme.MARKER("+ ")],
+                "task > bar > done": [
+                    "bold",
+                    yuio.theme.GRADIENT("#ff0000", "#0000ff"),
+                ],
+            }
+
+        return Statuses()
+
+    def test_the_message_follows_the_status(self, ostream, rc):
+        task = yuio.widget.Task("message")
+        for status, colors in [("RUNNING", "rrrrrrr"), ("DONE", "ggggggg")]:
+            task.status = yuio.widget.Task.Status[status]
+            rc.prepare()
+            task.draw(rc)
+            rc.render()
+            drawn = RcCompare.from_commands(ostream.getvalue())
+            assert (drawn.screen[0][2:9], drawn.colors[0][2:9]) == ("message", colors)
+
+    def test_a_printed_task_reads_its_marker_in_its_status(self, theme):
+        task = yuio.widget.Task("message")
+        task.status = yuio.widget.Task.Status.DONE
+        ctx = yuio.string.ReprContext.make_dummy(theme=theme)
+        assert str(ctx.str(task)) == "+ message - done"
+
+    def test_a_drawn_task_prints_in_the_form_its_destination_needs(self, rc, theme):
+        link = yuio.string.Link("report", url="http://x.y")
+        task = yuio.widget.Task("%s", link)
+        task.status = yuio.widget.Task.Status.DONE
+        rc.prepare()
+        task.draw(rc)
+        plain = yuio.string.ReprContext.make_dummy(theme=theme).term
+        ctx = yuio.string.ReprContext(term=plain, theme=theme, width=rc.width)
+        assert str(ctx.str(task)) == "+ report [http://x.y] - done"
+
+    @pytest.mark.parametrize("gradient", [True, False])
+    def test_the_bar_lays_its_gradient_over_the_done_color(self, term, theme, gradient):
+        class Plain(_TestTheme):
+            rules = {"task > bar > done": "bold"}
+
+        rc = yuio.widget.RenderContext(term, theme if gradient else Plain())
+        rc._override_wh = (20, 5)
+        rc.prepare()
+        task = yuio.widget.Task("t")
+        task.status = yuio.widget.Task.Status.RUNNING
+        task.progress(1.0)
+        task.draw(rc)
+
+        def code(color: yuio.color.Color) -> str:
+            return (color | yuio.color.Color.STYLE_BOLD).as_code(term.color_support)
+
+        hex = yuio.color.Color.fore_from_hex
+        ends = (
+            [hex("#ff0000"), hex("#0000ff")] if gradient else [yuio.color.Color()] * 2
+        )
+        assert "".join(rc._lines[0]).rstrip() == "■■■■■ t - 100.00%"
+        assert [rc._colors[0][0], rc._colors[0][4]] == [code(color) for color in ends]
+
+    def test_each_cell_takes_the_gradient_at_its_place(self, ostream, istream):
+        class Graded(_TestTheme):
+            rules = {
+                "task > bar > done": yuio.theme.GRADIENT("#ff0000", "#0000ff"),
+                "task > bar > pending": yuio.theme.GRADIENT("#00ff00", "#ffffff"),
+            }
+
+        term = make_term(ostream, istream, is_unicode=False)
+        theme = Graded()
+        theme.progress_bar_width = 7  # `[`, five cells, `]`
+        rc = yuio.widget.RenderContext(term, theme)
+        rc._override_wh = (20, 5)
+        rc.prepare()
+        task = yuio.widget.Task("t")
+        task.status = yuio.widget.Task.Status.RUNNING
+        task.progress(0.5)
+        task.draw(rc)
+        assert "".join(rc._lines[0]).startswith("[-->  ]")
+        hex = yuio.color.Color.fore_from_hex
+        done = yuio.color.Color.lerp(hex("#ff0000"), hex("#0000ff"))
+        pending = yuio.color.Color.lerp(hex("#00ff00"), hex("#ffffff"))
+        # The transition takes the third of five places, after two done cells.
+        assert rc._colors[0][1:6] == [
+            color.as_code(term.color_support)
+            for color in (done(0), done(1 / 4), done(2 / 4), pending(3 / 4), pending(1))
+        ]
+
+    def test_a_gradient_with_equal_ends_colors_its_cells(self, ostream, istream):
+        class Flat(_TestTheme):
+            rules = {
+                "task > bar > done": yuio.theme.GRADIENT("#ff0000", "#ff0000"),
+                "task > bar > pending": yuio.theme.GRADIENT("#00ff00", "#00ff00"),
+            }
+
+        term = make_term(ostream, istream, is_unicode=False)
+        theme = Flat()
+        theme.progress_bar_width = 7  # `[`, five cells, `]`
+        rc = yuio.widget.RenderContext(term, theme)
+        rc._override_wh = (20, 5)
+        rc.prepare()
+        task = yuio.widget.Task("t")
+        task.status = yuio.widget.Task.Status.RUNNING
+        task.progress(0.5)
+        task.draw(rc)
+        assert "".join(rc._lines[0]).startswith("[-->  ]")
+        done, pending = (
+            yuio.color.Color.fore_from_hex(hex).as_code(term.color_support)
+            for hex in ("#ff0000", "#00ff00")
+        )
+        assert rc._colors[0][1:6] == [done] * 3 + [pending] * 2
+
+    def test_a_comment_reset_during_a_draw_still_draws(self, ostream, rc):
+        stored = []
+
+        class Reset(yuio.widget.Task):
+            # Another thread's `comment()` resets the cached comment
+            # right after each store.
+            @property
+            def _cached_comment(self):
+                return None
+
+            @_cached_comment.setter
+            def _cached_comment(self, value):
+                stored.append(value)
+
+        task = Reset("t", comment="c")
+        task.status = yuio.widget.Task.Status.RUNNING
+        rc.prepare()
+        task.draw(rc)
+        rc.render()
+        # The draw stored its comment where the reset can reach it.
+        assert [value for value in stored if value is not None]
+        assert RcCompare.from_commands(ostream.getvalue()).screen[0].rstrip()[-5:] == (
+            "t - c"
+        )
+
+    def test_a_comment_is_built_again_under_another_theme(self, term):
+        def themed(color):
+            class Coded(_TestTheme):
+                rules = {"task > aside code": color}
+
+            return Coded()
+
+        task = yuio.widget.Task("t", comment="`x`")
+        task.status = yuio.widget.Task.Status.RUNNING
+        cells = []
+        for color in ["red", "green"]:
+            rc = yuio.widget.RenderContext(term, themed(color))
+            rc._override_wh = (20, 5)
+            rc.prepare()
+            task.draw(rc)
+            line = "".join(rc._lines[0])
+            cells.append(rc._colors[0][line.index("x")])
+        red, green = (
+            c.as_code(term.color_support)
+            for c in (yuio.color.Color.FORE_RED, yuio.color.Color.FORE_GREEN)
+        )
+        assert cells == [red, green]
+
+    def test_a_new_height_does_not_format_the_texts_again(self, rc):
+        formatted = []
+
+        class Arg:
+            def __str__(self):
+                formatted.append(self)
+                return "x"
+
+        message, comment = Arg(), Arg()
+        task = yuio.widget.Task("%s", message)
+        task.comment("%s", comment)
+        task.status = yuio.widget.Task.Status.RUNNING
+        rc.prepare()
+        for height in (3, 4):
+            with rc.frame(0, 0, height=height):
+                task.draw(rc)
+        assert formatted == [message, comment]
+
+
+class TestTaskParts:
+    @pytest.fixture
+    def theme(self) -> yuio.theme.Theme:
+        class Parts(_TestTheme):
+            rules = {
+                "task": "white",
+                "task > marker": "magenta",
+                "task > sep": "yellow",
+                "task > progress": "cyan",
+                "task > aside": "green",
+                "task > bar": "blue",
+                "task > bar > done": "red",
+                "task > bar > pending": "black",
+            }
+
+        return Parts()
+
+    @pytest.fixture
+    def term(self, ostream, istream):
+        return make_term(ostream, istream, is_unicode=False)
+
+    def draw(self, ostream, rc, task) -> RcCompare:
+        rc.prepare()
+        task.draw(rc)
+        rc.render()
+        return RcCompare.from_commands(ostream.getvalue())
+
+    def test_each_part_of_a_running_task_draws_in_its_own_scope(self, ostream, rc):
+        task = yuio.widget.Task("t", comment="c")
+        task.status = yuio.widget.Task.Status.RUNNING
+        task.progress(0.5)
+        drawn = self.draw(ostream, rc, task)
+        # TestTheme's bar is 5 wide: `[`, done, transition, pending, `]`.
+        assert drawn.screen[0].rstrip() == "[-> ] t - 50.00% - c"
+        assert drawn.colors[0][:5] == "brrkb"
+        parts = [("t", 0), (" - ", 0), ("50.00%", 0), (" - ", 1), ("c", 0)]
+        assert [_cells(drawn, 0, s, n) for s, n in parts] == [
+            "w",
+            "yyy",
+            "cccccc",
+            "yyy",
+            "g",
+        ]
+
+    def test_a_bar_with_no_room_draws_the_spinner(self, ostream, rc, theme):
+        theme.progress_bar_width = 3  # `[`, one cell, `]`
+        task = yuio.widget.Task("t")
+        task.status = yuio.widget.Task.Status.RUNNING
+        task.progress(0.5)
+        drawn = self.draw(ostream, rc, task)
+        assert drawn.screen[0].rstrip() == "# t - 50.00%"
+
+    @pytest.mark.parametrize("slot", [yuio.theme.BAR_DONE, yuio.theme.BAR_PENDING])
+    def test_a_bar_without_a_symbol_for_its_cells_draws_the_spinner(
+        self, ostream, term, theme, slot
+    ):
+        theme.add_rule("task > bar", slot(""))
+        rc = yuio.widget.RenderContext(term, theme)
+        rc._override_wh = (20, 5)
+        task = yuio.widget.Task("t")
+        task.status = yuio.widget.Task.Status.RUNNING
+        task.progress(0.5)
+        drawn = self.draw(ostream, rc, task)
+        assert drawn.screen[0].rstrip() == "# t - 50.00%"
+
+    @pytest.mark.parametrize(
+        ("status", "line"), [("RUNNING", "=> t - 3/10"), ("DONE", "=> t - done")]
+    )
+    def test_an_overridden_progressbar_replaces_all_before_the_message(
+        self, ostream, rc, status, line
+    ):
+        class Arrow(yuio.widget.Task):
+            def _draw_task_progressbar(self, rc):
+                rc.write("=> ")
+
+        task = Arrow("t")
+        task.status = yuio.widget.Task.Status[status]
+        task.progress(3, 10)
+        drawn = self.draw(ostream, rc, task)
+        assert drawn.screen[0].rstrip() == line
+
+    def test_a_done_and_total_draw_in_progress_with_a_sep_between(self, ostream, rc):
+        task = yuio.widget.Task("t")
+        task.status = yuio.widget.Task.Status.RUNNING
+        task.progress(3, 10)
+        drawn = self.draw(ostream, rc, task)
+        assert drawn.screen[0].rstrip().endswith("t - 3/10")
+        assert [_cells(drawn, 0, s) for s in ("3", "/", "10")] == ["c", "y", "cc"]
+
+    def test_the_status_draws_its_mark_separator_and_word_in_their_scopes(
+        self, ostream, rc
+    ):
+        for status, mark in [("RUNNING", "#"), ("DONE", ">")]:
+            task = yuio.widget.Task("t")
+            task.status = yuio.widget.Task.Status[status]
+            drawn = self.draw(ostream, rc, task)
+            assert (drawn.screen[0][0], drawn.colors[0][0]) == (mark, "m")
+        assert [_cells(drawn, 0, s) for s in (" - ", "done")] == ["yyy", "cccc"]
+
+    def test_a_printed_task_colors_its_parts(self, theme):
+        task = yuio.widget.Task("t")
+        task.status = yuio.widget.Task.Status.DONE
+        ctx = yuio.string.ReprContext.make_dummy(
+            theme=theme, color_support=yuio.term.ColorSupport.ANSI_TRUE
+        )
+        text = ctx.str(task)
+        assert str(text) == "> t - done"
+
+        def code(color):
+            return color.as_code(yuio.term.ColorSupport.ANSI_TRUE)
+
+        assert [color_at(text, s) for s in (">", "t", " - ", "done")] == [
+            code(yuio.color.Color.FORE_MAGENTA),
+            code(yuio.color.Color.FORE_WHITE),
+            code(yuio.color.Color.FORE_YELLOW),
+            code(yuio.color.Color.FORE_CYAN),
+        ]
+
+
 class TestLogTaskWidget:
     def test_layout_grows_with_lines(self, rc: yuio.widget.RenderContext):
         w = yuio.widget.LogTask("title")
@@ -4622,11 +5387,16 @@ class TestVerticalLayout:
 
 class _BrightNodeTheme(_TestTheme):
     # Colors a node's values, so the help bar's own color has to win over them.
-    colors = {
-        **_TestTheme.colors,
-        "hl/value:sh-usage": "green",
-        "menu/text/help_info:help": "cyan",
+    rules = {
+        "hl[syntax=sh-usage] value": "green",
+        "help-bar hint": "cyan",
+        "help-bar hint hl *": "cyan",
     }
+
+
+class _LoudNodeTheme(_TestTheme):
+    # Colors a node's values, with no rule in the help bar to mute them.
+    rules = {"hl[syntax=sh-usage] value": "green", "help-bar hint": "cyan"}
 
 
 class _HelpWithNode(yuio.widget.Widget[None]):
@@ -4687,6 +5457,17 @@ class TestHelpWithDescNodes:
         )
         widget_checker.expect_widget_to_continue()
         widget_checker.check(_HelpWithNode(node), theme=_BrightNodeTheme())
+
+    @pytest.mark.parametrize("width", [40], indirect=True)
+    def test_a_theme_without_a_muting_rule_shows_the_nodes_colors(
+        self, node, widget_checker: WidgetChecker[_HelpWithNode]
+    ):
+        widget_checker.expect_screen(
+            ["{alpha|bravo|…} • tab next • f1 help".ljust(40)],
+            colors=["cgggggcgggggccc" + " " * 25],
+        )
+        widget_checker.expect_widget_to_continue()
+        widget_checker.check(_HelpWithNode(node), theme=_LoudNodeTheme())
 
     @pytest.mark.parametrize("width", [20], indirect=True)
     def test_a_node_that_cannot_fit_is_dropped(
@@ -4756,3 +5537,137 @@ class TestHelpWithDescNodes:
         )
         widget_checker.expect_widget_to_continue()
         widget_checker.check(_HelpWithNode(node))
+
+
+class _TwoKeys(yuio.widget.Widget[None]):
+    def layout(self, rc, /):
+        return 0, 0
+
+    def draw(self, rc, /):
+        pass
+
+    @yuio.widget.bind("x", ctrl=True, show_in_inline_help=True)
+    @yuio.widget.bind("y", ctrl=True, show_in_inline_help=True)
+    @yuio.widget.help(msg="cut", group="Edit")
+    def cut(self):
+        pass
+
+    @property
+    def help_data(self):
+        return super().help_data.with_action(
+            group="Input Format", msg="a hint", prepend=True, prepend_group=True
+        )
+
+
+class TestHelpParts:
+    @pytest.fixture
+    def theme(self) -> yuio.theme.Theme:
+        class Parts(_TestTheme):
+            rules = {
+                "widget": "white",
+                "help-bar > action": "red",
+                "help-bar > hint": "green",
+                "help-bar > sep": "yellow",
+                "help-bar > action > sep": "blue",
+                "help-bar > action > kbd": "magenta",
+                "help-menu > heading": "red",
+                "help-menu > action": "yellow",
+                "help-menu > action > sep": "blue",
+                "help-menu > action > kbd": "magenta",
+                "help-menu > marker": "green",
+            }
+
+        return Parts()
+
+    @pytest.fixture
+    def width(self) -> int:
+        return 40
+
+    @pytest.fixture
+    def height(self) -> int:
+        return 24
+
+    def test_each_part_of_the_help_bar_draws_in_its_own_scope(
+        self, widget_checker, ostream
+    ):
+        drawn = _screenshot(widget_checker, ostream, 40, _TwoKeys())
+        assert drawn.screen[0].rstrip() == "a hint • C-x/C-y cut • f1 help"
+        cells = [
+            _cells(drawn, 0, text, nth)
+            for text, nth in [
+                ("a hint", 0),
+                (" • ", 0),
+                ("C-x", 0),
+                ("/", 0),
+                ("cut", 0),
+                (" • ", 1),
+                ("f1", 0),
+                ("help", 0),
+            ]
+        ]
+        assert cells == ["gggggg", "yyy", "mmm", "b", "rrr", "yyy", "mm", "rrrr"]
+
+    def test_each_part_of_the_help_screen_draws_in_its_own_scope(
+        self, widget_checker, ostream
+    ):
+        drawn = _screenshot(widget_checker, ostream, 40, _TwoKeys(), yuio.widget.Key.F1)
+        edit = next(i for i, l in enumerate(drawn.screen) if l.strip() == "Edit")
+        keys = next(i for i, l in enumerate(drawn.screen) if "C-x/C-y" in l)
+        assert _cells(drawn, edit, "Edit") == "rrrr"
+        assert [_cells(drawn, keys, s) for s in ("C-x", "/", "cut")] == [
+            "mmm",
+            "b",
+            "yyy",
+        ]
+        assert (drawn.screen[-1][0], drawn.colors[-1][0]) == (":", "g")
+
+    def test_a_widget_that_runs_again_under_another_theme_builds_its_help_again(
+        self, istream
+    ):
+        class Before(_TestTheme):
+            rules = {
+                "help-bar > hint": "red",
+                "kbd[key=ctrl]": yuio.theme.KEY_LABEL("^"),
+            }
+
+        class After(_TestTheme):
+            rules = {
+                "help-bar > hint": "green",
+                "kbd[key=ctrl]": yuio.theme.KEY_LABEL("ctrl+"),
+            }
+
+        widget = _TwoKeys()
+        for theme, bar, color in [
+            (Before(), "a hint • ^x/^y cut • f1 help", "rrrrrr"),
+            (After(), "a hint • ctrl+x/ctrl+y cut • f1 help", "gggggg"),
+        ]:
+            ostream = io.StringIO()
+            term = make_term(ostream, istream)
+            checker = WidgetChecker[_TwoKeys](term, theme, 40, 24)
+            drawn = _screenshot(checker, ostream, 40, widget)
+            assert drawn.screen[0].rstrip() == bar
+            assert _cells(drawn, 0, "a hint") == color
+
+    @pytest.mark.parametrize(("before", "after"), [(20, 10), (10, 20)])
+    def test_the_help_screen_scrolls_to_its_end_after_a_resize(
+        self, term, theme, before, after
+    ):
+        widget_checker = WidgetChecker[_TwoKeys](term, theme, 40, before)
+        shots: list[list[str]] = []
+
+        def resize(_):
+            yuio.widget.RenderContext._override_wh = (40, after)
+
+        def screenshot(_):
+            rows = RcCompare.from_commands(term.ostream.getvalue(), 40).screen
+            shots.append([row.strip() for row in rows or []])
+
+        widget_checker.key(yuio.widget.Key.F1)
+        widget_checker.key(yuio.widget.Key.END)
+        widget_checker.call(resize)
+        widget_checker.key(yuio.widget.Key.END)
+        widget_checker.call(screenshot)
+        widget_checker.expect_widget_to_continue()
+        widget_checker.check(_TwoKeys())
+        # Two empty lines end the list, and the last one holds the prompt.
+        assert shots[0][after - 3 : after] == ["bsp  means Backspace", "", ":"]

@@ -216,8 +216,8 @@ and run `poe lint` to replace:
 
 - 💥 `yuio.desc.Desc.truncate` takes the repr context first, so it measures what
   the context renders. A placeholder or literal that doesn't fit becomes an
-  `Ellipsis` instead of being cut mid-word, and `Ellipsis` renders the theme's
-  `overflow` decoration. `Desc.width(ctx)` gives a node's rendered width.
+  `Ellipsis` instead of being cut mid-word, and `Ellipsis` renders
+  `yuio.theme.OVERFLOW`. `Desc.width(ctx)` gives a node's rendered width.
 
 - 💥 Log records printed by `yuio.io.Handler` go through `yuio.io.stderr`, so a
   `SuspendOutput` pause holds them only when stderr is the terminal.
@@ -245,6 +245,93 @@ and run `poe lint` to replace:
   state searches the whole code within the group's bounds: lookbehind sees text
   before the group, and `^` matches only at line starts. The outer state's
   `base_color` doesn't apply inside it.
+
+- 💥 Themes style output through scopes, rules and slots instead of color paths.
+  Everything Yuio draws opens scopes, such as `msg[tag=warning]` or
+  `task[status=running]`, and `Theme.rules` match them with selectors and set
+  colors and slots. `Theme.colors` holds color names only, and a mistake there
+  raises `yuio.theme.ThemeError` when the class is created. Decorations are slot
+  values in `rules`, such as `yuio.theme.MARKER("> ")`. Inline color tags and
+  `default_color=`, `base_color=` and `color=` name scopes. A tag whose body is
+  not names, such as a color path, prints as written, and its `</c>` is still
+  read as a closing tag. An argument that spells a color path or a color code
+  raises `ValueError` when rendered, and a message or `ctx.str` prints the
+  error's text instead; pass a `yuio.color.Color` for a color. `Theme.check()`
+  raises `ThemeError`. A theme file can't set decorations. The name of a color
+  is also the name of a scope, so a color of your own called `key`, `title`,
+  `value`, `link` or `item`, say, now shows in Yuio's output wherever that scope
+  opens; rename it to keep it to yourself. The documentation of `yuio.theme`
+  lists every scope and slot. See below.
+
+- 💥 `yuio.hl.SyntaxHighlighter.highlight(code, ctx, /, *, syntax)` takes a
+  `yuio.string.ReprContext` in place of `theme=`. `default_color=` is gone: open
+  `ctx.scope(color)` around the call to lay a color under the code. `highlight`
+  opens the scope `hl[syntax=…]` and calls `_highlight_code`, which a
+  highlighter of your own implements; a direct subclass of `SyntaxHighlighter`
+  that overrides only `highlight` can't be instantiated.
+  `yuio.hl.ReSyntaxHighlighter` reads the token `str/esc` as the scopes
+  `str esc` inside `hl`, and raises `ValueError` when it is defined with a token
+  step that is not a name.
+
+- 💥 Highlighted code and tracebacks take their colors from theme rules. Code
+  draws inside `hl[syntax=…]`, and each token is a scope inside it: a rule `kwd`
+  colors keywords, `hl[syntax=py] kwd` those of one syntax, and `str esc` the
+  token `str/esc`. A traceback draws inside `traceback`, with `heading`,
+  `message`, and `frame[origin=usr]` or `frame[origin=lib]` around each frame;
+  the frame's words `File`, `line` and `in` take its color, and its `path`,
+  `lineno`, `func`, `error` and source line `hl` sit inside it, so a rule on the
+  frame reaches them too, except for what their own rules set. A rule names a
+  syntax by its canonical name, the first one it is registered under:
+  `hl[syntax=py]`, not `hl[syntax=python]`; highlighted reprs that `ReprContext`
+  prints, such as a `%#r` argument, draw under `hl[syntax=repr]`, and multiline
+  ones, such as a `%+r` argument, from their first line break. A token rule
+  applies to a scope of the same name anywhere, so an inline tag such as
+  `<c error>` or `<c comment>` draws in that token's color. A theme file can't
+  hold rules: a color it names like a token, such as `kwd` or `str`, lies under
+  `DefaultTheme`'s rule for that token and shows only where the rule sets
+  nothing (a red `kwd` turns keywords red, since the rule sets only bold, but a
+  red `str` leaves strings yellow), so restyle code and tracebacks from a file
+  through the colors the rules name, such as `accent_color` and `error_color`.
+
+- 💥 Documents draw through theme scopes. `yuio.doc.Formatter` opens `doc` and
+  one scope per block: `heading[level=…]`, `paragraph`, `list` and `item`,
+  `quote`, `admonition[kind=…]` with `title` and `body`, `codeblock`, `break`
+  and `footnote`. A block's glyph is the `yuio.theme.MARKER` slot of its scope,
+  drawn in the color of `marker` inside it; a numbered item's number and a
+  footnote's label take its place in that color, and a thematic break is
+  `yuio.theme.BREAK`.
+
+  Inline roles open `role[name=…]`, with the parts `accelerator`, `variable` and
+  `sep`, and links open `link`. A role Yuio doesn't know draws as `code` inside
+  `role[name=…]`, so a rule for `role code` restyles every such role.
+  `yuio.theme.SEPARATOR` on `role[name=menuselection]` is the menu separator.
+  `yuio.doc.HighlightedRegion` takes scope names in `color=`, which is now
+  optional, and a new `role=`, and `yuio.doc.DecorationRegion` takes a slot.
+
+- 💥 Command-line help and errors draw through theme scopes. The help screen
+  opens `cli-help`, with the document formatter's `doc` inside it, then `usage`,
+  `heading` (with no `level`) and `row`, and `tail` for an option's aliases and
+  default value. Usage tokens read `flag`, `punct`, `metavar`, `prog` and `str`
+  under `hl[syntax=sh-usage]`. A command-line error opens `cli-error`, with
+  `echo`, `msg[tag=…]` and `help` for its "Help:" note. A parsing error's echo
+  opens `echo`, and a config path in an error `hl[syntax=repr]`. An `Option`
+  subclass that colors its usage reads `flag`, `punct` and the other leaves with
+  `ctx.get_color` under `ctx.scope("hl", syntax="sh-usage")`.
+
+- 💥 Messages draw through theme rules. A message opens the scope `msg[tag=…]`,
+  and `yuio.io.heading` opens `heading[level=…]`; the scope's color is the text,
+  and its `yuio.theme.MARKER`, drawn in the color of the `marker` leaf, is the
+  glyph before the first line. A tag is an attribute value: one outside
+  `[A-Za-z0-9_:-]+`, such as `error/fatal`, still opens its scope but no rule
+  can test it, so it no longer takes the `error` look, and no tag passed to
+  `raw` draws a heading; call `yuio.io.heading`. `yuio.io.ask` and
+  `yuio.io.wait_for_user` open `question` in both forms; a question's `details`
+  and `answer`, and in the plain form its `hint` and `default`, are leaves
+  inside it. A `yuio.io.LogTask`'s pane is the scope `task pane`, whose `MARKER`
+  starts each line of a message's text, and the row that counts hidden tasks is
+  `task more`. `yuio.io.Formatter` opens `log[level=…]`, the level name in lower
+  case, and `field[name=…]` per field, and a level name with a space no longer
+  splits into two color lookups.
 
 - ✨ Every surface asks a `yuio.desc` node instead of checking its type, so a
   node of your own takes part everywhere: `Desc.element()` names what one
@@ -297,7 +384,8 @@ and run `poe lint` to replace:
 
 - ✨ Added `yuio.io.MessageChannelBase`, the common interface of message
   channels. Annotate with it to accept any channel. A subclass implements
-  `_print`; `make_repr_context` and `_get_indent` are the other hooks.
+  `_print`; `make_repr_context` and `_get_indent` are the other hooks. `raw` is
+  not one: headings and answered questions print without calling it.
 
 - ✨ Added `total` parameter to `yuio.io.Task.iter`, allowing its usage with
   unsized iterators. Helpful when used with `as_completed`-like functions.
@@ -311,8 +399,7 @@ and run `poe lint` to replace:
 
 - ✨ Added `yuio.io.LogTask`: a `Task` variant with a rolling log-line pane, fed
   via an attached `MessageChannelBase` (`task.channel.info(...)`,
-  `task.channel.warning(...)`, etc.). Comes with new `task/log` theme entries
-  (decoration and color).
+  `task.channel.warning(...)`, etc.).
 
 - ✨ Added `yuio.string.ColorizedString.splitlines()`.
 
@@ -324,10 +411,10 @@ and run `poe lint` to replace:
   `yuio.parse.WithMeta` accepts a node as its `desc`, and `yuio.ty.PosTimeDelta`
   and `NonNegTimeDelta` describe themselves with the time parser's tree.
 
-- ✨ New theme color `hl/value:sh-usage`, plain by default, for the values and
-  delimiters a user types verbatim in CLI usage, such as `fast` in `{fast|slow}`
-  or the `:` in `<int>:<str>`. Placeholders like `<int>` stay `hl/metavar`, and
-  the notation around them stays `hl/punct`.
+- ✨ New theme rule `hl[syntax=sh-usage] value`, plain by default, for the values
+  and delimiters a user types verbatim in CLI usage, such as `fast` in
+  `{fast|slow}` or the `:` in `<int>:<str>`. Placeholders like `<int>` are
+  `metavar`, and the notation around them is `punct`.
 
 - ✨ `yuio.hl.ReSyntaxHighlighter` takes a dict of named states: lists of rules,
   or `yuio.hl.State` with a `base_color` of its own. A `yuio.hl.Rule` can push a
@@ -343,22 +430,26 @@ and run `poe lint` to replace:
   Python code, including strings nested inside them and nested format specs.
 
 - ✨ Added `yaml` (also `yml`) and `toml` syntax highlighters, so config examples
-  in help messages and `yuio.io.hl` are colored. New theme colors: `hl/key` for
-  mapping keys and TOML table names (bold by default), `hl/anchor` for YAML
-  anchors and aliases, and `hl/lit/date` for date and time literals.
+  in help messages and `yuio.io.hl` are colored. New theme scopes: `key` for
+  mapping keys and TOML table names (bold by default), `anchor` for YAML anchors
+  and aliases, and `lit date` for date and time literals.
 
 - ✨ The widget prompt shows the same question block as the plain prompt: the
   question is decorated and indented, details go under it, and the colon appears
-  only when the widget follows the question directly. New theme paths:
-  decorations `menu/question/decoration` and `menu/question/decoration_error`,
-  colors `menu/decoration:question`, `menu/decoration:question/error`,
-  `menu/text:question`, `menu/text/details:question`, `menu/text:question/error`
-  and `msg/text/details:question`, plus the `regular` style that cancels
-  inherited font styles. `wait_for_user` is decorated in a widget too.
+  only when the widget follows the question directly. The line printed after the
+  answer is formatted before the widget opens, and the widget formats the
+  question itself, again after each resize, so an argument that changes
+  meanwhile can print different values. New theme color: the `regular` style
+  that cancels inherited font styles. `wait_for_user` is decorated in a widget
+  too.
 
-- ✨ `yuio.widget.Text` and `yuio.widget.Line` take `decoration_path` and
-  `decoration_color_path`: the decoration goes before the text and wrapped lines
-  are indented by its width.
+- ✨ Added `yuio.string.InScope` and `yuio.widget.InScope`, which render a
+  message or draw a widget inside a scope, so a theme's rules for that scope
+  apply to it: `InScope("no space left", "row", status="failed")`.
+
+- ✨ `yuio.widget.Text` and `yuio.widget.Line` take `marker=True` to draw the
+  `yuio.theme.MARKER` of the open scope before the text. `Text` indents wrapped
+  lines by its width.
 
 - ✨ `yuio.parse.ExistingDir`, `NonExistentDir`, `ExistingFile`,
   `NonExistentFile`, and the matching `yuio.ty` aliases.
@@ -377,6 +468,21 @@ and run `poe lint` to replace:
 - ✨ `yuio.config.field(config_key=...)` stores a field under a different key in
   config files, for keys that aren't valid Python names such as `if`.
   Environment variables and CLI flags keep using the field name.
+
+- ✨ Themes gain a `rules` table that matches chains of scopes with selectors,
+  typed slots for decorations (`yuio.theme.TextSlot` and friends),
+  `Theme.add_rule` and `Theme.resolve_color`. `ReprContext` and `RenderContext`
+  gain `get`, `cache_key` and `scope`, which makes a `yuio.theme.Scope` to open
+  with `with` or to read slots on, and `RenderContext` gains `get_color`.
+  `ReprContext.make_dummy` gains `theme=`, `color_support=` and `palette=`, and
+  takes its arguments by keyword only: `make_dummy(False)` raises `TypeError`,
+  so write `make_dummy(is_unicode=False)`. `line_width` is now public in
+  `yuio.util` and stays available as `yuio.string.line_width`.
+
+- ✨ `RenderContext.write` and `write_text` take `color=`: names of a leaf under
+  the open scope, or a `yuio.color.Color` laid over its color; with none, text
+  draws in the open scope's color, and a colorized string keeps its colors over
+  it.
 
 - 🔧 `yuio.parse.from_type_hint` reports a generic with the wrong number of type
   arguments, such as `list` or `list[int, str]`, as
@@ -425,6 +531,63 @@ and run `poe lint` to replace:
   when `COLORTERM` was dropped, as `xterm-kitty` and `xterm-ghostty` already
   did.
 
+- 🔧 A color name such as `note` is now read through the theme's class order. A
+  name set with `Theme.set_color` in `__init__` or `for_term` no longer
+  overrides a derived class's table entry, and a name set on a theme instance
+  from outside any class, as `yuio.theme.load` does for a theme file, is no
+  longer replaced when `for_term` sets it too. A context reads color names as
+  its theme was when the context was made, so change a theme before building a
+  context from it, not after.
+
+- 🔧 `ReprContext.str`, `repr`, `convert` and `hl` lay the color of the scope
+  open in the context under what they return. `base_color=` on `WithBaseColor`
+  and `color=` on `JoinStr`, `JoinRepr`, `And` and `Or` take color names, which
+  open scopes a theme rule can restyle by context, or a `Color`; `None` adds
+  nothing.
+
+- 🔧 `colorize` reads a message in one pass: a `<c ...>` tag and a backtick span
+  open their names as scopes, and `%` arguments and template fields render with
+  those scopes open, so a rule for a tag's name, such as the highlighter's
+  `punct` or `type`, now colors that tag. Tags open at most 64 scopes at a time;
+  names past that add no color. `default_color=` takes names, a `Color` or
+  `None`, and defaults to `None`.
+
+- 🔧 A highlighted repr reads its colors under the scope `hl[syntax=repr]`:
+  `type`, `punct`, `param`, `more` and `space` for its own tokens, and the color
+  of `hl` for the line breaks of a multiline repr.
+
+- 🔧 `yuio.desc` nodes read their colors under the scope `hl[syntax=sh-usage]`:
+  `metavar`, `value` and `punct`.
+
+- 🔧 `Hr` reads its parts from `yuio.theme.RULER` set on `hr[weight=…]`, and
+  `Wrap`, `Hr` and `yuio.desc.Ellipsis` read `yuio.theme.OVERFLOW`.
+
+- 🔧 The inline help bar no longer strips a description's colors; `DefaultTheme`
+  mutes them with two rules, `help-bar hint hl` for the description and
+  `widget help-bar hint hl *` for its tokens, and a theme that does not derive
+  from it shows them unless it adds the same pair. Key labels are the
+  `yuio.theme.KEY_LABEL` slot read in `kbd[key=<name>]`, and `Widget.run` draws
+  inside the `widget` scope.
+
+- 🗑️ `Grid`, `Choice`, `Multiselect` and `InputWithCompletion` lose the
+  parameters that named their option markers; `Grid(checkable=True)` shows check
+  marks, which `Multiselect` passes. Each option opens
+  `option[active][selected][kind]`, with `kind` from `Option.color_tag`.
+
+- 🔧 A task draws under `task[status=<status>]` and builds its message again when
+  its status or width changes, so an argument that changed meanwhile prints its
+  new value. The progress bar reads `yuio.theme.BAR_START`, `BAR_END`,
+  `BAR_DONE`, `BAR_PENDING`, `BAR_TRANSITION` and `GRADIENT`, and the terminal
+  colors are named `term_<name>`, such as `term_bright_blue`.
+
+- 🗑️ `Input`, `SecretInput`, `InputWithCompletion`, `Choice` and `Multiselect`
+  lose the parameters that named an input's marker: an input reads its marker in
+  `input`, and a search row wraps it in `search`.
+
+- 🗑️ `RenderContext.set_color_path`, `set_color`, `reset_color` and
+  `get_msg_decoration` are gone, and a frame no longer saves or resets a color:
+  pass `color=` to `write`, and read a decoration with `rc.get(slot)`.
+
 - 🐛 The Python highlighter colors a triple-quoted string that spans several
   lines, such as a docstring, as one string. Before, it stopped at the end of
   the first line, and a backslash line continuation broke the string.
@@ -433,10 +596,14 @@ and run `poe lint` to replace:
   Before, `$#`, `${#x}`, `a#b` and a URL with `#frag` turned the rest of the
   line into a comment.
 
-- 🐛 A plain prompt wraps its question with the `question` decoration and a
-  matching continuation indent, measures the hint against the last line of a
-  multiline question, writes the listing while output is suspended, and
-  decorates the input line even without a default.
+- 🐛 Text such as `<config>` or `<commit>` in a message prints as written.
+  Before, `<c` followed by letters and `>` was read as a color tag, and the text
+  vanished.
+
+- 🐛 A plain prompt wraps its question after its marker, with a matching
+  continuation indent, measures the hint against the last line of a multiline
+  question, writes the listing while output is suspended, and decorates the
+  input line even without a default.
 
 - 🐛 A backgrounded `yuio.io.shell` now prints the `fg` that resumes it, as
   `yuio.io.edit` does; before, the child took `SIGTTIN` at its first read and
@@ -571,90 +738,143 @@ and run `poe lint` to replace:
 - 🐛 Installing Zsh completions creates the directory `ZDOTDIR` points to before
   appending to `.zprofile`.
 
+- 🐛 An error in a positional argument names the argument, as an error in a flag
+  does: `Error in <src>:`, then the message. Before, only the underlined value
+  showed which argument was wrong. An unknown subcommand is now underlined and
+  named too.
+
+- 🐛 Fixed the help screen of a widget not scrolling to its last lines after the
+  terminal got shorter, and leaving empty rows after it got taller.
+
+- 🐛 Fixed a widget that runs again under another theme keeping the key labels
+  and colors of the first one in its help.
+
+- 🐛 Fixed `yuio.theme.load()` looping forever when the file at `YUIO_THEME_PATH`
+  included itself, or when theme files included each other. Each file now loads
+  once.
+
 ### Migrating to 3.0
 
-The 3.0 release changes two things. Where a message goes is decided by the
+The 3.0 release changes three things. Where a message goes is decided by the
 channel you send it through, not by arguments on the call or by global setup;
-and `yuio.exec.exec` reports a subprocess result and configures output
-forwarding differently. Neither ships a compatibility shim.
+`yuio.exec.exec` reports a subprocess result and configures output forwarding
+differently; and themes style output with rules that match scopes, not with
+color paths. None of them ships a compatibility shim.
 
 The table lists every public name removed or changed in a way your code has to
 answer, together with the new names a migration uses. Changes that only alter
 what a run looks like are in the entries above. The blocks after the table cover
 the changes that need more than a substitution.
 
-| Change  | Was                                                                            | Is                                                                                                                                                 |
-| ------- | ------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| removed | `info(..., to_stdout=True)`, and the same on every other message function      | `yuio.io.stdout.info(...)`                                                                                                                         |
-| removed | `info(..., to_stderr=True)`                                                    | `yuio.io.info(...)`, or `yuio.io.stderr.info(...)`                                                                                                 |
-| removed | `info(..., term=t)`                                                            | `yuio.io.MessageChannel(term=t).info(...)`                                                                                                         |
-| removed | `info(..., width=)`, `theme=`, `multiline=`, `highlighted=`, `max_depth=`      | set the formatting on the channel, or override `make_repr_context` in a subclass                                                                   |
-| removed | `info(..., ignore_suspended=True)`, and the same on `raw()` and a channel      | `yuio.io.SuspendOutput().stderr.info(...)`                                                                                                         |
-| removed | `MessageChannel(to_stdout=True)` / `(to_stderr=True)`                          | `yuio.io.stdout` / `yuio.io.stderr`, which are `MessageChannel` instances declared as `MessageChannelBase`; see below                              |
-| removed | `yuio.io.make_repr_context(...)`                                               | `channel.make_repr_context()`                                                                                                                      |
-| removed | a `ctx=` on a message call                                                     | set the formatting on the channel, or override `make_repr_context` in a subclass                                                                   |
-| removed | `yuio.io.setup(term=t)`                                                        | `yuio.io.MessageChannel(term=t)`                                                                                                                   |
-| removed | `yuio.term.get_term_from_stream(ostream, istream, allow_env_overrides=True)`   | `yuio.term.get_interactive_term_from_streams(ostream, istream, color_support=...)`; one stream keeps `get_term_from_stream`                        |
-| added   | —                                                                              | `yuio.io.setup(color=..., interactive=...)`, re-applied on every call                                                                              |
-| added   | —                                                                              | `yuio.io.get_color_setting()`, the `--color` setting, to pass as `color_support=` to a terminal of your own                                        |
-| added   | —                                                                              | `yuio.term.same_device(a, b)` and `yuio.term.is_foreground(stream)`, the device facts `yuio.io` decides with                                       |
-| changed | `yuio.io` scanning `sys.argv` for `--color` / `--interactive`                  | `yuio.app.App.run` pre-scans `args` and passes both to `yuio.io.setup`; call `setup` yourself without `yuio.app`                                   |
-| changed | the color environment variables reaching every terminal you build              | they reach a terminal resolved with `color_support=None`: the standard streams, `get_tty()`, and what you pass `None` for                          |
-| changed | `TERM`/`COLORTERM` coloring any standard stream that is a terminal             | detection colors only the controlling terminal; pass `--color` elsewhere                                                                           |
-| removed | `yuio.io.SuspendOutput(channel)`                                               | `yuio.io.SuspendOutput()`                                                                                                                          |
-| removed | `SuspendOutput().info(...)`, and every other message method on a suspender     | `SuspendOutput().stderr.info(...)`, or `.stdout` for the other stream                                                                              |
-| removed | `yuio.io.MessageChannel()` with no destination                                 | name the channel you meant, or pass `yuio.io.stderr.term`; the argument is required                                                                |
-| removed | `yuio.io.raw(..., heading=True)`, and the same on a channel                    | nothing; a heading is printed like any other message                                                                                               |
-| removed | `yuio.term.Term.make_dummy()`                                                  | `yuio.string.ReprContext.make_dummy()` for formatting, or a `Term` over a stream of your own                                                       |
-| removed | `yuio.theme.Theme.separate_headings`                                           | nothing; a theme file setting it is ignored without complaint                                                                                      |
-| removed | `yuio.theme.Theme.fallback_width`, and the `fallback_width` theme-file key     | `yuio.io.MessageChannel(dest, width=120)`; a theme file setting it is ignored without complaint                                                    |
-| changed | `yuio.string.ReprContext(...)` with no `width` wrapping at 80 columns          | it doesn't wrap; pass `width=`, for example `yuio.term.get_tty_size(stream).columns`                                                               |
-| removed | `yuio.term.Term.terminal_theme`                                                | the `palette` argument of `yuio.theme.Theme.for_term`, or `yuio.term.query_terminal_palette(term)` for a terminal of your own                      |
-| removed | `yuio.term.stream_is_unicode(stream)`                                          | `yuio.term.get_term_from_stream(stream).is_unicode`                                                                                                |
-| changed | `Parser.describe()` returning a string or `None`                               | it returns a `yuio.desc` node; a `None` is not checked and shows up as `None` in help or as a `TypeError` at a prompt, so return a node            |
-| changed | `Parser.widget(default, input_description, default_description)` with a string | `input_description` is a `yuio.desc.Desc` or `None`; `str()` of it is the old text, and the node can go straight to `WidgetHelp.with_action(msg=)` |
-| removed | `Parser.describe_or_def()`, `Parser.describe_many()`                           | `Parser.describe()`; CLI help derives per-argument metavars from the node                                                                          |
-| removed | `Parser.assert_type(value)`                                                    | `if not self.check_type(value): raise self._type_error(value)`                                                                                     |
-| changed | `yuio.cli.Option.metavar` and `yuio.cli.Argument.metavar` as strings           | `yuio.desc` nodes; `yuio.desc.Desc.of("<name>")` makes a placeholder, any other string becomes plain `yuio.desc.Text`                              |
-| removed | `yuio.theme.DefaultTheme(term)`, and every other theme taking a `Term`         | `yuio.theme.DefaultTheme()`; override `for_term(term, palette)` to adapt to a destination; see below                                               |
-| renamed | `yuio.term.TerminalTheme`                                                      | `yuio.term.TerminalPalette`                                                                                                                        |
-| added   | —                                                                              | `yuio.theme.Theme.for_term(term, palette)`, which must return a copy; `copy.copy(theme)` makes one                                                 |
-| changed | `App.theme = MyTheme` / `yuio.io.setup(theme=MyTheme)` taking a class          | they take an instance: `main.theme = MyTheme()`, `yuio.io.setup(theme=MyTheme())`; see below                                                       |
-| changed | `yuio.theme.load(term, theme_ctor)`                                            | `yuio.theme.load()`, with no arguments                                                                                                             |
-| changed | `yuio.io.get_theme()` returning the instance `setup` was given                 | the copy `for_term` made for stderr; keep your own reference if you need the base                                                                  |
-| removed | `yuio.exec.exec(..., logger=..., level=...)`                                   | `yuio.exec.exec(..., stdout=..., stderr=...)`, taking per-stream handlers; see below                                                               |
-| renamed | `ask(..., default_non_interactive=X)`                                          | `ask(..., default=X)`; `default_interactive=X` is what the prompt offers, `default` alone still does both                                          |
-| added   | —                                                                              | `yuio.io.stdout` and `yuio.io.stderr`, built on first access                                                                                       |
-| added   | —                                                                              | `channel.term`, replacing `channel.make_repr_context().term`                                                                                       |
-| added   | —                                                                              | `yuio.io.MessageChannelBase`, the type to annotate with to accept any channel                                                                      |
-| added   | —                                                                              | `yuio.io.interactive()`, the one answer every question consults                                                                                    |
-| added   | —                                                                              | `--interactive` / `--no-interactive`, overriding that answer; see below                                                                            |
-| changed | a channel's destination given as one of several mutually exclusive arguments   | one required `yuio.term.Term`; a raw stream raises `TypeError`, use `yuio.io.MessageChannel.from_stream(stream)`                                   |
-| changed | a question always reaching the terminal                                        | asked only where `yuio.io.interactive()` holds, on the default channel's destination unless `--interactive` moves it; see below                    |
-| changed | `prog < answers.txt` still prompting on `/dev/tty`                             | the question is skipped, `default` applies, and a line says so                                                                                     |
-| changed | `prog 2>log` still asking its questions on the terminal                        | the question is skipped too; pass `--interactive` to ask anyway; see below                                                                         |
-| changed | `prog 2>log` still opening an editor through `edit` / `shell`                  | both raise `UserIoError`; pass `--interactive`; see below                                                                                          |
-| changed | an app of your own declaring `--interactive` / `--no-interactive`              | `TypeError` at parse time; rename the parameter or give the flags different spellings                                                              |
-| changed | animated progress surviving redirection via `setup(term=)`                     | progress follows the default channel, with no opt-out                                                                                              |
-| changed | the child of `edit` / `shell` inheriting the parent's error stream             | the child receives the terminal on all three streams                                                                                               |
-| changed | `str()` on a lazily formatted value acquiring the output layer                 | it renders with no terminal capabilities and no wrapping; use `channel.make_repr_context().str(v)` to get a destination's                          |
-| changed | a channel subclass inheriting its destination                                  | a class deriving from `yuio.io.MessageChannelBase` directly passes its terminal to the base's constructor                                          |
-| changed | a channel subclass inheriting a `_print` that wrote through the output layer   | `yuio.io.MessageChannel` writes to its destination itself; a class deriving from `yuio.io.MessageChannelBase` implements `_print`                  |
-| changed | a subclass overriding `term` with a property of its own                        | `term` is a plain attribute the base assigns; a read-only property now fails at construction                                                       |
-| changed | a message through an unwritable terminal going to the default destination      | it raises; a notice Yuio places is dropped; a question isn't asked; see below                                                                      |
-| changed | `yuio.term.Term.istream`, `istream_is_tty`, `is_tty`, `can_run_widgets`        | `yuio.term.InteractiveTerm`, which carries the input side; `yuio.term.Term` is output-only                                                         |
-| changed | `yuio.io.stderr.term` driving a widget                                         | `yuio.io.get_term()`, the terminal Yuio prints to                                                                                                  |
-| changed | `yuio.term.get_tty()` falling back to `stdin`/`stdout`                         | it returns `None` where either side is missing, with nothing behind it                                                                             |
-| changed | `yuio.term.get_tty_size(fallback)` measuring the controlling terminal          | it takes the stream to measure first; pass the fallback by keyword                                                                                 |
-| changed | `COLUMNS`/`LINES` overriding the size of any stream `get_tty_size` measures    | they override the controlling terminal's size only                                                                                                 |
-| changed | a message taking its width from the process's terminal                         | it measures the destination it is going to, and leaves a file or pipe unwrapped                                                                    |
-| changed | `yuio.io.SuspendOutput` deriving from `yuio.io.MessageChannel`                 | it is not a channel at all; print past a pause through `SuspendOutput().stderr` / `.stdout`                                                        |
-| changed | `yuio.exec.exec` returning the subprocess's stdout                             | it returns a `yuio.exec.ExecResult`; read `result.stdout`; see below                                                                               |
-| changed | `yuio.git.Repo.git` returning stdout as `bytes`                                | it returns `yuio.exec.ExecResult[bytes]`; read `result.stdout`; see below                                                                          |
-| changed | `yuio.parse.Union.options()` returning the values it could enumerate           | `None`, unless every parser in the union can enumerate its own                                                                                     |
-| changed | `yuio.parse.Dir` / `yuio.parse.File` requiring the path to exist               | they accept a path that doesn't exist yet; `yuio.parse.ExistingDir` / `ExistingFile` require one, as `GitRepo` does                                |
-| changed | converters from `register_type_hint_conversion` tried first-registered first   | most recent first; a converter registered after Yuio's own replaces them for the types it matches                                                  |
-| changed | `ReSyntaxHighlighter` rules passing another highlighter for a match or group   | `yuio.hl.Nested("name")`, naming a state of the same highlighter that holds the other highlighter's rules                                          |
+| Change  | Was                                                                                                                                                                                            | Is                                                                                                                                                                                                                                                                                                                                                         |
+| ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| removed | `info(..., to_stdout=True)`, and the same on every other message function                                                                                                                      | `yuio.io.stdout.info(...)`                                                                                                                                                                                                                                                                                                                                 |
+| removed | `info(..., to_stderr=True)`                                                                                                                                                                    | `yuio.io.info(...)`, or `yuio.io.stderr.info(...)`                                                                                                                                                                                                                                                                                                         |
+| removed | `info(..., term=t)`                                                                                                                                                                            | `yuio.io.MessageChannel(term=t).info(...)`                                                                                                                                                                                                                                                                                                                 |
+| removed | `info(..., width=)`, `theme=`, `multiline=`, `highlighted=`, `max_depth=`                                                                                                                      | set the formatting on the channel, or override `make_repr_context` in a subclass                                                                                                                                                                                                                                                                           |
+| removed | `info(..., ignore_suspended=True)`, and the same on `raw()` and a channel                                                                                                                      | `yuio.io.SuspendOutput().stderr.info(...)`                                                                                                                                                                                                                                                                                                                 |
+| removed | `MessageChannel(to_stdout=True)` / `(to_stderr=True)`                                                                                                                                          | `yuio.io.stdout` / `yuio.io.stderr`, which are `MessageChannel` instances declared as `MessageChannelBase`; see below                                                                                                                                                                                                                                      |
+| removed | `yuio.io.make_repr_context(...)`                                                                                                                                                               | `channel.make_repr_context()`                                                                                                                                                                                                                                                                                                                              |
+| removed | a `ctx=` on a message call                                                                                                                                                                     | set the formatting on the channel, or override `make_repr_context` in a subclass                                                                                                                                                                                                                                                                           |
+| removed | `yuio.io.setup(term=t)`                                                                                                                                                                        | `yuio.io.MessageChannel(term=t)`                                                                                                                                                                                                                                                                                                                           |
+| removed | `yuio.term.get_term_from_stream(ostream, istream, allow_env_overrides=True)`                                                                                                                   | `yuio.term.get_interactive_term_from_streams(ostream, istream, color_support=...)`; one stream keeps `get_term_from_stream`                                                                                                                                                                                                                                |
+| added   | —                                                                                                                                                                                              | `yuio.io.setup(color=..., interactive=...)`, re-applied on every call                                                                                                                                                                                                                                                                                      |
+| added   | —                                                                                                                                                                                              | `yuio.io.get_color_setting()`, the `--color` setting, to pass as `color_support=` to a terminal of your own                                                                                                                                                                                                                                                |
+| added   | —                                                                                                                                                                                              | `yuio.term.same_device(a, b)` and `yuio.term.is_foreground(stream)`, the device facts `yuio.io` decides with                                                                                                                                                                                                                                               |
+| changed | `yuio.io` scanning `sys.argv` for `--color` / `--interactive`                                                                                                                                  | `yuio.app.App.run` pre-scans `args` and passes both to `yuio.io.setup`; call `setup` yourself without `yuio.app`                                                                                                                                                                                                                                           |
+| changed | the color environment variables reaching every terminal you build                                                                                                                              | they reach a terminal resolved with `color_support=None`: the standard streams, `get_tty()`, and what you pass `None` for                                                                                                                                                                                                                                  |
+| changed | `TERM`/`COLORTERM` coloring any standard stream that is a terminal                                                                                                                             | detection colors only the controlling terminal; pass `--color` elsewhere                                                                                                                                                                                                                                                                                   |
+| removed | `yuio.io.SuspendOutput(channel)`                                                                                                                                                               | `yuio.io.SuspendOutput()`                                                                                                                                                                                                                                                                                                                                  |
+| removed | `SuspendOutput().info(...)`, and every other message method on a suspender                                                                                                                     | `SuspendOutput().stderr.info(...)`, or `.stdout` for the other stream                                                                                                                                                                                                                                                                                      |
+| removed | `yuio.io.MessageChannel()` with no destination                                                                                                                                                 | name the channel you meant, or pass `yuio.io.stderr.term`; the argument is required                                                                                                                                                                                                                                                                        |
+| removed | `yuio.io.raw(..., heading=True)`, and the same on a channel                                                                                                                                    | nothing; a heading is printed like any other message                                                                                                                                                                                                                                                                                                       |
+| removed | `yuio.term.Term.make_dummy()`                                                                                                                                                                  | `yuio.string.ReprContext.make_dummy()` for formatting, or a `Term` over a stream of your own                                                                                                                                                                                                                                                               |
+| changed | `yuio.string.ReprContext.make_dummy(False)`, with a positional argument                                                                                                                        | `yuio.string.ReprContext.make_dummy(is_unicode=False)`; every argument is keyword-only                                                                                                                                                                                                                                                                     |
+| removed | `yuio.theme.Theme.separate_headings`                                                                                                                                                           | nothing; a theme file setting it is ignored without complaint                                                                                                                                                                                                                                                                                              |
+| removed | `yuio.theme.Theme.fallback_width`, and the `fallback_width` theme-file key                                                                                                                     | `yuio.io.MessageChannel(dest, width=120)`; a theme file setting it is ignored without complaint                                                                                                                                                                                                                                                            |
+| changed | `yuio.string.ReprContext(...)` with no `width` wrapping at 80 columns                                                                                                                          | it doesn't wrap; pass `width=`, for example `yuio.term.get_tty_size(stream).columns`                                                                                                                                                                                                                                                                       |
+| removed | `yuio.term.Term.terminal_theme`                                                                                                                                                                | the `palette` argument of `yuio.theme.Theme.for_term`, or `yuio.term.query_terminal_palette(term)` for a terminal of your own                                                                                                                                                                                                                              |
+| removed | `yuio.term.stream_is_unicode(stream)`                                                                                                                                                          | `yuio.term.get_term_from_stream(stream).is_unicode`                                                                                                                                                                                                                                                                                                        |
+| changed | `Parser.describe()` returning a string or `None`                                                                                                                                               | it returns a `yuio.desc` node; a `None` is not checked and shows up as `None` in help or as a `TypeError` at a prompt, so return a node                                                                                                                                                                                                                    |
+| changed | `Parser.widget(default, input_description, default_description)` with a string                                                                                                                 | `input_description` is a `yuio.desc.Desc` or `None`; `str()` of it is the old text, and the node can go straight to `WidgetHelp.with_action(msg=)`                                                                                                                                                                                                         |
+| removed | `Parser.describe_or_def()`, `Parser.describe_many()`                                                                                                                                           | `Parser.describe()`; CLI help derives per-argument metavars from the node                                                                                                                                                                                                                                                                                  |
+| removed | `Parser.assert_type(value)`                                                                                                                                                                    | `if not self.check_type(value): raise self._type_error(value)`                                                                                                                                                                                                                                                                                             |
+| changed | `yuio.cli.Option.metavar` and `yuio.cli.Argument.metavar` as strings                                                                                                                           | `yuio.desc` nodes; `yuio.desc.Desc.of("<name>")` makes a placeholder, any other string becomes plain `yuio.desc.Text`                                                                                                                                                                                                                                      |
+| removed | `yuio.theme.DefaultTheme(term)`, and every other theme taking a `Term`                                                                                                                         | `yuio.theme.DefaultTheme()`; override `for_term(term, palette)` to adapt to a destination; see below                                                                                                                                                                                                                                                       |
+| renamed | `yuio.term.TerminalTheme`                                                                                                                                                                      | `yuio.term.TerminalPalette`                                                                                                                                                                                                                                                                                                                                |
+| added   | —                                                                                                                                                                                              | `yuio.theme.Theme.for_term(term, palette)`, which must return a copy; `copy.copy(theme)` makes one                                                                                                                                                                                                                                                         |
+| changed | `App.theme = MyTheme` / `yuio.io.setup(theme=MyTheme)` taking a class                                                                                                                          | they take an instance: `main.theme = MyTheme()`, `yuio.io.setup(theme=MyTheme())`; see below                                                                                                                                                                                                                                                               |
+| changed | `yuio.theme.load(term, theme_ctor)`                                                                                                                                                            | `yuio.theme.load()`, with no arguments                                                                                                                                                                                                                                                                                                                     |
+| changed | `yuio.io.get_theme()` returning the instance `setup` was given                                                                                                                                 | the copy `for_term` made for stderr; keep your own reference if you need the base                                                                                                                                                                                                                                                                          |
+| removed | `yuio.exec.exec(..., logger=..., level=...)`                                                                                                                                                   | `yuio.exec.exec(..., stdout=..., stderr=...)`, taking per-stream handlers; see below                                                                                                                                                                                                                                                                       |
+| renamed | `ask(..., default_non_interactive=X)`                                                                                                                                                          | `ask(..., default=X)`; `default_interactive=X` is what the prompt offers, `default` alone still does both                                                                                                                                                                                                                                                  |
+| added   | —                                                                                                                                                                                              | `yuio.io.stdout` and `yuio.io.stderr`, built on first access                                                                                                                                                                                                                                                                                               |
+| added   | —                                                                                                                                                                                              | `channel.term`, replacing `channel.make_repr_context().term`                                                                                                                                                                                                                                                                                               |
+| added   | —                                                                                                                                                                                              | `yuio.io.MessageChannelBase`, the type to annotate with to accept any channel                                                                                                                                                                                                                                                                              |
+| added   | —                                                                                                                                                                                              | `yuio.io.interactive()`, the one answer every question consults                                                                                                                                                                                                                                                                                            |
+| added   | —                                                                                                                                                                                              | `--interactive` / `--no-interactive`, overriding that answer; see below                                                                                                                                                                                                                                                                                    |
+| changed | a channel's destination given as one of several mutually exclusive arguments                                                                                                                   | one required `yuio.term.Term`; a raw stream raises `TypeError`, use `yuio.io.MessageChannel.from_stream(stream)`                                                                                                                                                                                                                                           |
+| changed | a question always reaching the terminal                                                                                                                                                        | asked only where `yuio.io.interactive()` holds, on the default channel's destination unless `--interactive` moves it; see below                                                                                                                                                                                                                            |
+| changed | `prog < answers.txt` still prompting on `/dev/tty`                                                                                                                                             | the question is skipped, `default` applies, and a line says so                                                                                                                                                                                                                                                                                             |
+| changed | `prog 2>log` still asking its questions on the terminal                                                                                                                                        | the question is skipped too; pass `--interactive` to ask anyway; see below                                                                                                                                                                                                                                                                                 |
+| changed | `prog 2>log` still opening an editor through `edit` / `shell`                                                                                                                                  | both raise `UserIoError`; pass `--interactive`; see below                                                                                                                                                                                                                                                                                                  |
+| changed | an app of your own declaring `--interactive` / `--no-interactive`                                                                                                                              | `TypeError` at parse time; rename the parameter or give the flags different spellings                                                                                                                                                                                                                                                                      |
+| changed | animated progress surviving redirection via `setup(term=)`                                                                                                                                     | progress follows the default channel, with no opt-out                                                                                                                                                                                                                                                                                                      |
+| changed | the child of `edit` / `shell` inheriting the parent's error stream                                                                                                                             | the child receives the terminal on all three streams                                                                                                                                                                                                                                                                                                       |
+| changed | `str()` on a lazily formatted value acquiring the output layer                                                                                                                                 | it renders with no terminal capabilities and no wrapping; use `channel.make_repr_context().str(v)` to get a destination's                                                                                                                                                                                                                                  |
+| changed | a channel subclass inheriting its destination                                                                                                                                                  | a class deriving from `yuio.io.MessageChannelBase` directly passes its terminal to the base's constructor                                                                                                                                                                                                                                                  |
+| changed | a channel subclass inheriting a `_print` that wrote through the output layer                                                                                                                   | `yuio.io.MessageChannel` writes to its destination itself; a class deriving from `yuio.io.MessageChannelBase` implements `_print`                                                                                                                                                                                                                          |
+| changed | a subclass overriding `term` with a property of its own                                                                                                                                        | `term` is a plain attribute the base assigns; a read-only property now fails at construction                                                                                                                                                                                                                                                               |
+| changed | a message through an unwritable terminal going to the default destination                                                                                                                      | it raises; a notice Yuio places is dropped; a question isn't asked; see below                                                                                                                                                                                                                                                                              |
+| changed | `yuio.term.Term.istream`, `istream_is_tty`, `is_tty`, `can_run_widgets`                                                                                                                        | `yuio.term.InteractiveTerm`, which carries the input side; `yuio.term.Term` is output-only                                                                                                                                                                                                                                                                 |
+| changed | `yuio.io.stderr.term` driving a widget                                                                                                                                                         | `yuio.io.get_term()`, the terminal Yuio prints to                                                                                                                                                                                                                                                                                                          |
+| changed | `yuio.term.get_tty()` falling back to `stdin`/`stdout`                                                                                                                                         | it returns `None` where either side is missing, with nothing behind it                                                                                                                                                                                                                                                                                     |
+| changed | `yuio.term.get_tty_size(fallback)` measuring the controlling terminal                                                                                                                          | it takes the stream to measure first; pass the fallback by keyword                                                                                                                                                                                                                                                                                         |
+| changed | `COLUMNS`/`LINES` overriding the size of any stream `get_tty_size` measures                                                                                                                    | they override the controlling terminal's size only                                                                                                                                                                                                                                                                                                         |
+| changed | a message taking its width from the process's terminal                                                                                                                                         | it measures the destination it is going to, and leaves a file or pipe unwrapped                                                                                                                                                                                                                                                                            |
+| changed | `yuio.io.SuspendOutput` deriving from `yuio.io.MessageChannel`                                                                                                                                 | it is not a channel at all; print past a pause through `SuspendOutput().stderr` / `.stdout`                                                                                                                                                                                                                                                                |
+| changed | `yuio.exec.exec` returning the subprocess's stdout                                                                                                                                             | it returns a `yuio.exec.ExecResult`; read `result.stdout`; see below                                                                                                                                                                                                                                                                                       |
+| changed | `yuio.git.Repo.git` returning stdout as `bytes`                                                                                                                                                | it returns `yuio.exec.ExecResult[bytes]`; read `result.stdout`; see below                                                                                                                                                                                                                                                                                  |
+| changed | `yuio.parse.Union.options()` returning the values it could enumerate                                                                                                                           | `None`, unless every parser in the union can enumerate its own                                                                                                                                                                                                                                                                                             |
+| changed | `yuio.parse.Dir` / `yuio.parse.File` requiring the path to exist                                                                                                                               | they accept a path that doesn't exist yet; `yuio.parse.ExistingDir` / `ExistingFile` require one, as `GitRepo` does                                                                                                                                                                                                                                        |
+| changed | converters from `register_type_hint_conversion` tried first-registered first                                                                                                                   | most recent first; a converter registered after Yuio's own replaces them for the types it matches                                                                                                                                                                                                                                                          |
+| changed | `ReSyntaxHighlighter` rules passing another highlighter for a match or group                                                                                                                   | `yuio.hl.Nested("name")`, naming a state of the same highlighter that holds the other highlighter's rules                                                                                                                                                                                                                                                  |
+| changed | `SyntaxHighlighter.highlight(code, theme=, syntax=, default_color=)`, and subclasses overriding it                                                                                             | `highlight(code, ctx, syntax=...)` inside `with ctx.scope(color):` for a default color, and subclasses implement `_highlight_code(code, ctx, /, *, syntax)`                                                                                                                                                                                                |
+| changed | `hl/{token}:{syntax}`, `msg/text:code/{syntax}` and `tb/...` coloring code and tracebacks                                                                                                      | rules: `kwd` or `hl[syntax=py] kwd` for `hl/kwd:py`, `hl[syntax=py]` for `msg/text:code/py`, `traceback heading` for `tb/heading`, `frame[origin=…]` for `tb/frame/{location}` and its `file`, and `frame > path`, `> lineno`, `> func`, `> error` and `> hl` for its `file/path`, `file/line`, `file/module`, `highlight` and `code`                      |
+| removed | the colors `msg/text:heading/{level}`, `msg/decoration:heading/{level}` and `msg/text:paragraph`, and the decorations `heading/{level}`                                                        | rules on `heading[level={level}]`, `heading[level={level}] > marker` and `paragraph`; `yuio.theme.MARKER` on `heading[level={level}]`                                                                                                                                                                                                                      |
+| removed | the colors `msg/decoration`, `msg/decoration:hr/{weight}` and `menu/text`                                                                                                                      | rules on `marker`, `hr[weight={weight}]` and `widget`                                                                                                                                                                                                                                                                                                      |
+| changed | decoration keys `hr/{weight}/{part}`                                                                                                                                                           | a rule `"hr[weight={weight}]": yuio.theme.RULER(yuio.theme.RulerParts(...), ascii=...)`; write every part, because a part you leave out is empty                                                                                                                                                                                                           |
+| changed | decoration key `overflow`                                                                                                                                                                      | a rule `"*": yuio.theme.OVERFLOW("…", ascii="~")`                                                                                                                                                                                                                                                                                                          |
+| removed | the decorations `list`, `quote`, `code`, `thematic_break`, `admonition/title`, `admonition/body` and the colors `msg/text:admonition/…`                                                        | rules that set `yuio.theme.MARKER` on `list > item`, `quote`, `codeblock` or `admonition body`, `yuio.theme.BREAK` on `break`, and colors on `admonition[kind=…] > title` and `> body`                                                                                                                                                                     |
+| changed | `yuio.doc.HighlightedRegion(text, color="role/flag")`                                                                                                                                          | `yuio.doc.HighlightedRegion(text, role="flag")`; `color` holds scope names                                                                                                                                                                                                                                                                                 |
+| changed | `yuio.doc.DecorationRegion("menuselection_separator")` and `.decoration_path`                                                                                                                  | `yuio.doc.DecorationRegion(yuio.theme.SEPARATOR)` and `.slot`                                                                                                                                                                                                                                                                                              |
+| removed | the colors `role/…`, `role/unknown` and the decoration `menuselection_separator`                                                                                                               | rules on `role[name=…]`, a rule on `role code` for roles Yuio doesn't know, and `yuio.theme.SEPARATOR` on `role[name=menuselection]`                                                                                                                                                                                                                       |
+| removed | the colors `msg/text:heading/section`, `msg/text:heading/note`, `msg/text:error/note` and `msg/text:help/tail`, and the decoration `heading/section`                                           | rules on `cli-help heading` (with `yuio.theme.MARKER` for the glyph), `cli-error help heading`, `cli-error help`, `cli-help tail` and `cli-error help tail`                                                                                                                                                                                                |
+| changed | `ctx.get_color("hl/flag:sh-usage")`, `"hl/punct:sh-usage"` and the like in an `Option.format_usage`, `format_metavar` or `format_alias_flags` override                                         | `with ctx.scope("hl", syntax="sh-usage"):` and `ctx.get_color("flag")`, `"punct"`, `"metavar"`, `"str"`                                                                                                                                                                                                                                                    |
+| removed | the colors `menu/text/heading` and `menu/text/help_…`, and the decorations `menu/help/decoration` and `menu/help/key/…`                                                                        | rules on `help-bar > action`, `> hint`, `> action > kbd`, `> sep` and `> action > sep`, and on `help-menu > heading`, `> marker` and `> action > sep`; `help-bar hint hl` and `widget help-bar hint hl *` for the colored parts of a hint, such as `<int>`; `yuio.theme.MARKER` on `help-menu`; `yuio.theme.KEY_LABEL` on `kbd[key=…]`                     |
+| removed | `yuio.widget.Input(decoration_path=...)`, and the same on `SecretInput` and `InputWithCompletion`; `Choice(search_bar_decoration_path=...)`, and the same on `Multiselect`                     | a rule `"input": yuio.theme.MARKER("> ")`, or `"search input"` for a search row                                                                                                                                                                                                                                                                            |
+| removed | the colors `menu/text/esc`, `menu/text/error` and `menu/text/placeholder`, and the decorations `menu/input/decoration` and `menu/input/decoration_search`                                      | rules on `input esc`, `input error`, `input placeholder` and `input > marker`, and `yuio.theme.MARKER` on `input` and `search input`                                                                                                                                                                                                                       |
+| removed | `yuio.widget.Grid(active_item_decoration_path=..., selected_item_decoration_path=..., deselected_item_decoration_path=...)`, and the same on `Choice`, `Multiselect` and `InputWithCompletion` | a rule `"option[active=yes]": yuio.theme.MARKER("> ")`, and `yuio.theme.CHECK_MARK` on `option[selected=yes]` and `option[selected=no]`; `Grid(checkable=True)` shows check marks                                                                                                                                                                          |
+| removed | the colors `menu/decoration`, `menu/decoration/comment`, `menu/text/comment` and `menu/…:choice/…`, and the decorations `menu/choice/decoration/…`                                             | rules on `option[kind=…]`, `option[active=yes]` and `option[selected=yes]`, and on `marker`, `prefix`, `suffix`, `aside` and `aside punct` inside them; on `widget > marker`, `grid > empty`, `help-menu > empty`, `grid status` and `grid status number`                                                                                                  |
+| removed | the colors `task/decoration`, `task/decoration:…`, `task/heading`, `task/progress`, `task/comment` and `task/progressbar/…`, and the decorations `task`, `progress_bar/…` and `spinner/…`      | rules on `task[status=…]`, and on `task > marker`, `> sep`, `> progress`, `> aside`, `> bar`, `> bar > done` and `> bar > pending`; `yuio.theme.MARKER` and `SPINNER_STATIC` on `task`, `SPINNER` on `task[status=running]`, `BAR_START`, `BAR_END`, `BAR_DONE`, `BAR_PENDING` and `BAR_TRANSITION` on `task > bar`, and `GRADIENT` on `task > bar > done` |
+| renamed | the colors `term/<name>`, such as `term/bright_blue`                                                                                                                                           | `term_<name>`, such as `term_bright_blue`; a `GRADIENT` end can name one                                                                                                                                                                                                                                                                                   |
+| removed | `rc.set_color_path(path)`, `rc.set_color(color)` and `rc.reset_color()` on `yuio.widget.RenderContext`                                                                                         | `rc.write(text, color=...)`                                                                                                                                                                                                                                                                                                                                |
+| removed | `rc.get_msg_decoration(name)` on `yuio.widget.RenderContext`                                                                                                                                   | `rc.get(yuio.theme.MARKER)`, or the slot that names the decoration                                                                                                                                                                                                                                                                                         |
+| removed | assigning `ctx.term` or `ctx.theme` on `yuio.string.ReprContext`                                                                                                                               | a new `ReprContext(term=..., theme=...)`; the attributes are read-only                                                                                                                                                                                                                                                                                     |
+| changed | `colors = {"msg/text:mytag": ...}` with `msg_decorations_unicode = {"mytag": "* "}`                                                                                                            | `rules = {"msg[tag=mytag]": [..., yuio.theme.MARKER("* ")]}`; the marker's color is `"msg[tag=mytag] > marker"`                                                                                                                                                                                                                                            |
+| changed | `colors = {"msg/text:question": ...}`                                                                                                                                                          | `rules = {"question": "regular ..."}`; `regular` drops the bold `DefaultTheme` gives the question                                                                                                                                                                                                                                                          |
+| changed | `colors = {"log/levelname:error": ...}`                                                                                                                                                        | `rules = {"log[level=error] field[name=levelname]": ...}`; `levelno` and `colMessage` no longer follow `levelname` and `message`, so write a rule for each field the format uses (the default format uses `colMessage`)                                                                                                                                    |
+| removed | `Theme.get_color(...)`, `Theme.to_color(...)`, `ReprContext.to_color(...)`                                                                                                                     | `Theme.resolve_color(names)` for a named color; `ctx.get_color(names)` or `ctx.get(yuio.theme.COLOR)` for the color of a place; a `Color` needs no conversion, and `None` is `yuio.color.Color.NONE`                                                                                                                                                       |
+| removed | `Theme.get_msg_decoration(...)`, `ReprContext.get_msg_decoration(...)`                                                                                                                         | `ctx.get(slot)` inside the scope, such as `ctx.get(yuio.theme.MARKER)` in `ctx.scope("heading", level=1)`                                                                                                                                                                                                                                                  |
+| removed | `Theme.msg_decorations_unicode`, `msg_decorations_ascii`                                                                                                                                       | slot values in `Theme.rules`, such as `"heading[level=1]": yuio.theme.MARKER("⣿ ", ascii="# ")`; a class that still sets them is accepted, and they do nothing                                                                                                                                                                                             |
+| removed | `Theme.set_msg_decoration_unicode(...)` and the other three decoration setters                                                                                                                 | `Theme.add_rule(selector, slot_value)`; `yuio.theme.MARKER(None, ascii="* ")` sets the ASCII text alone                                                                                                                                                                                                                                                    |
+| removed | `Theme._set_color_if_not_overridden(...)`                                                                                                                                                      | `Theme.set_color(...)` in `__init__` or `for_term`; a derived class's `colors` entry still wins                                                                                                                                                                                                                                                            |
+| changed | a `colors` key that is a color path                                                                                                                                                            | color names only; style a place with a rule in `Theme.rules`                                                                                                                                                                                                                                                                                               |
+| changed | `ReprContext.get_color(...)` with a color path or a color code such as `#ff0000`, `Theme.set_color(...)` with a color path, a `colors` value that names a color path, and `BG#rrggbb`          | `ctx.get_color(names)` reads scopes inside the open one, so open the place's scope and read `ctx.get(yuio.theme.COLOR)`; for a color code, `ctx.theme.resolve_color(code)`; `set_color` and `colors` take a color name, and color text or a `yuio.color.Color`; write `bg#` in lower case                                                                  |
+| changed | `Theme.colors` read on a class or a theme object merging its bases' tables                                                                                                                     | the class's own table; read a color with `resolve_color`                                                                                                                                                                                                                                                                                                   |
+| changed | `Theme.check()` raising `RecursiveThemeWarning` and warning about empty keys and values                                                                                                        | it raises `ThemeError` naming a loop's colors, and warns about nothing                                                                                                                                                                                                                                                                                     |
+| changed | a tag or a `default_color=`, `base_color=`, `color=` string that spells a color path or a color code                                                                                           | names of scopes; such a tag prints as written and its `</c>` is still read as a closing tag, and such a string raises `ValueError` when rendered, which a message or `ctx.str` prints in place of the value; pass a `yuio.color.Color` for a color                                                                                                         |
+| removed | the `msg_decorations_unicode` and `msg_decorations_ascii` theme-file keys                                                                                                                      | nothing; a theme file setting them is ignored without complaint                                                                                                                                                                                                                                                                                            |
 
 **A message's destination comes from its channel, not from the call.**
 
@@ -728,9 +948,7 @@ class MyTheme(yuio.theme.DefaultTheme):
     def for_term(self, term, palette, /):
         theme = super().for_term(term, palette)
         if palette is not None:
-            theme._set_color_if_not_overridden(
-                "accent_color", yuio.color.Color(fore=palette.magenta)
-            )
+            theme.set_color("accent_color", yuio.color.Color(fore=palette.magenta))
         return theme
 
 main.theme = MyTheme()
@@ -749,6 +967,39 @@ is interactive (see the redirect block below). Under `prog 2>log` or
 `yuio.io.get_theme()` returns the copy adapted for the error stream, not the
 instance you passed to `setup`. A mutation made through `get_theme()` after
 setup no longer reaches the base theme.
+
+**A theme styles scopes with rules, not color paths.**
+
+Before:
+
+```python
+class MyTheme(yuio.theme.DefaultTheme):
+    colors = {
+        "accent_color": "cyan",
+        "msg/text:success": "green",
+        "msg/decoration:success": "bold green",
+    }
+    msg_decorations_unicode = {"success": "✔ "}
+    msg_decorations_ascii = {"success": "+ "}
+```
+
+After:
+
+```python
+class MyTheme(yuio.theme.DefaultTheme):
+    colors = {"accent_color": "cyan"}
+    rules = {
+        "msg[tag=success]": ["regular green", yuio.theme.MARKER("✔ ", ascii="+ ")],
+        "msg[tag=success] > marker": "bold green",
+    }
+```
+
+Both print the same. `colors` keeps the names, and each color path becomes a
+rule whose selector names the place. One `MARKER` holds both forms of the
+decoration.
+
+A rule is laid over the rules of the base theme instead of replacing them.
+`DefaultTheme` prints a success message in bold, so `regular` turns that off.
 
 **A formatting context comes from a channel.**
 

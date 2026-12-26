@@ -6,8 +6,9 @@ import yuio.app
 class Theme(yuio.theme.DefaultTheme):
     colors = {
         "accent_color": "red",
-        "task/progressbar/done/start": "term/bright_yellow",
-        "task/progressbar/done/end": "term/bright_red",
+    }
+    rules = {
+        "task > bar > done": yuio.theme.GRADIENT("term_bright_yellow", "term_bright_red"),
     }
 
 @yuio.app.app

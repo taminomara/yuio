@@ -421,6 +421,11 @@ Re-imports
 
     Alias of :obj:`yuio.string.WithBaseColor`.
 
+.. type:: InScope
+    :no-index:
+
+    Alias of :obj:`yuio.string.InScope`.
+
 .. type:: Wrap
     :no-index:
 
@@ -454,7 +459,6 @@ import types
 from dataclasses import dataclass
 from logging import LogRecord
 
-import yuio.color
 import yuio.desc
 import yuio.hl
 import yuio.parse
@@ -471,6 +475,7 @@ from yuio.string import (
     Hl,
     Hr,
     Indent,
+    InScope,
     JoinRepr,
     JoinStr,
     Link,
@@ -505,6 +510,7 @@ __all__ = [
     "Handler",
     "Hl",
     "Hr",
+    "InScope",
     "Indent",
     "JoinRepr",
     "JoinStr",
@@ -1404,8 +1410,8 @@ def hr(msg: yuio.string.ToColorable = "", /, *args, weight: int | str = 1, **kwa
         -   ``1`` prints normal ruler,
         -   ``2`` prints bold ruler.
 
-        Additional styles can be added through
-        :attr:`Theme.msg_decorations <yuio.theme.Theme.msg_decorations_unicode>`.
+        More weights come from theme rules that set :data:`yuio.theme.RULER`
+        on ``hr[weight=…]``.
     :param kwargs:
         any additional keyword arguments will be passed to :func:`raw`.
 
@@ -1486,10 +1492,12 @@ def raw(
     :param tag:
         tag that will be used to add color and decoration to the message.
 
-        Decoration is looked up by path :samp:`{tag}`
-        (see :attr:`Theme.msg_decorations <yuio.theme.Theme.msg_decorations_unicode>`),
-        and color is looked up by path :samp:`msg/text:{tag}`
-        (see :attr:`Theme.colors <yuio.theme.Theme.colors>`).
+        The message renders inside the scope :samp:`msg[tag={tag}]`.
+        The scope's color is the message's color, and its
+        :data:`~yuio.theme.MARKER`, drawn in the color of its ``marker`` leaf,
+        goes before the first line. A selector can test a tag made
+        of characters ``[A-Za-z0-9_:-]``; any other tag still opens ``msg``,
+        but only rules that don't test the tag reach it.
     :param exc_info:
         either a boolean indicating that the current exception
         should be captured, or a tuple of three elements, as returned
@@ -1602,16 +1610,6 @@ def _report_skipped_question(
             reason,
             _describe_value(parser, value),
         )
-
-
-def _details_str(
-    details: str | None, ctx: yuio.string.ReprContext, color_path: str
-) -> yuio.string.ColorizedString | None:
-    if not details:
-        return None
-    return yuio.string.colorize(
-        details, default_color=ctx.get_color(color_path), ctx=ctx
-    )
 
 
 def _readline(channel: _StdChannel) -> str:
@@ -1738,12 +1736,13 @@ else:
 
 @dataclass(frozen=True)
 class _QuestionBlock:
-    question: yuio.string.ColorizedString
+    # Every method is called with `question` open.
+    msg: str
+    args: tuple[_t.Any, ...]
     needs_colon: bool
-    details: yuio.string.ColorizedString | None
+    details: str | None
     hint: yuio.desc.Desc | None
-    default_marker: yuio.string.ColorizedString | None
-    color: yuio.color.Color
+    default_description: str | None
 
     def render(
         self,
@@ -1751,11 +1750,17 @@ class _QuestionBlock:
         width: int | None,
         indent: yuio.string.AnyString,
         continuation_indent: yuio.string.AnyString,
+        question: yuio.string.ColorizedString | None = None,
     ) -> tuple[list[yuio.string.ColorizedString], bool]:
         # Lines without newlines, and whether the block is compact. A compact
         # block carries the hint, the default and the colon on its last line;
-        # an expanded one leaves the input line to the caller.
-        lines = self.question.wrap(
+        # an expanded one leaves the input line to the caller. `question`, if
+        # given, is the question already formatted in this scope; the widget
+        # gives none, so its text takes the rules of its own scope.
+        color = ctx.get(yuio.theme.COLOR)
+        if question is None:
+            question = yuio.string.colorize(self.msg, *self.args, ctx=ctx)
+        lines = question.wrap(
             width,
             indent=indent,
             continuation_indent=continuation_indent,
@@ -1764,43 +1769,82 @@ class _QuestionBlock:
         if not lines:
             lines = [yuio.string.ColorizedString(indent)]
 
-        if self.details is None:
-            tail = yuio.string.ColorizedString(self.color)
+        if not self.details:
+            tail = yuio.string.ColorizedString(color)
             if self.hint is not None:
                 tail += " ("
-                tail += self._hint_str(ctx)
-                tail += self.color
+                with ctx.scope("hint"):
+                    tail += ctx.str(self.hint)
+                tail += color
                 tail += ")"
-            if self.default_marker is not None:
+            if (default_text := self.default_text(ctx)) is not None:
                 tail += " "
-                tail += self.default_marker
-                tail += self.color
+                tail += default_text
+                tail += color
             if self.needs_colon:
                 tail += ":"
             # One more column for the space before the cursor.
             if width is None or lines[-1].width + tail.width + 1 <= width:
                 lines[-1] += tail
                 return lines, True
-
-        if self.details is not None:
-            lines += self.details.wrap(
+        else:
+            with ctx.scope("details"):
+                details = yuio.string.colorize(self.details, ctx=ctx)
+            lines += details.wrap(
                 width,
                 indent=continuation_indent,
                 continuation_indent=continuation_indent,
                 break_long_nowrap_words=True,
             )
+
         if self.hint is not None:
-            listing = self.hint.listing(ctx)
-            if listing is None:
-                lines.append(self._note_line(continuation_indent, self._hint_str(ctx)))
-            else:
-                if listing.note:
-                    lines.append(self._note_line(continuation_indent, listing.note))
-                for item in listing.body.with_base_color(self.color).splitlines():
-                    line = yuio.string.ColorizedString(continuation_indent)
-                    line += item
-                    lines.append(line)
+            with ctx.scope("hint"):
+                hint_color = ctx.get(yuio.theme.COLOR)
+                listing = self.hint.listing(ctx)
+                if listing is None:
+                    note = ctx.str(self.hint)
+                    items = []
+                else:
+                    note = listing.note
+                    items = listing.body.with_base_color(hint_color).splitlines()
+            if note:
+                lines.append(
+                    yuio.string.ColorizedString(
+                        continuation_indent, color, "(", hint_color, note, color, ")"
+                    )
+                )
+            lines += (
+                yuio.string.ColorizedString(continuation_indent, i) for i in items
+            )
         return lines, False
+
+    def default_text(
+        self, ctx: yuio.string.ReprContext
+    ) -> yuio.string.ColorizedString | None:
+        if not self.default_description:
+            return None
+        color = ctx.get(yuio.theme.COLOR)
+        res = yuio.string.ColorizedString(color, "[")
+        res += ctx.get_color("default")
+        res += self.default_description
+        res += color
+        res += "]"
+        return res
+
+    def answered(
+        self,
+        ctx: yuio.string.ReprContext,
+        question: yuio.string.ColorizedString,
+        answer: str,
+    ) -> yuio.string.ColorizedString:
+        res = yuio.string.ColorizedString(question)
+        res += ctx.get(yuio.theme.COLOR)
+        if self.needs_colon:
+            res += ":"
+        res += " "
+        res += ctx.get_color("answer")
+        res += answer
+        return res
 
     def __colorized_str__(
         self, ctx: yuio.string.ReprContext
@@ -1813,35 +1857,14 @@ class _QuestionBlock:
             res.append_colorized_str(line)
         return res
 
-    def _hint_str(self, ctx: yuio.string.ReprContext) -> yuio.string.ColorizedString:
-        assert self.hint is not None
-        return ctx.str(self.hint).with_base_color(self.color)
 
-    def _note_line(
-        self, continuation_indent: yuio.string.AnyString, note: yuio.string.AnyString
-    ) -> yuio.string.ColorizedString:
-        line = yuio.string.ColorizedString(continuation_indent)
-        line += self.color
-        line += "("
-        line += note
-        line += self.color
-        line += ")"
-        return line
+def _question_widget(block: _QuestionBlock) -> yuio.widget.Widget[_t.Never]:
+    return yuio.widget.InScope(yuio.widget.Text(block, marker=True), "question")
 
 
-def _question_widget(block: _QuestionBlock) -> yuio.widget.Text:
-    return yuio.widget.Text(
-        block,
-        decoration_path="menu/question/decoration",
-        decoration_color_path="menu/decoration:question",
-    )
-
-
-def _error_widget(error: Exception) -> yuio.widget.Text:
-    return yuio.widget.Text(
-        yuio.string.WithBaseColor(error, base_color="menu/text:question/error"),
-        decoration_path="menu/question/decoration_error",
-        decoration_color_path="menu/decoration:question/error",
+def _error_widget(error: Exception) -> yuio.widget.Widget[_t.Never]:
+    return yuio.widget.InScope(
+        yuio.widget.Text(error, marker=True), "question", "msg", tag="error"
     )
 
 
@@ -1850,7 +1873,7 @@ class _AskWidget(yuio.widget.Widget[T], _t.Generic[T]):
 
     def __init__(self, block: _QuestionBlock, widget: yuio.widget.Widget[T]):
         self._question = _question_widget(block)
-        self._error: yuio.widget.Text | None = None
+        self._error: yuio.widget.Widget[_t.Never] | None = None
         self._inner = widget
 
     def event(self, e: yuio.widget.KeyboardEvent, /) -> yuio.widget.Result[T] | None:
@@ -1922,11 +1945,14 @@ def _ask(
     term = channel.interactive_term
     ctx = channel.make_repr_context()
 
+    # Formatted before anything is shown, so a bad format raises here even
+    # though a widget would draw it as an error message. The plain prompt
+    # renders this text, and the widget's record repeats it.
+    with ctx.scope("question"):
+        question = yuio.string.colorize(msg, *args, ctx=ctx)
+
     if default_interactive is None and not yuio.parse._is_optional_parser(parser):
         parser = yuio.parse.Optional(parser)
-
-    base_color = ctx.get_color("msg/text:question")
-    prompt = yuio.string.colorize(msg, *args, default_color=base_color, ctx=ctx)
 
     use_widget = term.can_run_widgets
 
@@ -1946,15 +1972,7 @@ def _ask(
     if use_widget:
         # Use widget.
 
-        menu_color = ctx.get_color("menu/text:question")
-        block = _QuestionBlock(
-            yuio.string.colorize(msg, *args, default_color=menu_color, ctx=ctx),
-            needs_colon,
-            _details_str(details, ctx, "menu/text/details:question"),
-            None,
-            None,
-            menu_color,
-        )
+        block = _QuestionBlock(msg, args, needs_colon, details, None, None)
 
         if parser.is_secret():
             inner_widget = yuio.parse._secret_widget(
@@ -1975,54 +1993,38 @@ def _ask(
             if result is yuio.MISSING:
                 result = default_interactive
 
-            result_desc = _describe_value(parser, result)
-
-            prompt.append_color(base_color)
-            if needs_colon:
-                prompt.append_str(":")
-            prompt.append_str(" ")
-            prompt.append_color(base_color | ctx.get_color("code"))
-            prompt.append_str(result_desc)
-
-            channel.info(prompt, tag="question")
+            with ctx.scope("question"):
+                record = block.answered(ctx, question, _describe_value(parser, result))
+            channel._raw_in_scope(record, ("question", {}), wrap=True, add_newline=True)
 
             return result
     else:
         # Use raw input.
 
-        default_marker: yuio.string.ColorizedString | None = None
-        if default_description:
-            default_marker = yuio.string.ColorizedString(base_color)
-            default_marker += "["
-            default_marker += base_color | ctx.get_color("code")
-            default_marker += default_description
-            default_marker += base_color
-            default_marker += "]"
         block = _QuestionBlock(
-            prompt,
-            needs_colon,
-            _details_str(details, ctx, "msg/text/details:question"),
-            hint,
-            default_marker,
-            base_color,
+            msg, args, needs_colon, details, hint, default_description
         )
-        indent, continuation_indent = channel._get_indent("question", ctx)
-        lines, compact = block.render(ctx, ctx.width, indent, continuation_indent)
-        if compact:
-            # The whole question is the prompt, so a retry shows all of it.
-            head = []
-            prompt = yuio.string.ColorizedString()
-            for i, line in enumerate(lines):
-                if i:
-                    prompt += "\n"
-                prompt += line
-            prompt += yuio.string.Esc(" ")
-        else:
-            head = lines
-            prompt = yuio.string.ColorizedString(indent)
-            if default_marker is not None:
-                prompt += default_marker
+        indent, continuation_indent = channel._get_indent(ctx)
+        with ctx.scope("question"):
+            indent, continuation_indent = _with_marker(ctx, indent, continuation_indent)
+            lines, compact = block.render(
+                ctx, ctx.width, indent, continuation_indent, question
+            )
+            if compact:
+                # The whole question is the prompt, so a retry shows all of it.
+                head = []
+                prompt = yuio.string.ColorizedString()
+                for i, line in enumerate(lines):
+                    if i:
+                        prompt += "\n"
+                    prompt += line
                 prompt += yuio.string.Esc(" ")
+            else:
+                head = lines
+                prompt = yuio.string.ColorizedString(indent)
+                if (default_text := block.default_text(ctx)) is not None:
+                    prompt += default_text
+                    prompt += yuio.string.Esc(" ")
         if parser.is_secret():
             do_input = _getpass
         else:
@@ -2288,30 +2290,25 @@ def wait_for_user(
 
     _wait_for_foreground(channel)
 
-    color = ctx.get_color("msg/text:question")
-    prompt = yuio.string.colorize(msg.rstrip(), *args, default_color=color, ctx=ctx)
+    block = _QuestionBlock(msg.rstrip(), args, False, None, None, None)
+    # Formatted before the prompt is shown, so a bad format raises here even
+    # though a widget would draw it as an error message.
+    with ctx.scope("question"):
+        question = yuio.string.colorize(block.msg, *args, ctx=ctx)
 
     with SuspendOutput():
         try:
             if term.can_run_widgets:
-                menu_color = ctx.get_color("menu/text:question")
-                block = _QuestionBlock(
-                    yuio.string.colorize(
-                        msg.rstrip(), *args, default_color=menu_color, ctx=ctx
-                    ),
-                    False,
-                    None,
-                    None,
-                    None,
-                    menu_color,
-                )
                 _WaitForUserWidget(block).run(term, ctx.theme)
             else:
-                block = _QuestionBlock(prompt, False, None, None, None, color)
-                indent, continuation_indent = channel._get_indent("question", ctx)
-                *head, prompt = block.render(
-                    ctx, ctx.width, indent, continuation_indent
-                )[0]
+                indent, continuation_indent = channel._get_indent(ctx)
+                with ctx.scope("question"):
+                    indent, continuation_indent = _with_marker(
+                        ctx, indent, continuation_indent
+                    )
+                    *head, prompt = block.render(
+                        ctx, ctx.width, indent, continuation_indent, question
+                    )[0]
                 for line in head:
                     channel.raw(line, add_newline=True)
                 prompt += yuio.string.Esc(" ")
@@ -2717,6 +2714,22 @@ def detect_shell(fallbacks: list[str] | None = None) -> str | None:
     return None
 
 
+def _with_marker(
+    ctx: yuio.string.ReprContext,
+    indent: yuio.string.AnyString,
+    continuation_indent: yuio.string.AnyString,
+) -> tuple[yuio.string.AnyString, yuio.string.AnyString]:
+    # Called with the message's scope open.
+    if not (marker := ctx.get(yuio.theme.MARKER)):
+        return indent, continuation_indent
+    first = yuio.string.ColorizedString(indent)
+    first += ctx.get_color("marker")
+    first += marker
+    rest = yuio.string.ColorizedString(continuation_indent)
+    rest += " " * yuio.string.line_width(marker)
+    return first, rest
+
+
 class MessageChannelBase:
     """
     Common interface of all message channels. It formats a message and passes
@@ -3012,10 +3025,12 @@ class MessageChannelBase:
 
         msg_colorable = yuio.string._to_colorable(msg, args)
         level = kwargs.pop("level", 1)
-        kwargs.setdefault("tag", f"heading/{level}")
         kwargs.setdefault("wrap", True)
         kwargs.setdefault("add_newline", True)
-        self.raw(msg_colorable, **kwargs)
+        if "tag" in kwargs:
+            self.raw(msg_colorable, **kwargs)
+        else:
+            self._raw_in_scope(msg_colorable, ("heading", {"level": level}), **kwargs)
 
     def md(self, msg: str, /, **kwargs):
         """
@@ -3117,17 +3132,39 @@ class MessageChannelBase:
 
         """
 
+        self._raw_in_scope(
+            msg,
+            ("msg", {"tag": tag}) if tag else None,
+            exc_info=exc_info,
+            add_newline=add_newline,
+            wrap=wrap,
+        )
+
+    def _raw_in_scope(
+        self,
+        msg: yuio.string.Colorable,
+        scope: tuple[str, dict[str, str | int]] | None,
+        /,
+        *,
+        exc_info: ExcInfo | bool | None = None,
+        add_newline: bool = False,
+        wrap: bool = False,
+    ) -> None:
         if not self._is_enabled():
             return
 
         ctx = self.make_repr_context()
 
-        indent, continuation_indent = self._get_indent(tag, ctx)
+        indent, continuation_indent = self._get_indent(ctx)
 
-        if tag:
-            msg = yuio.string.WithBaseColor(
-                msg, base_color=ctx.get_color(f"msg/text:{tag}")
-            )
+        if scope is not None:
+            with ctx.scope(scope):
+                indent, continuation_indent = _with_marker(
+                    ctx, indent, continuation_indent
+                )
+            # Only the body renders inside the scope, so line ends and
+            # the indent keep their own colors.
+            msg = yuio.string.InScope(msg, scope)
 
         if wrap:
             msg = yuio.string.Wrap(
@@ -3144,8 +3181,12 @@ class MessageChannelBase:
 
         msg = ctx.str(msg)
 
+        # `ctx.str` lays the color of the channel's own scopes, such as a task's
+        # pane, under what it returns; the newline and the traceback take it here.
+        color = ctx.get(yuio.theme.COLOR)
+
         if add_newline:
-            msg.append_color(yuio.color.Color.NONE)
+            msg.append_color(color)
             msg.append_str("\n")
 
         if exc_info is True:
@@ -3159,9 +3200,8 @@ class MessageChannelBase:
         if exc_info is not None and exc_info != (None, None, None):
             tb = "".join(traceback.format_exception(*exc_info))
             highlighter, syntax_name = yuio.hl.get_highlighter("python-traceback")
-            msg += highlighter.highlight(
-                tb, theme=ctx.theme, syntax=syntax_name
-            ).indent()
+            highlighted = highlighter.highlight(tb, ctx, syntax=syntax_name).indent()
+            msg += highlighted.with_base_color(color)
 
         self._print(msg, ctx)
 
@@ -3184,13 +3224,18 @@ class MessageChannelBase:
 
     def _get_indent(
         self,
-        tag: str | None,
         ctx: yuio.string.ReprContext,
+        /,
     ) -> tuple[yuio.string.AnyString, yuio.string.AnyString]:
         """
-        Compute the ``(indent, continuation_indent)`` used when wrapping or
-        indenting the message body. Override to prepend a channel-specific
-        prefix (e.g. a pane decoration).
+        Compute the ``(indent, continuation_indent)`` this channel puts before
+        the first line of a message's text and before each following line
+        of it; a traceback printed after the text gets neither. By default,
+        returns ``("", "")``. Override to add a channel-specific prefix,
+        such as a pane decoration.
+
+        The prefix is read in `ctx` before the message's scope opens;
+        :meth:`raw` adds the message's :data:`~yuio.theme.MARKER` after it.
 
         .. warning::
 
@@ -3198,11 +3243,6 @@ class MessageChannelBase:
 
         """
 
-        if tag and (decoration := ctx.get_msg_decoration(tag)):
-            indent = yuio.string.ColorizedString(
-                [ctx.get_color(f"msg/decoration:{tag}"), decoration]
-            )
-            return indent, " " * indent.width
         return "", ""
 
     def make_repr_context(self) -> yuio.string.ReprContext:
@@ -4498,33 +4538,24 @@ class _LogTaskChannel(MessageChannelBase):
         if ctx.width is not None:
             tree_indent = (self._owner._tree_level() - 1) * 2
             ctx.width = max(1, ctx.width - tree_indent)
+        ctx._scope = ctx.scope("task", "pane")._scope
         return ctx
 
     def _get_indent(
         self,
-        tag: str | None,
         ctx: yuio.string.ReprContext,
+        /,
     ) -> tuple[yuio.string.AnyString, yuio.string.AnyString]:
-        tag_indent, tag_cont = super()._get_indent(tag, ctx)
-        pane_dec = ctx.get_msg_decoration("task/log")
-        if not pane_dec:
-            return tag_indent, tag_cont
-        pane_color = ctx.get_color("task/log")
-
-        indent = yuio.string.ColorizedString([pane_color, pane_dec])
-        indent += tag_indent
-
-        continuation = yuio.string.ColorizedString([pane_color, pane_dec])
-        continuation += tag_cont
-        return indent, continuation
+        if not (marker := ctx.get(yuio.theme.MARKER)):
+            return "", ""
+        indent = yuio.string.ColorizedString([ctx.get_color("marker"), marker])
+        return indent, indent
 
     def _print(
         self,
         msg: yuio.string.ColorizedString,
         ctx: yuio.string.ReprContext,
     ) -> None:
-        msg = msg.with_base_color(ctx.get_color("task/log"))
-
         owner = self._owner
         with owner._lock:
             in_pane = owner._widgets_are_displayed()
@@ -4562,10 +4593,11 @@ class LogTask(Task):
     pipeline (so colors, decorations, wrapping and ``%``-formatting all work as
     usual). When the widget is being
     drawn (interactive output), rendered lines are captured into a ring
-    buffer of size ``max_lines`` and shown as a pane decorated with the
-    ``task/log`` theme entry. Otherwise, output falls back to the regular
-    message pipeline so messages are still visible in non-interactive
-    shells.
+    buffer of size ``max_lines`` and shown as a pane. Otherwise, output falls
+    back to the regular message pipeline so messages are still visible
+    in non-interactive shells. Either way, messages render inside the scope
+    ``task pane``, whose :data:`~yuio.theme.MARKER` starts each line of
+    a message's text; a traceback below the text is only indented.
 
     :param max_lines:
         maximum number of log lines kept visible in the pane.
@@ -4949,8 +4981,7 @@ class _TaskTree(yuio.widget.Widget[_t.Never]):
                     total_h -= 1
 
         # Assemble the final sequence of widgets.
-        hole_color = rc.theme.get_color("task/hole")
-        hole_num_color = rc.theme.get_color("task/hole/num")
+        more_color = rc.get_color("task more")
         prev_hole_id: int | None = None
         prev_hole_size = 0
         prev_hole_level: int | None = None
@@ -4968,11 +4999,7 @@ class _TaskTree(yuio.widget.Widget[_t.Never]):
                     if prev_hole_id is not None:
                         hole_widget = yuio.widget.Line(
                             yuio.string.ColorizedString(
-                                hole_num_color,
-                                "+",
-                                str(prev_hole_size),
-                                hole_color,
-                                " more",
+                                more_color, f"+{prev_hole_size} more"
                             )
                         )
                         displayed_widgets.append(hole_widget)
@@ -4984,11 +5011,7 @@ class _TaskTree(yuio.widget.Widget[_t.Never]):
                 if prev_hole_id is not None:
                     hole_widget = yuio.widget.Line(
                         yuio.string.ColorizedString(
-                            hole_num_color,
-                            "+",
-                            str(prev_hole_size),
-                            hole_color,
-                            " more",
+                            more_color, f"+{prev_hole_size} more"
                         )
                     )
                     displayed_widgets.append(hole_widget)
@@ -5000,13 +5023,7 @@ class _TaskTree(yuio.widget.Widget[_t.Never]):
 
         if prev_hole_id is not None:
             hole_widget = yuio.widget.Line(
-                yuio.string.ColorizedString(
-                    hole_num_color,
-                    "+",
-                    str(prev_hole_size),
-                    hole_color,
-                    " more",
-                )
+                yuio.string.ColorizedString(more_color, f"+{prev_hole_size} more")
             )
             displayed_widgets.append(hole_widget)
             layouts[hole_widget] = 1, 1, prev_hole_level or 1
@@ -5053,12 +5070,17 @@ class Formatter(logging.Formatter):
     and returns a string with ANSI escape characters generated for current
     output terminal.
 
-    Every part of log message is colored with path :samp:`log/{name}:{level}`.
-    For example, `asctime` in info log line is colored
-    with path ``log/asctime:info``.
+    A record is formatted inside the scope :samp:`log[level={level}]`,
+    where `level` is the record's level name in lower case, and each field
+    takes the color of :samp:`field[name={name}]` inside it. For example,
+    `asctime` in an info record is colored by rules such as
+    ``log[level=info] field[name=asctime]`` and ``log field[name=asctime]``.
+    A level name that a selector can't test, such as ``Level 15``,
+    takes only the rules without a level.
 
     In addition to the usual `log record attributes`__, this formatter also
     adds ``%(colMessage)s``, which is similar to ``%(message)s``, but colorized.
+    Its arguments render inside ``field[name=colMessage]``.
 
     __ https://docs.python.org/3/library/logging.html#logrecord-attributes
 
@@ -5085,33 +5107,29 @@ class Formatter(logging.Formatter):
         )
 
     def formatMessage(self, record):
-        level = record.levelname.lower()
-
         ctx = _state().stderr_channel.make_repr_context()
 
-        if not hasattr(record, "colMessage"):
-            msg = str(record.msg)
-            if record.args:
-                msg = ColorizedString(msg).percent_format(record.args, ctx)
-            record.colMessage = msg
+        with ctx.scope("log", level=record.levelname.lower()):
+            if not hasattr(record, "colMessage"):
+                msg = str(record.msg)
+                if record.args:
+                    with ctx.scope("field", name="colMessage"):
+                        msg = ColorizedString(msg).percent_format(record.args, ctx)
+                record.colMessage = msg
 
-        if defaults := self._style._defaults:  # type: ignore
-            data = defaults | record.__dict__
-        else:
-            data = record.__dict__
+            if defaults := self._style._defaults:  # type: ignore
+                data = defaults | record.__dict__
+            else:
+                data = record.__dict__
 
-        data = {
-            k: yuio.string.WithBaseColor(v, base_color=f"log/{k}:{level}")
-            for k, v in data.items()
-        }
-
-        return "".join(
-            yuio.string.colorize(
-                self._fmt or self.default_format, default_color=f"log:{level}", ctx=ctx
+            return "".join(
+                yuio.string.colorize(
+                    self._fmt or self.default_format,
+                    ctx=ctx,
+                )
+                .percent_format(_LogFields(data, ctx), ctx)
+                .as_code(ctx.term.color_support)
             )
-            .percent_format(data, ctx)
-            .as_code(ctx.term.color_support)
-        )
 
     def formatException(self, ei):
         tb = "".join(traceback.format_exception(*ei)).rstrip()
@@ -5121,10 +5139,30 @@ class Formatter(logging.Formatter):
         ctx = _state().stderr_channel.make_repr_context()
         highlighter, syntax_name = yuio.hl.get_highlighter("python-traceback")
         return "".join(
-            highlighter.highlight(stack_info, theme=ctx.theme, syntax=syntax_name)
+            highlighter.highlight(stack_info, ctx, syntax=syntax_name)
             .indent()
             .as_code(ctx.term.color_support)
         )
+
+
+class _LogFields(_t.Mapping[str, yuio.string.WithBaseColor]):
+    # A record's fields, each under the color of its `field[name=…]` in the open scope.
+    # Number formats such as `%d` unwrap a `WithBaseColor`.
+
+    def __init__(self, data: _t.Mapping[str, _t.Any], ctx: yuio.string.ReprContext):
+        self._data = data
+        self._ctx = ctx
+
+    def __getitem__(self, key: str) -> yuio.string.WithBaseColor:
+        value = self._data[key]
+        color = self._ctx.scope("field", name=key).get(yuio.theme.COLOR)
+        return yuio.string.WithBaseColor(value, base_color=color)
+
+    def __iter__(self) -> _t.Iterator[str]:
+        return iter(self._data)
+
+    def __len__(self) -> int:
+        return len(self._data)
 
 
 class Handler(logging.Handler):

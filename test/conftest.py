@@ -38,16 +38,74 @@ T = _t.TypeVar("T")
 W = _t.TypeVar("W", bound=yuio.widget.Widget[object])
 
 
+def _slot_rules(
+    rules: _t.Mapping[str, object], /
+) -> dict[str, list[yuio.theme.SlotValue[_t.Any, _t.Any]]]:
+    slot_rules: dict[str, list[yuio.theme.SlotValue[_t.Any, _t.Any]]] = {}
+    for selector, value in rules.items():
+        declarations = value if isinstance(value, (list, tuple)) else (value,)
+        slots = [
+            declaration
+            for declaration in declarations
+            if isinstance(declaration, yuio.theme.SlotValue)
+        ]
+        if slots:
+            slot_rules[selector] = slots
+    return slot_rules
+
+
+def _merge_rules(*tables: _t.Mapping[str, object]) -> dict[str, list[object]]:
+    merged: dict[str, list[object]] = {}
+    for table in tables:
+        for selector, value in table.items():
+            declarations = value if isinstance(value, (list, tuple)) else (value,)
+            slots = [
+                declaration.slot
+                for declaration in declarations
+                if isinstance(declaration, yuio.theme.SlotValue)
+            ]
+            # Yuio warns about a rule that sets a slot twice.
+            kept = [
+                declaration
+                for declaration in merged.get(selector, [])
+                if not isinstance(declaration, yuio.theme.SlotValue)
+                or declaration.slot not in slots
+            ]
+            merged[selector] = [*kept, *declarations]
+    return merged
+
+
 class TestTheme(yuio.theme.Theme):
+    rules = _merge_rules(
+        _slot_rules(yuio.theme.DefaultTheme.rules),
+        {
+            "hr": "magenta",
+            "doc marker": "magenta",
+            "doc heading": "bold",
+            "doc heading > marker": yuio.color.Color(bold=False),
+            "doc break": "magenta",
+            "cli-error help heading": "bold",
+            "msg[tag=info]": "cyan",
+            "msg[tag=warning]": "yellow",
+            "msg[tag=error]": "red",
+            "msg[tag=success]": "green",
+            "msg[tag=failure]": "bold red",
+            "msg > marker": "magenta",
+            "msg[tag=failure] > marker": yuio.color.Color(bold=False),
+            "question": "blue",
+            **{f"heading[level={level}]": "bold" for level in range(1, 7)},
+            "heading > marker": [yuio.color.Color(bold=False), "magenta"],
+            "question > marker": "magenta",
+            "question > msg[tag=error]": "regular red",
+            "question > msg[tag=error] > marker": "magenta",
+            "question details": "regular muted",
+            "question default": "code",
+            "question answer": "code",
+            "input error": "bold red",
+            "task[status=running]": yuio.theme.SPINNER("⣿", ascii="#"),
+        },
+    )
     progress_bar_width = 5
-    msg_decorations_ascii = {
-        **yuio.theme.DefaultTheme.msg_decorations_ascii,
-        "spinner/pattern": "#",
-    }
-    msg_decorations_unicode = {
-        **yuio.theme.DefaultTheme.msg_decorations_unicode,
-        "spinner/pattern": "⣿",
-    }
     colors = {
         "code": "magenta",
         "note": "cyan",
@@ -73,22 +131,28 @@ class TestTheme(yuio.theme.Theme):
         "magenta": yuio.color.Color.FORE_MAGENTA,
         "cyan": yuio.color.Color.FORE_CYAN,
         "white": yuio.color.Color.FORE_WHITE,
-        "msg/decoration": "magenta",
-        "msg/text:heading": "bold",
-        "msg/text:question": "blue",
-        "msg/text:error": "red",
-        "msg/text:failure": "bold red",
-        "msg/text:warning": "yellow",
-        "msg/text:success": "green",
-        "msg/text:info": "cyan",
-        "msg/text/details:question": "regular muted",
-        "menu/text/error": "bold red",
-        "menu/decoration:question": "msg/decoration",
-        "menu/decoration:question/error": "msg/decoration",
-        "menu/text:question": "msg/text:question",
-        "menu/text:question/error": "regular msg/text:error",
-        "menu/text/details:question": "regular muted",
     }
+
+
+# Arguments that no way to open a scope accepts.
+BAD_SCOPES = [
+    pytest.param(scopes, attrs, error, id=repr((*scopes, attrs)))
+    for scopes, attrs, error in [
+        (["Box"], {}, ValueError),
+        ([""], {}, ValueError),
+        (["a box"], {}, ValueError),
+        (["menu/question"], {}, ValueError),
+        (["box[kind=a]"], {}, ValueError),
+        (["box"], {"Kind": "a"}, ValueError),
+        ([("box", {"Kind": "a"})], {}, ValueError),
+        (["box"], {"kind": True}, TypeError),
+        ([("box", {"kind": True})], {}, TypeError),
+        ([None], {}, TypeError),
+        ([], {"kind": "a"}, TypeError),
+        ([yuio.color.Color.FORE_RED], {"kind": "a"}, TypeError),
+        ([("box", {})], {"kind": "a"}, TypeError),
+    ]
+]
 
 
 _WIDTH = 20
@@ -194,6 +258,55 @@ def make_palette(
         bright_white=yuio.color.ColorValue.from_hex("#FFFFFF"),
         lightness=lightness,
     )
+
+
+def terminal_kinds() -> dict[
+    str, tuple[yuio.term.ColorSupport, yuio.term.TerminalPalette | None]
+]:
+    dark = make_palette()
+    light = dataclasses.replace(
+        dark,
+        background=yuio.color.ColorValue.from_hex("#FFCFCF"),
+        foreground=yuio.color.ColorValue.from_hex("#00240A"),
+        lightness=yuio.term.Lightness.LIGHT,
+    )
+    unknown = make_palette(lightness=yuio.term.Lightness.UNKNOWN)
+    c256 = yuio.term.ColorSupport.ANSI_256
+    true = yuio.term.ColorSupport.ANSI_TRUE
+    return {
+        "no-palette": (true, None),
+        "256-dark": (c256, dark),
+        "256-light": (c256, light),
+        "256-unknown": (c256, unknown),
+        "true-dark": (true, dark),
+        "true-light": (true, light),
+        "true-unknown": (true, unknown),
+    }
+
+
+def color_at(text: yuio.string.ColorizedString, needle: str, nth: int = 0) -> str:
+    plain = ""
+    colors: list[yuio.color.Color] = []
+    color = yuio.color.Color.NONE
+    for part in text:
+        if isinstance(part, yuio.color.Color):
+            color = part
+        elif isinstance(part, str):
+            plain += part
+            colors += [color] * len(part)
+    pos = -1
+    for _ in range(nth + 1):
+        pos = plain.index(needle, pos + 1)
+    return colors[pos].as_code(yuio.color.ColorSupport.ANSI_TRUE)
+
+
+def colored_ctx(theme: yuio.theme.Theme | None = None) -> yuio.string.ReprContext:
+    ctx = yuio.string.ReprContext.make_dummy(
+        theme=yuio.theme.DefaultTheme() if theme is None else theme,
+        color_support=yuio.term.ColorSupport.ANSI_TRUE,
+    )
+    ctx.width = 80
+    return ctx
 
 
 @pytest.fixture

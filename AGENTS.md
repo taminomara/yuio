@@ -12,7 +12,7 @@ Yuio is a dependency-free Python toolkit for CLIs, config loading, type-driven p
   - `yuio/ext/` — bundled extensions that require additional dependencies
   - `test/` — pytest suite (`test_*.py` per module); `test/regression_data/` golden files; `test/test_deps/` uv-workspace test-helper packages (`dbg_dep`, `dbg_hooks`)
   - `examples/` — runnable example scripts
-  - `scripts/` — dev scripts (`check_file_headers`, `update_dist`)
+  - `scripts/` — dev scripts (`bench_theme`, `check_file_headers`, `update_dist`)
 - Language: Python `>=3.10` (tested 3.10–3.15 and 3.15t; developed on 3.15, pinned in `.python-version`; the dev, doc, lint and ci groups need 3.14+)
 - Package manager: uv (uv workspace; `uv.lock`); never `pip install`. `uv add` writes `>=X.Y.Z,<X+1` bounds; dev tools are pinned exactly
 - Runtime deps: `typing-extensions` only, with bundled fallback if not available (minimal footprint); optional extras `yaml` and `toml`

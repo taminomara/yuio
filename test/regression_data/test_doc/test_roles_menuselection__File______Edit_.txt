@@ -1,3 +1,3 @@
 Role: menuselection
 Text: &File --> &Edit
-Result: NoWrapRegion(content=[HighlightedRegion(content=['F'], color='role/menuselection/accelerator'), HighlightedRegion(content=['ile'], color='role/menuselection'), HighlightedRegion(content=[DecorationRegion(content=[], decoration_path='menuselection_separator')], color='role/menuselection/separator'), HighlightedRegion(content=['E'], color='role/menuselection/accelerator'), HighlightedRegion(content=['dit'], color='role/menuselection')])
+Result: NoWrapRegion(content=[HighlightedRegion(content=['F'], color='accelerator', role='menuselection'), HighlightedRegion(content=['ile'], color='', role='menuselection'), HighlightedRegion(content=[DecorationRegion(content=[], slot=<TextSlot SEPARATOR>)], color='sep', role='menuselection'), HighlightedRegion(content=['E'], color='accelerator', role='menuselection'), HighlightedRegion(content=['dit'], color='', role='menuselection')])

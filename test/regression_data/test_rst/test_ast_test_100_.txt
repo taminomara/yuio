@@ -5,9 +5,9 @@ Lua ref: :lua:obj:`a.b.c`, :lua:obj:`~a.b.c`, :lua:obj:`title <a.b.c>`.
 (Document
   (Paragraph
     'Lua ref: '
-    NoWrapRegion(content=[HighlightedRegion(content=['a.b.c'], color='role/unknown/lua/obj')])
+    NoWrapRegion(content=[HighlightedRegion(content=['a.b.c'], color='code', role='lua:obj')])
     ', '
-    NoWrapRegion(content=[HighlightedRegion(content=['c'], color='role/unknown/lua/obj')])
+    NoWrapRegion(content=[HighlightedRegion(content=['c'], color='code', role='lua:obj')])
     ', '
-    NoWrapRegion(content=[HighlightedRegion(content=['title'], color='role/unknown/lua/obj')])
+    NoWrapRegion(content=[HighlightedRegion(content=['title'], color='code', role='lua:obj')])
     '.'))

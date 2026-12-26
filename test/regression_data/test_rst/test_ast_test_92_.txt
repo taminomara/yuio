@@ -8,9 +8,9 @@ Text [*]_ with [*]_ symbol.
 (Document
   (Paragraph
     'Text '
-    NoWrapRegion(content=[HighlightedRegion(content=['[*]'], color='role/footnote')])
+    NoWrapRegion(content=[HighlightedRegion(content=['[*]'], color='', role='footnote')])
     ' with '
-    NoWrapRegion(content=[HighlightedRegion(content=['[†]'], color='role/footnote')])
+    NoWrapRegion(content=[HighlightedRegion(content=['[†]'], color='', role='footnote')])
     ' symbol.')
   (FootnoteContainer
     (Footnote '*'

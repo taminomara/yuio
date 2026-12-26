@@ -1,70 +1,64 @@
 # Themes & colors (`yuio.theme` + `yuio.color`)
 
-Modules: `yuio.theme` (`Theme`/`BaseTheme`/`DefaultTheme`, color-path resolution,
-message decorations) + `yuio.color` (`Color`, `ColorValue`, `ColorSupport`) +
-`yuio.term` (`Lightness`, `TerminalPalette`, `query_terminal_palette` —
-adaptive-theme inputs, not in `yuio.theme`/`yuio.color`). Covers customizing
-colors and decorations, adapting to the terminal background, and the low-level
-color model behind `yuio.io`'s `<c ...>` tags (tag syntax is in io-output.md).
+Modules: `yuio.theme` (`Theme`/`BaseTheme`/`DefaultTheme`, scopes, rules and
+slots) + `yuio.color` (`Color`, `ColorValue`, `ColorSupport`) + `yuio.term`
+(`Lightness`, `TerminalPalette`, `query_terminal_palette` — adaptive-theme
+inputs, not in `yuio.theme`/`yuio.color`). Covers customizing colors, rules and
+slots, adapting to the terminal background, and the low-level color model behind
+`yuio.io`'s `<c ...>` tags (tag syntax is in io-output.md). The `yuio.theme`
+module docs list every scope yuio opens ("Built-in scopes") and every slot it
+reads ("Built-in slots"); look a place up there before writing a rule for it.
 
 ## Theme class hierarchy
 
-`Theme` (root: color-path mechanics, empty `colors`/`msg_decorations_*`) →
-`BaseTheme(Theme)` (defines the tags every `<c ...>` block can use: style aliases
-`bold`/`b`, `dim`/`d`, `italic`/`i`, `underline`/`u`, `inverse`; named colors
-`normal`, `muted`, `black`, `red`, `green`, `yellow`, `blue`, `magenta`, `cyan`,
-`white`; semantic aliases `code`, `note`, `strong`, `em`, `path`, `flag`, `kbd`,
-`gui`) → `DefaultTheme(BaseTheme)` (adds the full `msg/*`, `task/*`, `hl/*`,
-`menu/*` color trees, all decorations, and adaptive light/dark logic). **Subclass
-`DefaultTheme`** — subclassing `Theme`/`BaseTheme` directly means rebuilding
-everything yuio itself prints with.
+`Theme` (root: empty `colors` and `rules`) → `BaseTheme(Theme)` (the colors
+every `<c ...>` tag can use: style aliases `bold`/`b`, `dim`/`d`, `italic`/`i`,
+`underline`/`u`, `inverse`, and `regular`, which turns off the font styles of
+the enclosing scope; named colors `normal`, `muted`, `black`, `red`, `green`,
+`yellow`, `blue`, `magenta`, `cyan`, `white`; semantic aliases `code`, `note`,
+`strong`, `em`, `path`, `flag`, `kbd`, `gui`) → `DefaultTheme(BaseTheme)` (the
+main colors such as `accent_color`, the `term_<name>` colors, the rules that
+style everything yuio prints, and adaptive light/dark logic). **Subclass
+`DefaultTheme`** — subclassing `Theme`/`BaseTheme` directly means writing rules
+for everything yuio prints.
 
-**Overriding `colors`/`msg_decorations_unicode`/`msg_decorations_ascii` in a
-subclass only needs the deltas** — a metaclass merges each class's own dict
-across the whole MRO (most-derived class wins per key), so the rest of
-`DefaultTheme`'s ~275 color entries and ~75 decoration entries (74 ASCII, 75
-Unicode — `menu/help/decoration` is unicode-only) stay intact:
+**A subclass writes only the deltas.** `colors` and `rules` read on a class
+give only the table that class wrote; a theme combines the tables of its MRO,
+base first. A color a derived class writes replaces a base's color of the same
+name, and a class's rules are written after those of its bases. A rule with
+the selector of a `DefaultTheme` rule ties with it on conditions and ranks
+higher: its slot values win, and its color is laid over the base rule's:
 
 ```python
 class Theme(yuio.theme.DefaultTheme):
-    colors = {
-        "accent_color": "red",
-        "task/progressbar/done/start": "term/bright_yellow",
-        "task/progressbar/done/end": "term/bright_red",
+    colors = {"accent_color": "red"}
+    rules = {
+        "task > bar > done": yuio.theme.GRADIENT("term_bright_yellow", "term_bright_red"),
     }
 ```
 
-## Color paths: syntax and resolution
+## Colors
 
-A path is `loc/segments:ctx/segments` — `loc` (what's being colored, e.g.
-`task/progressbar/done`) and `ctx` (its state/location, e.g. `running`) each
-split on `/`; either half may be empty. A color at a path propagates to every
-sub-path (setting `task/progressbar` colors `task/progressbar/done` too, unless
-overridden more specifically).
+`colors` maps a color name to color text or a `yuio.color.Color`. A name is
+lowercase: a letter, then letters, digits, `-` or `_`. Color text is color
+names and color codes — `#rrggbb` for a foreground, `bg#rrggbb` (lowercase
+`bg`) for a background — separated by spaces, each laid over the ones before:
 
-A `colors` value is one of:
-- a `yuio.color.Color` instance;
-- another path string, resolved recursively (don't create cycles —
-  `Theme.check()` raises `RecursiveThemeWarning` on them);
-- several paths separated by whitespace, combined with `|` in order:
+```python
+colors = {
+    "heading_color": "bold",
+    "error_color": "red",
+    "error_heading_color": "heading_color error_color",  # bold + red
+}
+```
 
-  ```python
-  colors = {
-      "heading_color": "bold",
-      "error_color": "red",
-      "tb/heading": "heading_color error_color",  # bold + red
-  }
-  ```
-- a literal hex color: `"#RRGGBB"` (foreground) or `"bg#RRGGBB"` (background,
-  case-insensitive `bg#` prefix) — resolved the same way whether it comes from a
-  Python `colors` dict or a JSON theme file.
+A key that is not a name, or text with a word that is neither a name nor a
+code, raises `yuio.theme.ThemeError` when the class is created, naming the
+class, the table and the key. A name the theme doesn't define adds nothing.
 
-`Theme.get_color(paths: str, /) -> Color` looks up one or more space-separated
-paths directly; `Theme.to_color(color_or_path: Color | str | None, /) -> Color`
-accepts either a literal `Color`, a path string, or `None` (→ `Color.NONE`) —
-useful when a custom widget/API takes "a color or a theme path" from the user.
-
-Adding any key to `colors` makes it usable as an inline `<c key>` tag:
+Every color name works as an inline `<c name>` tag and as a scope name: a scope
+named like a color takes that color, ranked below every rule written with a
+condition. So adding a key to `colors` gives you a tag:
 
 ```python
 class Theme(yuio.theme.DefaultTheme):
@@ -74,57 +68,113 @@ yuio.io.setup(theme=Theme())  # must be the active theme, see below
 yuio.io.info("This is a <c custom_tag>custom color tag!</c>")
 ```
 
-A second, message-level lever: `yuio.io.info`/`warning`/etc. take a `tag=`
-kwarg (defaults to the function name, e.g. `"info"`) that colors the *whole*
-message body via `msg/text:<tag>` and, if a decoration glyph is registered
-under the bare `<tag>` key, colors that glyph via `msg/decoration:<tag>` (glyph
-registration is separate — see below). Pass a custom `tag="mytag"` plus
-matching `colors` entries in a `Theme` subclass to theme a whole
-message/severity without wrapping it in `<c>` tags:
+`Theme.set_color(name: str, color: str | Color, /)` sets a color on a theme
+object as if it were written in `colors` (where it ranks: see "Adaptive
+theming"). `Theme.resolve_color(color: str, /) -> Color` reads color text on a
+theme, and raises `ThemeError` for a word that is neither a name nor a code. To
+read the color of a place, ask a context: `ctx.get_color("names")` is the color
+of those scopes inside the open one, and `ctx.get(yuio.theme.COLOR)` the open
+scope's own. `ctx.scope("name")` gives the scope itself, to read any slot on or
+to open with `with` (widgets.md). `yuio.string.InScope(msg, "row", status="failed")`
+opens a scope around one value of a message, and `yuio.widget.InScope` around a
+widget.
+
+If color names refer to each other in a loop, the name that closes the loop
+adds nothing, and the theme warns with `RecursiveThemeWarning` when it is
+first used.
+`Theme.check()` resolves every color (call it from unit tests) and raises
+`ThemeError` for the first loop, naming its colors in order
+(`a -> b -> c -> a`); it never warns. To check what a `for_term` sets, check
+the theme it returns.
+
+## Rules: selectors, ranking, stacking
+
+Everything yuio draws opens *scopes*: a name with optional attributes, such as
+`msg[tag=warning]`, `task[status=running]` or `hl[syntax=py]`. The scopes open
+at one moment form a chain, outermost first. `rules` maps a selector to what
+the scopes it matches get: color text, a `Color`, a slot value (below), or a
+list of them. Color text and a `Color` stand for `COLOR(...)`; in a list, all of
+them stand for one call, which lays them over each other in order, unless a
+written-out `COLOR(...)` splits them. If a list sets a slot twice, the last value
+wins, and the theme warns with `ThemeWarning`.
+
+- A selector is parts separated by spaces ("anywhere inside") or by `>`
+  ("directly inside"); the last part matches the innermost scope. A part is a
+  name, or `*` for any scope, followed by attribute tests `[attr=value]`. An
+  attribute name is `[a-z][a-z0-9_]*`, and a test value `[A-Za-z0-9_:-]+`; a
+  scope whose attribute value has other characters, such as the syntax `c++`,
+  still opens, but no test matches it.
+- **Ranking:** each name and each attribute test is a condition. A rule with
+  more conditions ranks higher; among rules with as many, the one written later
+  does, and a class's rules are written after those of its bases.
+- **Stacking:** a scope's color is the colors of every matching rule laid over
+  each other, lowest rank first, over the color of the enclosing scope. A rule
+  sets only what it changes, and `regular` turns off the font styles it would
+  otherwise inherit. A slot reads the value of the highest-ranked rule that
+  sets it. The Unicode and the ASCII text of a slot fall back separately:
+  `MARKER("● ")` keeps the ASCII text of the rule below it, and
+  `MARKER(None, ascii="* ")` changes the ASCII text alone.
+
+`DefaultTheme` writes most rules for a block's parts with `>`, such as
+`task > marker`, so they don't reach a message rendered inside the block, like
+one in a `LogTask` pane. To beat such a rule, copy its selector.
 
 ```python
+class Theme(yuio.theme.DefaultTheme):
+    rules = {
+        # Ties with DefaultTheme's rule and is written later: warnings turn
+        # from yellow to magenta.
+        "msg[tag=warning]": "magenta",
+        # Laid over DefaultTheme's bold accent color: adds an underline.
+        "heading[level=1]": "underline",
+        # More conditions than DefaultTheme's `admonition title`.
+        "admonition[kind=note] > title": "magenta",
+    }
+```
+
+`Theme.add_rule(selector: str, value, /)` adds a rule to a theme object,
+ranked as `set_color` ranks a color. A malformed selector or value raises
+`ThemeError` when the class is created, or from `add_rule`.
+
+## Messages and custom tags
+
+`yuio.io.info`/`warning`/etc. take a `tag=` kwarg (defaults to the function
+name, e.g. `"info"`), and the message renders inside the scope
+`msg[tag=<tag>]`; `yuio.io.heading` opens `heading[level=…]` instead. The
+scope's color is the *whole* message body's, and its `yuio.theme.MARKER`, drawn
+in the color of the `marker` scope inside it, is the glyph before the first line
+(the following lines get as many spaces). Pass a custom `tag="mytag"` and give
+it a rule to theme a whole message/severity without wrapping it in `<c>` tags;
+the marker is a `MARKER` value in that rule:
+
+```python
+class Theme(yuio.theme.DefaultTheme):
+    rules = {
+        "msg[tag=mytag]": ["bold magenta", yuio.theme.MARKER("* ")],
+        "msg[tag=mytag] > marker": "cyan",
+    }
+
 yuio.io.info("Custom-colored message", tag="mytag")
 ```
 
-A brand-new `tag` needs a decoration glyph, not just a color: `get_msg_decoration`
-returns `""` for a key absent from `msg_decorations_unicode`/
-`_ascii`, and `_get_indent` only renders a decoration when that
-string is truthy. A `msg/decoration:<tag>` color entry alone tints nothing —
-add a same-keyed entry to both `msg_decorations_unicode` and
-`msg_decorations_ascii` first. (`info`/`warning`/`error`/`success`/`failure`
-have no decoration glyph either by default — only tags like `question`,
-`task`, `heading/1`, `list`, `quote`, `code` do; `heading/section` and
-`heading/2`..`heading/6` are registered keys mapped to `""`, so they render
-nothing.)
+A tag is an attribute value, so a selector can test only one made of
+`[A-Za-z0-9_:-]`; any other tag, such as `error/fatal`, still opens `msg` but
+takes only the rules for a bare `msg`. (`info`/`warning`/`error`/`success`/
+`failure` have no marker by default; `heading[level=1]` and `question` do.) A
+custom channel's `_get_indent(ctx)` returns only the channel's own prefix;
+`raw()` adds the message's marker after it.
 
-`msg/decoration:task` has no effect on task decorations: it resolves by
-path-propagation to the `msg/decoration` base color (`secondary_color`) and
-never touches task rendering. Task colors live under the separate `task/...`
-tree instead — `task/decoration` (+
-`task/decoration:running`/`:done`/`:error`), `task/heading`, `task/progress`,
-`task/comment`, `task/log`, `task/progressbar/done` (+ `/start`, `/end`),
-`task/progressbar/pending`.
-For the *running*-task decoration (spinner) color — the title text is
-`task/heading` — override `"task/decoration:running"`
-(defaults to `accent_color`, foreground-only — overriding the base
-`"task/decoration"` alone won't change it):
+## Tasks
 
-- `:running` overlays only the foreground onto the composed base color.
-- Any `bg#...` background, `bold`, `underline`, etc. set on base
-  `"task/decoration"` still apply while the task runs — `:running` doesn't
-  touch them.
-
-Instance-level `Theme.set_color(path: str, color: str | Color, /)` and
-`Theme.set_msg_decoration_unicode`/`_ascii(name: str, msg_decoration: str, /)`
-mutate a live theme after construction (both args positional-only, path/name
-first). `_set_color_if_not_overridden(path, color, /)` and its
-`_set_msg_decoration_*_if_not_overridden` siblings are the `__init__`/`for_term`
-variants: they set the value only if no *subclass* declared that path
-explicitly, so a subclass's own `colors`/`msg_decorations_*` entries win over
-computed defaults. `Theme.check()` (call from unit tests, not
-at runtime — it's slow) **raises** `RecursiveThemeWarning` on recursive paths
-(so a test calling it surfaces cycles as an exception, not just a warning) and
-`warnings.warn`s (`ThemeWarning`) on empty keys/values.
+A task draws inside `task[status=…]` (`pending`, `running`, `done` or `error`),
+which colors its title. Its parts are scopes directly inside it: `marker` (the
+spinner or the static glyph), `sep`, `progress`, `aside` (the comment), and
+`bar` with `done` and `pending`. A `LogTask`'s `pane`, and `more`, the row that
+counts hidden tasks in any task tree, sit inside a `task` with no `status` (see
+io-tasks.md), so a rule for them can't test the status: write `task > pane` and
+`task > more`.
+`DefaultTheme`'s rules for task parts use `>`, so write yours the same way:
+`"task[status=running] > marker": "cyan"` colors the running spinner.
 
 ## Applying a theme
 
@@ -145,36 +195,66 @@ you pass is the *base* theme: yuio adapts it per destination through
 `yuio.io.get_theme()` returns the copy adapted for stderr, not the instance you
 passed. The low-level entry point is
 `yuio.theme.load() -> Theme` (no arguments): it builds a `DefaultTheme` and
-overlays a theme from the `YUIO_THEME_PATH` JSON file if that env var is set.
+applies the JSON theme file at `YUIO_THEME_PATH` if that env var is set.
 Source comments mark this JSON loading as beta; don't build a theme-authoring
 workflow on it. **Passing a `Theme` to `setup` skips
-`load()` entirely**, which also skips any `YUIO_THEME_PATH` overlay.
+`load()` entirely**, which also skips any `YUIO_THEME_PATH` file.
 
-## Decorations, spinner, progress bar
+A theme file holds `include` (other files, applied first),
+`progress_bar_width`, `spinner_update_rate_ms` and `colors`. It sets colors by
+name with `set_color`, so they replace what the theme's classes and their
+`for_term` set; it can't hold rules or slots. An entry that is not a color
+name with color text is skipped with a `ThemeWarning`, and any other key, such
+as `separate_headings`, is ignored.
 
-`Theme.msg_decorations_unicode` / `Theme.msg_decorations_ascii` map decoration
-keys to literal strings; yuio picks the map by `term.is_unicode` automatically —
-you only ever edit the two dicts, never branch on unicode support yourself. Keys
-include `heading/1`..`heading/6`, `list`, `quote`, `code`, `task`, `task/log`
-(LogTask's per-line pane prefix), `progress_bar/start_symbol`/`end_symbol`/
-`done_symbol`/`pending_symbol`/`transition_pattern`, `spinner/pattern` (cycling
-frame string) and `spinner/static_symbol` (the static glyph drawn in place of
-the spinner for any non-`RUNNING` task, root or sub, in the live task tree —
-`DONE`, `ERROR`, or `PENDING`), plus the `hr/*` and `menu/*` families.
+## Slots: markers, spinner, progress bar
+
+Decorations are slots that rules set: call a slot to make a rule value, alone
+or in a list with color text, such as
+`"task > pane": ["blue dim", yuio.theme.MARKER("▎ ")]`. Every slot call but
+`COLOR`'s and `GRADIENT`'s takes `ascii=`, the form a terminal without Unicode
+reads; without it, such a terminal reads the value if it is plain ASCII and the
+next-ranked rule's value (usually `DefaultTheme`'s) otherwise — never branch on
+unicode support yourself: a component reads the right form with `ctx.get(slot)`.
+The slots and the scopes they are read in:
+
+- `MARKER`, the glyph before a block, read in the block's scope:
+  `msg[tag=…]`, `heading[level=…]` (`heading` in command-line help),
+  `question`, a task printed as text (`task[status=…]`), each line of a
+  `LogTask` pane (`task pane`), a document's `item`, `quote`, `codeblock` and
+  admonition `title`/`body`, and the widgets' `input`, `option[active=yes]`
+  and `help-menu`. It draws in the color of the `marker` scope inside the
+  block, so color it with a `… > marker` rule.
+- `SPINNER`, the frames of a running task's spinner (a string gives one frame
+  per character), read in `task[status=running]`; `SPINNER_STATIC`, the cell
+  drawn in its place by any task that isn't running (`DONE`, `ERROR` or
+  `PENDING`, root or sub, in the live task tree), read in `task[status=…]`.
+  Both draw in the color of `marker` inside the task.
+- `BAR_START`/`BAR_END` (text), `BAR_DONE`/`BAR_PENDING` (one cell each) and
+  `BAR_TRANSITION` (one-cell frames for the cell between the done and pending
+  parts, most filled first), read in `task > bar`.
+- `GRADIENT(start, end)`, colors laid over the cells of `task > bar > done`
+  and `task > bar > pending`, shading from `start` at the bar's first cell to
+  `end` at its last; each end is color text, such as `"term_bright_yellow"`,
+  or a `Color`.
+- `CHECK_MARK` in `option[selected=yes]`/`option[selected=no]`, `KEY_LABEL` in
+  `kbd[key=…]`, `SEPARATOR` in `role[name=menuselection]`, `BREAK` in a
+  document's `break`, a ruler's parts `RULER(...)` in `hr[weight=…]`, and
+  `OVERFLOW`, the mark for cut text, in any scope (`DefaultTheme` sets it on
+  `*`).
 
 Numeric/bool `Theme` class attributes (override directly, not through
-`colors`): `progress_bar_width: int = 15` and `spinner_update_rate_ms: int = 200`
-(how often the spinner frame advances). There is no `separate_headings`:
-a heading is printed like any other message, and a theme file that sets it is
-silently ignored.
+`colors` or `rules`): `progress_bar_width: int = 15` and
+`spinner_update_rate_ms: int = 200` (how often the spinner frame advances).
+There is no `separate_headings`: a heading is printed like any other message,
+and a theme file that sets it is silently ignored.
 
 ```python
 class Theme(yuio.theme.DefaultTheme):
     spinner_update_rate_ms = 100
-    msg_decorations_unicode = {
-        "progress_bar/done_symbol": "█",
-        "progress_bar/pending_symbol": " ",
-        "spinner/pattern": "|||/-\\",
+    rules = {
+        "task > bar": [yuio.theme.BAR_DONE("█"), yuio.theme.BAR_PENDING(" ")],
+        "task[status=running]": yuio.theme.SPINNER("|||/-\\"),
     }
 ```
 
@@ -198,8 +278,11 @@ it once and keep the answer. A palette is never an attribute of `Term`.
 is where adaptive colors get computed. It must return a copy, never `self`:
 `super().for_term(term, palette)` gives you one (`copy.copy(self)` does too).
 `palette` is `None` whenever the destination didn't report colors, so
-guard before use, then use `_set_color_if_not_overridden` so a subclass can
-still force its own value:
+guard before use, then call `set_color` on the copy. A color set from
+`__init__` or `for_term` counts as written right after the `colors` of the
+class whose method is running, so a subclass that writes the same name in its
+own `colors` still wins; a color set from anywhere else, as `load()` does for a
+theme file, replaces the colors of every class:
 
 ```python
 class Theme(yuio.theme.DefaultTheme):
@@ -216,9 +299,7 @@ class Theme(yuio.theme.DefaultTheme):
                 dark_magenta = magenta.match_luminosity(background.lighten(0.2))
             case _:
                 dark_magenta = magenta.match_luminosity(background)
-        theme._set_color_if_not_overridden(
-            "dark_magenta_bg", yuio.color.Color(back=dark_magenta)
-        )
+        theme.set_color("dark_magenta_bg", yuio.color.Color(back=dark_magenta))
         return theme
 ```
 
@@ -231,10 +312,11 @@ interactive (`yuio.io.interactive()`: stderr and stdin are one terminal, outside
 CI, no `--no-interactive`). Under `prog 2>log` or `prog <file` nothing is
 queried and every `for_term` gets `None`.
 
-`term/<name>` color paths (e.g. `term/bright_blue`, used above for progress-bar
-gradients) mirror the same 18 `TerminalPalette` field names and default to
-`Color.NONE`; `DefaultTheme` fills them in from the `palette` automatically, but
-only when the terminal both supports true color and a palette was reported.
+`DefaultTheme`'s `term_<name>` colors (e.g. `term_bright_blue`, which its
+progress-bar `GRADIENT` uses) mirror the same 18 `TerminalPalette` field names
+and set no color by default; `DefaultTheme.for_term` sets them from the
+`palette`, but only when the terminal both supports true color and a palette
+was reported.
 
 ## The `Color` / `ColorValue` API
 
@@ -251,7 +333,7 @@ parameter fragment inserted verbatim. `ColorValue.from_rgb(r, g, b, /)`,
 `Color` (frozen/slots): `fore`/`back: ColorValue | None`, plus
 `bold`/`dim`/`italic`/`underline`/`inverse`/`blink: bool | None`. `a | b`/`a |=
 b` overlay `b`'s non-`None` fields onto `a` (last-one-wins composition — this is
-how theme color-path combination works under the hood).
+how a theme stacks colors).
 
 ```python
 Color.fore_from_rgb(r: int, g: int, b: int, **kwargs) -> Color
@@ -267,14 +349,14 @@ flags, e.g. `Color.fore_from_hex("#A01E9C", bold=True)`.
 `Color.lerp(*colors: Color) -> Callable[[float], Color]` are `@staticmethod`,
 variadic, and build a `0..1` gradient interpolator (`lerp(0)` is `colors[0]`,
 `lerp(1)` is `colors[-1]`; raises `ValueError` on zero colors) — this is how
-progress-bar gradients render, one call per cell:
+progress-bar gradients render, one call per cell, from the `GRADIENT` the
+theme gives the open scope:
 
 ```python
-done_color = yuio.color.Color.lerp(
-    theme.get_color("task/progressbar/done/start"),
-    theme.get_color("task/progressbar/done/end"),
-)
-rc.set_color(done_color(i / (total_width - 1)))
+with rc.scope("task", "bar", "done"):
+    done_color = yuio.color.Color.lerp(*rc.get(yuio.theme.GRADIENT))
+    for i in range(done_width):
+        rc.write(done_symbol, color=done_color(i / (total_width - 1)))
 ```
 
 Both degrade to always returning `colors[0]` when inputs aren't true-RGB —

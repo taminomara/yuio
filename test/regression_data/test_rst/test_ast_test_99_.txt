@@ -5,5 +5,5 @@ Explicit ref: :role:`ref`. Broken: :role:`ref
 (Document
   (Paragraph
     'Explicit ref: '
-    NoWrapRegion(content=[HighlightedRegion(content=['ref'], color='role/unknown/role')])
+    NoWrapRegion(content=[HighlightedRegion(content=['ref'], color='code', role='role')])
     '. Broken: :role:`ref'))

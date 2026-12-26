@@ -5,6 +5,6 @@ Use `this` and `that`
 (Document
   (Paragraph
     'Use '
-    NoWrapRegion(content=[HighlightedRegion(content=['this'], color='role/literal')])
+    NoWrapRegion(content=[HighlightedRegion(content=['this'], color='', role='literal')])
     ' and '
-    NoWrapRegion(content=[HighlightedRegion(content=['that'], color='role/literal')])))
+    NoWrapRegion(content=[HighlightedRegion(content=['that'], color='', role='literal')])))

@@ -1,0 +1,247 @@
+#! /usr/bin/env python
+
+"""
+Time six drawing workloads and the import of `yuio.theme`.
+
+Each workload line reads `name | median | min | max`, the import lines read
+`import yuio.theme | median self time` and `import yuio.theme (gc off) | median
+self time`, the second with the cyclic garbage collector disabled before the import.
+
+"""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import io
+import pathlib
+import re
+import statistics
+import subprocess
+import sys
+import time
+
+import yuio.app
+import yuio.string
+import yuio.term
+import yuio.theme
+import yuio.widget
+
+import typing as _t
+
+_ROOT = pathlib.Path(__file__).resolve().parent.parent
+
+HL_SOURCE = (_ROOT / "yuio" / "hl.py").read_text(encoding="utf-8")
+MD_SOURCE = (
+    (_ROOT / "CONTRIBUTING.md").read_text(encoding="utf-8")
+    + "\n"
+    + (_ROOT / "README.md").read_text(encoding="utf-8")
+)
+
+
+@yuio.app.app
+def HELP_APP(
+    *,
+    name: str = "demo",
+    channel: str = "stable",
+    message: str = "",
+    jobs: int = 4,
+    retries: int = 3,
+    timeout: int = 60,
+    dry_run: bool = False,
+    force: bool = False,
+    quiet: bool = False,
+    source: pathlib.Path = pathlib.Path("."),
+    output: pathlib.Path = pathlib.Path("dist"),
+    cache: pathlib.Path = pathlib.Path(".cache"),
+):
+    """
+    Build the project and publish it to a release channel. Artifacts
+    go to `dist` unless another output directory is given.
+
+    - stable releases are signed;
+    - other channels are not.
+
+    """
+
+
+def make_term() -> yuio.term.InteractiveTerm:
+    return yuio.term.InteractiveTerm(
+        io.StringIO(),
+        io.StringIO(),
+        color_support=yuio.term.ColorSupport.ANSI_TRUE,
+        ostream_is_tty=True,
+        istream_is_tty=True,
+        is_same_device=True,
+        is_unicode=True,
+    )
+
+
+def ctx_for(
+    term: yuio.term.InteractiveTerm, theme: yuio.theme.Theme
+) -> yuio.string.ReprContext:
+    return yuio.string.ReprContext(term=term, theme=theme, width=100)
+
+
+def highlight(term: yuio.term.InteractiveTerm, theme: yuio.theme.Theme):
+    return ctx_for(term, theme).str(yuio.string.Hl(HL_SOURCE, syntax="python"))
+
+
+def markdown(term: yuio.term.InteractiveTerm, theme: yuio.theme.Theme):
+    return ctx_for(term, theme).str(yuio.string.Md(MD_SOURCE))
+
+
+def messages(term: yuio.term.InteractiveTerm, theme: yuio.theme.Theme):
+    ctx = ctx_for(term, theme)
+    msg = None
+    for _ in range(1000):
+        msg = yuio.string.colorize(
+            "Processing <c note>%s</c>: `%s` took %#r",
+            "item",
+            "--flag",
+            {"a": [1, 2, 3], "b": "x"},
+            ctx=ctx,
+        )
+    return msg
+
+
+def choice(term: yuio.term.InteractiveTerm, theme: yuio.theme.Theme):
+    rc = yuio.widget.RenderContext(term, theme)
+    rc._override_wh = (100, 30)
+    widget = yuio.widget.Choice(
+        [yuio.widget.Option(i, f"option {i}", comment="note") for i in range(60)]
+    )
+    # As `Widget.run` does.
+    with rc.scope("widget"):
+        for _ in range(100):
+            rc.prepare()
+            widget.layout(rc)
+            widget.draw(rc)
+            rc.render()
+    return term.ostream
+
+
+def tasks(term: yuio.term.InteractiveTerm, theme: yuio.theme.Theme):
+    rc = yuio.widget.RenderContext(term, theme)
+    rc._override_wh = (100, 30)
+    items = [yuio.widget.Task("Downloading %s", f"file-{i}") for i in range(5)]
+    for item in items:
+        item.status = yuio.widget.Task.Status.RUNNING
+        item.progress(3, 10)
+    layout = yuio.widget.VerticalLayout(*items)
+    for _ in range(300):
+        rc.prepare()
+        layout.layout(rc)
+        layout.draw(rc)
+        rc.render()
+    return term.ostream
+
+
+def help_screen(term: yuio.term.InteractiveTerm, theme: yuio.theme.Theme):
+    sink = io.StringIO()
+    with contextlib.redirect_stdout(sink), contextlib.redirect_stderr(sink):
+        for _ in range(20):
+            try:
+                HELP_APP.run(["--help"])
+            except SystemExit:
+                pass
+    # Only the first call's `sink` fills: `yuio.io` keeps the stdout it first saw.
+    return sink
+
+
+# A workload returns what it rendered, for `check_output`.
+Workload: _t.TypeAlias = _t.Callable[
+    [yuio.term.InteractiveTerm, yuio.theme.Theme], object
+]
+
+# Each workload with a text that only its correct rendering contains.
+WORKLOADS: list[tuple[str, Workload, str]] = [
+    ("highlight", highlight, HL_SOURCE.rstrip()),
+    ("markdown", markdown, "We use uv and poe to run tasks"),
+    ("messages", messages, "Processing item: --flag took {'a': [1, 2, 3], 'b': 'x'}"),
+    ("choice", choice, "option 59 [note]"),
+    ("tasks", tasks, "Downloading file-4 - 3/10"),
+    ("help_screen", help_screen, "Default: .cache."),
+]
+
+_ANSI_ESCAPE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+
+
+def check_output(name: str, workload: Workload, needle: str):
+    # `ReprContext.str` turns an exception into its message, so a broken
+    # workload would still run, only faster.
+    term = make_term()
+    rendered = workload(term, yuio.theme.DefaultTheme())
+    if isinstance(rendered, io.StringIO):
+        text = _ANSI_ESCAPE.sub("", rendered.getvalue())
+    else:
+        text = str(rendered)
+    if needle not in text:
+        raise RuntimeError(
+            f"{name} did not render, its output starts with:\n{text[:500]}"
+        )
+
+
+def time_workload(workload: Workload, repeat: int) -> list[float]:
+    samples = []
+    for _ in range(repeat):
+        term = make_term()
+        theme = yuio.theme.DefaultTheme()
+        start = time.perf_counter()
+        workload(term, theme)
+        samples.append((time.perf_counter() - start) * 1000)
+    return samples
+
+
+def time_import(repeat: int, code: str) -> list[float]:
+    samples = []
+    for _ in range(repeat):
+        result = subprocess.run(
+            [sys.executable, "-X", "importtime", "-c", code],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        # Lines read `import time: <self us> | <cumulative us> | <module>`.
+        for line in result.stderr.splitlines():
+            fields = line.split("|")
+            if len(fields) == 3 and fields[2].strip() == "yuio.theme":
+                self_us = fields[0].rsplit(":", 1)[1]
+                samples.append(int(self_us) / 1000)
+                break
+        else:
+            raise RuntimeError(f"no yuio.theme line in:\n{result.stderr}")
+    return samples
+
+
+def main():
+    # Not `yuio.app`: its IO setup would capture the real stdout before
+    # `help_screen` redirects it.
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--repeat", type=int, default=15, metavar="N")
+    args = parser.parse_args()
+    if args.repeat < 1:
+        parser.error("--repeat must be at least 1")
+
+    width = max(len(name) for name, _, _ in WORKLOADS)
+    for name, workload, needle in WORKLOADS:
+        check_output(name, workload, needle)
+        samples = time_workload(workload, args.repeat)
+        sys.stdout.write(
+            f"{name:<{width}} | {statistics.median(samples):8.2f} ms"
+            f" | {min(samples):8.2f} ms | {max(samples):8.2f} ms\n"
+        )
+        sys.stdout.flush()
+
+    # With the collector on, the self time also holds any collector pass
+    # that happens to run while the module is imported.
+    for label, code in [
+        ("import yuio.theme", "import yuio.theme"),
+        ("import yuio.theme (gc off)", "import gc; gc.disable(); import yuio.theme"),
+    ]:
+        samples = time_import(args.repeat, code)
+        sys.stdout.write(f"{label} | {statistics.median(samples):.3f} ms\n")
+
+
+if __name__ == "__main__":
+    main()

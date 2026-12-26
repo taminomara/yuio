@@ -104,6 +104,7 @@ from enum import Enum
 import yuio.color
 import yuio.hl
 import yuio.string
+import yuio.theme
 
 from typing import TYPE_CHECKING
 
@@ -186,6 +187,15 @@ class Formatter:
     """
     A formatter suitable for displaying RST/Markdown documents in the terminal.
 
+    It renders inside a ``doc`` scope, where each block opens a scope of its own
+    (``heading[level=…]``, ``paragraph``, ``list`` and ``item``, ``quote``,
+    ``admonition[kind=…]`` with ``title`` and ``body``, ``codeblock``, ``break``
+    and ``footnote``). A block's glyph is the :data:`yuio.theme.MARKER` slot
+    of its scope, or the label of a footnote or a numbered item, and is drawn
+    in the color of ``marker`` inside that scope. A thematic break's glyph is
+    the :data:`yuio.theme.BREAK` slot of ``break``, drawn in the color of
+    ``break``.
+
     :param ctx:
         a :class:`~yuio.string.ReprContext` that's used to colorize or wrap
         rendered document.
@@ -206,7 +216,6 @@ class Formatter:
         self._out: list[yuio.string.ColorizedString]
         self._indent: yuio.string.ColorizedString
         self._continuation_indent: yuio.string.ColorizedString
-        self._colors: list[yuio.color.Color]
 
     @property
     def ctx(self):
@@ -233,40 +242,24 @@ class Formatter:
         self._out = []
         self._indent = yuio.string.ColorizedString()
         self._continuation_indent = yuio.string.ColorizedString()
-        self._colors = []
 
-        self._format(node)
+        with self.ctx.scope("doc"):
+            self._format(node)
 
         return self._out
 
     @contextlib.contextmanager
-    def _with_color(self, color: yuio.color.Color | str | None):
-        color = self.ctx.to_color(color)
-        if self._colors:
-            color = self._colors[-1] | color
-        self._colors.append(color)
-        try:
-            yield
-        finally:
-            self._colors.pop()
-
-    def _text_color(self) -> yuio.color.Color:
-        if self._colors:
-            return self._colors[-1]
-        else:
-            return yuio.color.Color.NONE
-
-    @contextlib.contextmanager
     def _with_indent(
         self,
-        color: yuio.color.Color | str | None,
+        leaf: str | None,
         s: yuio.string.AnyString,
         /,
         *,
         continue_with_spaces: bool = True,
     ):
-        color = self.ctx.to_color(color)
-        indent = yuio.string.ColorizedString(color)
+        indent = yuio.string.ColorizedString(
+            yuio.color.Color.NONE if leaf is None else self.ctx.get_color(leaf)
+        )
         indent += s
 
         old_indent = self._indent
@@ -299,7 +292,7 @@ class Formatter:
         getattr(self, f"_format_{node.__class__.__name__.lstrip('_')}")(node)
 
     def _format_Raw(self, node: Raw, /):
-        for line in node.raw.with_base_color(self._text_color()).wrap(
+        for line in node.raw.with_base_color(self.ctx.get(yuio.theme.COLOR)).wrap(
             self.width,
             indent=self._indent,
             continuation_indent=self._continuation_indent,
@@ -308,7 +301,7 @@ class Formatter:
             self._line(line)
 
     def _format_Text(self, node: Text, /):
-        text = self._format_inline(node.items, default_color=self._text_color())
+        text = self._format_inline(node.items)
         for line in text.wrap(
             self.width,
             indent=self._indent,
@@ -332,24 +325,22 @@ class Formatter:
         self._format_Container(node, allow_empty=True)
 
     def _format_ThematicBreak(self, _: ThematicBreak):
-        decoration = self.ctx.get_msg_decoration("thematic_break")
-        color = self.ctx.get_color("msg/decoration:thematic_break")
-        self._line(self._indent + color + decoration)
+        scope = self.ctx.scope("break")
+        color = scope.get(yuio.theme.COLOR)
+        self._line(self._indent + color + scope.get(yuio.theme.BREAK))
 
     def _format_Heading(self, node: Heading, /):
         if not self._allow_headings:
-            with self._with_color("msg/text:paragraph"):
+            with self.ctx.scope("paragraph"):
                 self._format_Text(node)
             return
 
         if not self._is_first_line:
             self._line(self._indent)
 
-        level = node.level
-        decoration = self.ctx.get_msg_decoration(f"heading/{level}")
         with (
-            self._with_indent(f"msg/decoration:heading/{level}", decoration),
-            self._with_color(f"msg/text:heading/{level}"),
+            self.ctx.scope("heading", level=node.level),
+            self._with_indent("marker", self.ctx.get(yuio.theme.MARKER)),
         ):
             self._format_Text(node)
 
@@ -357,10 +348,15 @@ class Formatter:
         self._is_first_line = True
 
     def _format_Paragraph(self, node: Paragraph, /):
-        with self._with_color("msg/text:paragraph"):
+        with self.ctx.scope("paragraph"):
             self._format_Text(node)
 
-    def _format_ListItem(
+    def _format_ListItem(self, node: ListItem, /):
+        # Reached only for an item outside a list; `_format_List` calls `_format_item`.
+        with self.ctx.scope("list"):
+            self._format_item(node)
+
+    def _format_item(
         self,
         node: ListItem,
         /,
@@ -368,73 +364,69 @@ class Formatter:
         marker: str | None = None,
         max_marker_width: int = 0,
     ):
-        decoration = self.ctx.get_msg_decoration("list")
-        if marker:
-            max_marker_width = max(max_marker_width, yuio.string.line_width(decoration))
-            decoration = f"{marker:<{max_marker_width}}"
         if not node.items:
             node.items = [Paragraph(items=[])]
-        with (
-            self._with_indent("msg/decoration:list", decoration),
-            self._with_color("msg/text:list"),
-        ):
-            self._format_Container(node)
+        with self.ctx.scope("item"):
+            decoration = self.ctx.get(yuio.theme.MARKER)
+            if marker:
+                max_marker_width = max(
+                    max_marker_width, yuio.string.line_width(decoration)
+                )
+                decoration = f"{marker:<{max_marker_width}}"
+            with self._with_indent("marker", decoration):
+                self._format_Container(node)
 
     def _format_Quote(self, node: Quote, /):
-        decoration = self.ctx.get_msg_decoration("quote")
         with (
+            self.ctx.scope("quote"),
             self._with_indent(
-                "msg/decoration:quote", decoration, continue_with_spaces=False
+                "marker",
+                self.ctx.get(yuio.theme.MARKER),
+                continue_with_spaces=False,
             ),
-            self._with_color("msg/text:quote"),
         ):
             self._format_Container(node)
 
     def _format_Admonition(self, node: Admonition, /):
-        if node.title:
-            decoration = self.ctx.get_msg_decoration("admonition/title")
-            with self._with_indent(
-                f"msg/decoration:admonition/title/{node.type}",
-                decoration,
-                continue_with_spaces=False,
-            ):
-                title = self._format_inline(
-                    node.title,
-                    default_color=self.ctx.get_color(
-                        f"msg/text:admonition/title/{node.type}"
+        with self.ctx.scope("admonition", kind=node.type):
+            if node.title:
+                with (
+                    self.ctx.scope("title"),
+                    self._with_indent(
+                        "marker",
+                        self.ctx.get(yuio.theme.MARKER),
+                        continue_with_spaces=False,
                     ),
-                )
-                for line in title.wrap(
-                    self.width,
-                    indent=self._indent,
-                    continuation_indent=self._continuation_indent,
-                    preserve_newlines=False,
-                    break_long_nowrap_words=True,
                 ):
-                    self._line(line)
-        if node.items:
-            decoration = self.ctx.get_msg_decoration("admonition/body")
-            with (
-                self._with_indent(
-                    f"msg/decoration:admonition/body/{node.type}",
-                    decoration,
-                    continue_with_spaces=False,
-                ),
-                self._with_color(f"msg/text:admonition/body/{node.type}"),
-            ):
-                self._format_Container(node)
+                    title = self._format_inline(node.title)
+                    for line in title.wrap(
+                        self.width,
+                        indent=self._indent,
+                        continuation_indent=self._continuation_indent,
+                        preserve_newlines=False,
+                        break_long_nowrap_words=True,
+                    ):
+                        self._line(line)
+            if node.items:
+                with (
+                    self.ctx.scope("body"),
+                    self._with_indent(
+                        "marker",
+                        self.ctx.get(yuio.theme.MARKER),
+                        continue_with_spaces=False,
+                    ),
+                ):
+                    self._format_Container(node)
 
     def _format_Footnote(self, node: Footnote, /):
-        if yuio.string.line_width(node.marker) > 2:
-            indent = "    "
-            self._line(self._indent + self.ctx.get_color("role/footnote") + node.marker)
-        else:
-            indent = f"{node.marker!s:4}"
-        with (
-            self._with_indent("msg/decoration:footnote", indent),
-            self._with_color("msg/text:footnote"),
-        ):
-            self._format_Container(node)
+        with self.ctx.scope("footnote"):
+            if yuio.string.line_width(node.marker) > 2:
+                indent = "    "
+                self._line(self._indent + self.ctx.get_color("marker") + node.marker)
+            else:
+                indent = f"{node.marker!s:4}"
+            with self._with_indent("marker", indent):
+                self._format_Container(node)
 
     def _format_FootnoteContainer(self, node: FootnoteContainer, /):
         if not node.items:
@@ -453,21 +445,17 @@ class Formatter:
             return
 
         highlighter, syntax_name = yuio.hl.get_highlighter(node.syntax)
-        s = highlighter.highlight(
-            "\n".join(node.lines),
-            theme=self.ctx.theme,
-            syntax=syntax_name,
-            default_color=self._text_color(),
-        )
-
-        decoration = self.ctx.get_msg_decoration("code")
-        with self._with_indent("msg/decoration:code", decoration):
-            self._line(
-                s.indent(
-                    indent=self._indent,
-                    continuation_indent=self._continuation_indent,
-                )
+        with self.ctx.scope("codeblock"):
+            s = highlighter.highlight(
+                "\n".join(node.lines), self.ctx, syntax=syntax_name
             )
+            with self._with_indent("marker", self.ctx.get(yuio.theme.MARKER)):
+                self._line(
+                    s.indent(
+                        indent=self._indent,
+                        continuation_indent=self._continuation_indent,
+                    )
+                )
 
     def _format_List(self, node: List, /):
         if not node.items:
@@ -506,12 +494,13 @@ class Formatter:
             for item in node.items
         ):
             separate_paragraphs = False
-        for item, marker in zip(node.items, formatted_markers):
-            if not self._is_first_line and separate_paragraphs:
-                self._line(self._indent)
-            self._format_ListItem(
-                item, marker=marker, max_marker_width=max_marker_width
-            )
+        with self.ctx.scope("list"):
+            for item, marker in zip(node.items, formatted_markers):
+                if not self._is_first_line and separate_paragraphs:
+                    self._line(self._indent)
+                self._format_item(
+                    item, marker=marker, max_marker_width=max_marker_width
+                )
 
     def _format_NoHeadings(self, node: NoHeadings, /):
         prev_allow_headings = self._allow_headings
@@ -521,66 +510,70 @@ class Formatter:
         finally:
             self._allow_headings = prev_allow_headings
 
-    def _format_inline(
-        self,
-        items: _t.Sequence[str | TextRegion],
-        /,
-        *,
-        default_color: yuio.color.Color,
-    ):
+    def _format_inline(self, items: _t.Sequence[str | TextRegion], /):
         s = yuio.string.ColorizedString()
+        color = self.ctx.get(yuio.theme.COLOR)
 
         for item in items:
             if isinstance(item, str):
-                s.append_color(default_color)
+                s.append_color(color)
                 s.append_str(item)
             else:
                 s += getattr(
                     self, f"_format_inline_{item.__class__.__name__.lstrip('_')}"
-                )(item, default_color=default_color)
+                )(item)
 
         return s
 
-    def _format_inline_TextRegion(
-        self, node: TextRegion, /, *, default_color: yuio.color.Color
-    ):
-        return self._format_inline(node.content, default_color=default_color)
+    def _format_inline_TextRegion(self, node: TextRegion, /):
+        return self._format_inline(node.content)
 
-    def _format_inline_HighlightedRegion(
-        self, node: HighlightedRegion, /, *, default_color: yuio.color.Color
-    ):
-        if node.color:
-            default_color |= self.ctx.get_color(node.color)
-        return self._format_inline(node.content, default_color=default_color)
+    def _format_inline_HighlightedRegion(self, node: HighlightedRegion, /):
+        role = (
+            contextlib.nullcontext()
+            if node.role is None
+            else self.ctx.scope("role", name=node.role)
+        )
 
-    def _format_inline_NoWrapRegion(
-        self, node: NoWrapRegion, /, *, default_color: yuio.color.Color
-    ):
+        s = yuio.string.ColorizedString()
+        with role:
+            for item in node.content:
+                if isinstance(item, DecorationRegion):
+                    # Read on the role, drawn in the color of the region's leaf.
+                    s.append_color(
+                        self.ctx.get_color(node.color)
+                        if node.color
+                        else self.ctx.get(yuio.theme.COLOR)
+                    )
+                    s.append_str(self.ctx.get(item.slot))
+                else:
+                    with self.ctx._color_scope(node.color):
+                        s += self._format_inline((item,))
+        return s
+
+    def _format_inline_NoWrapRegion(self, node: NoWrapRegion, /):
         s = yuio.string.ColorizedString()
         s.start_no_wrap()
-        s += self._format_inline(node.content, default_color=default_color)
+        s += self._format_inline(node.content)
         s.end_no_wrap()
         return s
 
-    def _format_inline_LinkRegion(
-        self, node: LinkRegion, /, *, default_color: yuio.color.Color
-    ):
+    def _format_inline_LinkRegion(self, node: LinkRegion, /):
         s = yuio.string.ColorizedString()
-        if node.url:
-            s.start_link(node.url)
-        s += self._format_inline(node.content, default_color=default_color)
-        if node.url:
-            if not self.ctx.term.supports_colors:
-                s.append_color(default_color)
-                s.append_str(f" [{node.url}]")
-            s.end_link()
+        with self.ctx.scope("link"):
+            if node.url:
+                s.start_link(node.url)
+            s += self._format_inline(node.content)
+            if node.url:
+                if not self.ctx.term.supports_colors:
+                    s.append_color(self.ctx.get(yuio.theme.COLOR))
+                    s.append_str(f" [{node.url}]")
+                s.end_link()
         return s
 
-    def _format_inline_DecorationRegion(
-        self, node: DecorationRegion, /, *, default_color: yuio.color.Color
-    ):
+    def _format_inline_DecorationRegion(self, node: DecorationRegion, /):
         return yuio.string.ColorizedString(
-            default_color, self.ctx.get_msg_decoration(node.decoration_path)
+            self.ctx.get(yuio.theme.COLOR), self.ctx.get(node.slot)
         )
 
 
@@ -673,31 +666,56 @@ class HighlightedRegion(TextRegion):
 
     color: str
     """
-    Color path to be applied to the region's contents.
+    Names of scopes, separated by spaces, that the region's contents render in.
+    An empty string adds none.
 
     """
 
-    def __init__(self, *args: str | TextRegion, color: str):
+    role: str | None
+    """
+    Name of a document role. If set, the region's contents render
+    inside ``role[name=…]``, outside the scopes named in :attr:`color`.
+
+    """
+
+    def __init__(
+        self, *args: str | TextRegion, color: str = "", role: str | None = None
+    ):
         self.content = list(args)
         self.color = color
+        self.role = role
+
+    def __repr__(self) -> str:
+        s = f"HighlightedRegion(content={self.content!r}, color={self.color!r}"
+        if self.role is not None:
+            s += f", role={self.role!r}"
+        return s + ")"
 
 
 @dataclass(kw_only=True, slots=True)
 class DecorationRegion(TextRegion):
     """
-    Inserts a single decoration from current theme.
+    Inserts the value of a text slot from the current theme.
+
+    Put it directly inside the :class:`HighlightedRegion` whose role sets the slot,
+    as ``role[name=menuselection]`` sets :data:`yuio.theme.SEPARATOR`. With another
+    region between them, the slot can be read on an inner scope that doesn't
+    set it, and nothing is drawn.
 
     """
 
-    decoration_path: str
+    slot: yuio.theme.TextSlot
     """
-    Decoration path.
+    Slot to read, such as :data:`yuio.theme.SEPARATOR`.
 
     """
 
-    def __init__(self, decoration_path: str):
+    def __init__(self, slot: yuio.theme.TextSlot):
         self.content = []
-        self.decoration_path = decoration_path
+        self.slot = slot
+
+    def __repr__(self) -> str:
+        return f"DecorationRegion(content={self.content!r}, slot={self.slot!r})"
 
 
 @dataclass(kw_only=True, slots=True)
@@ -1208,9 +1226,8 @@ def _process_role(text: str, role: str) -> TextRegion:
         return _KNOWN_ROLES[role](role, text)
     else:
         # Assume generic reference role by default.
-        role = role.replace(":", "/")
         return NoWrapRegion(
-            HighlightedRegion(_process_ref(text), color=f"role/unknown/{role}")
+            HighlightedRegion(_process_ref(text), color="code", role=role)
         )
 
 
@@ -1270,7 +1287,7 @@ def _process_ref(
     ]
 )
 def _process_simple_role(name: str, text: str):
-    return NoWrapRegion(HighlightedRegion(text, color=f"role/{name}"))
+    return NoWrapRegion(HighlightedRegion(text, role=name))
 
 
 @_role(
@@ -1290,7 +1307,7 @@ def _process_simple_role(name: str, text: str):
     ]
 )
 def _process_ref_role(name: str, text: str):
-    return NoWrapRegion(HighlightedRegion(_process_ref(text), color=f"role/{name}"))
+    return NoWrapRegion(HighlightedRegion(_process_ref(text), role=name))
 
 
 @_role(
@@ -1303,11 +1320,8 @@ def _process_ref_role(name: str, text: str):
     ]
 )
 def _process_cli_cfg_role(name: str, text: str):
-    name = name.replace(":", "/")
     return NoWrapRegion(
-        HighlightedRegion(
-            _process_ref(text, _parse_cfg_path, ".".join), color=f"role/{name}"
-        )
+        HighlightedRegion(_process_ref(text, _parse_cfg_path, ".".join), role=name)
     )
 
 
@@ -1321,11 +1335,10 @@ def _process_cli_cfg_role(name: str, text: str):
     ]
 )
 def _process_cli_cmd_role(name: str, text: str):
-    name = name.replace(":", "/")
     return NoWrapRegion(
         HighlightedRegion(
             _process_ref(text, _parse_cmd_path, " ".join, refspecific_marker=". "),
-            color=f"role/{name}",
+            role=name,
         )
     )
 
@@ -1336,16 +1349,16 @@ def _process_gui_label_role(name: str, text: str):
 
     res = NoWrapRegion()
     if start := spans.pop(0):
-        res.content.append(HighlightedRegion(start, color=f"role/{name}"))
+        res.content.append(HighlightedRegion(start, role=name))
 
     for span in spans:
         span = span.replace("&&", "&")
         if span[0]:
             res.content.append(
-                HighlightedRegion(span[0], color=f"role/{name}/accelerator")
+                HighlightedRegion(span[0], color="accelerator", role=name)
             )
         if span[1:]:
-            res.content.append(HighlightedRegion(span[1:], color=f"role/{name}"))
+            res.content.append(HighlightedRegion(span[1:], role=name))
 
     return res
 
@@ -1372,12 +1385,13 @@ def _process_menuselection_role(name: str, text: str):
             if part == "-->":
                 res.content.append(
                     HighlightedRegion(
-                        DecorationRegion("menuselection_separator"),
-                        color=f"role/{name}/separator",
+                        DecorationRegion(yuio.theme.SEPARATOR), color="sep", role=name
                     )
                 )
             elif part:
-                res.content.append(HighlightedRegion(part, color=region.color))
+                res.content.append(
+                    HighlightedRegion(part, color=region.color, role=region.role)
+                )
     return res
 
 
@@ -1399,11 +1413,9 @@ def _process_samp_role(name: str, text: str):
             if len(stack) == 3 and stack[1] == "{" and len(stack[2]) > 0:
                 # emphasized word found
                 if stack[0]:
-                    res.content.append(
-                        HighlightedRegion(stack[0], color=f"role/{name}")
-                    )
+                    res.content.append(HighlightedRegion(stack[0], role=name))
                 res.content.append(
-                    HighlightedRegion(f"{{{stack[2]}}}", color=f"role/{name}/variable")
+                    HighlightedRegion(f"{{{stack[2]}}}", color="variable", role=name)
                 )
                 stack = [""]
             else:
@@ -1419,7 +1431,7 @@ def _process_samp_role(name: str, text: str):
 
     if "".join(stack):
         # remaining is treated as Text
-        res.content.append(HighlightedRegion("".join(stack), color=f"role/{name}"))
+        res.content.append(HighlightedRegion("".join(stack), role=name))
 
     return res
 

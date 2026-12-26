@@ -6,5 +6,5 @@ foo
 
 (Document
   (Paragraph
-    NoWrapRegion(content=[HighlightedRegion(content=['aa'], color='role/code')])
+    NoWrapRegion(content=[HighlightedRegion(content=['aa'], color='', role='code')])
     '\nfoo'))

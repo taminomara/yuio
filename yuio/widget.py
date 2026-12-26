@@ -43,6 +43,15 @@ to print characters on screen and manipulate screen cursor.
 
 .. autoclass:: RenderContext
    :members:
+   :exclude-members: cache_key
+
+   .. automethod:: scope
+
+   .. automethod:: get_color
+
+   .. automethod:: get
+
+   .. autoproperty:: cache_key
 
 
 Stacking widgets together
@@ -107,6 +116,8 @@ Pre-defined widgets
 
 .. autoclass:: Text
 
+.. autoclass:: InScope
+
 .. autoclass:: Input
 
 .. autoclass:: SecretInput
@@ -154,6 +165,7 @@ import yuio.complete
 import yuio.desc
 import yuio.string
 import yuio.term
+import yuio.theme
 from yuio.color import Color as _Color
 from yuio.string import ColorizedString as _ColorizedString
 from yuio.string import Esc as _Esc
@@ -180,6 +192,7 @@ __all__ = [
     "Empty",
     "Grid",
     "HelpMsg",
+    "InScope",
     "Input",
     "InputWithCompletion",
     "Key",
@@ -467,7 +480,7 @@ class KeyboardEvent:
 
 
 @_t.final
-class RenderContext:
+class RenderContext(yuio.theme._StyleContext):
     """
     A canvas onto which widgets render themselves.
 
@@ -489,6 +502,8 @@ class RenderContext:
     _override_wh: tuple[int, int] | None = None
 
     def __init__(self, term: _Term, theme: _Theme, /):
+        super().__init__(theme, term.is_unicode)
+
         self._term: _Term = term
         self._theme: _Theme = theme
 
@@ -536,7 +551,6 @@ class RenderContext:
         self._frame_h: int = 0
         self._frame_cursor_x: int = 0  # relative to _frame_x
         self._frame_cursor_y: int = 0  # relative to _frame_y
-        self._frame_cursor_color: str = ""
 
         # Canvas
         self._width: int = 0
@@ -598,6 +612,19 @@ class RenderContext:
 
         return self._spinner_state
 
+    @property
+    def cache_key(self) -> _t.Hashable:
+        """
+        A key that differs when the open scopes, the width, the height
+        or the terminal's Unicode support differ.
+
+        Keep it beside text rendered in this context, and render the text again
+        when the key differs. Keys are compared for equality only.
+
+        """
+
+        return super().cache_key, self.width, self.height
+
     @contextlib.contextmanager
     def frame(
         self,
@@ -617,8 +644,8 @@ class RenderContext:
         The idea is that, if you want to draw a widget at specific coordinates,
         you make a frame and draw the widget inside said frame.
 
-        When new frame is created, cursor's position and color are reset.
-        When frame is dropped, they are restored.
+        When new frame is created, cursor's position is reset.
+        When frame is dropped, it is restored.
         Therefore, drawing widgets in a frame will not affect current drawing state.
 
         ..
@@ -696,8 +723,7 @@ class RenderContext:
 
                 def draw(self, rc: RenderContext):
                     # Print a small heading.
-                    rc.set_color_path("bold")
-                    rc.write("Small heading")
+                    rc.write("Small heading", color="bold")
 
                     # And draw our nested widget, controlling its position
                     # via a frame.
@@ -712,7 +738,6 @@ class RenderContext:
         prev_frame_h = self._frame_h
         prev_frame_cursor_x = self._frame_cursor_x
         prev_frame_cursor_y = self._frame_cursor_y
-        prev_frame_cursor_color = self._frame_cursor_color
 
         self._frame_x += x
         self._frame_y += y
@@ -731,7 +756,6 @@ class RenderContext:
 
         self._frame_cursor_x = 0
         self._frame_cursor_y = 0
-        self._frame_cursor_color = self._none_color
 
         try:
             yield
@@ -742,7 +766,6 @@ class RenderContext:
             self._frame_h = prev_frame_h
             self._frame_cursor_x = prev_frame_cursor_x
             self._frame_cursor_y = prev_frame_cursor_y
-            self._frame_cursor_color = prev_frame_cursor_color
 
     @property
     def width(self) -> int:
@@ -821,44 +844,24 @@ class RenderContext:
         self._final_x = x + self._frame_x
         self._final_y = y + self._frame_y
 
-    def set_color_path(self, path: str, /):
+    def write(
+        self,
+        text: yuio.string.AnyString,
+        /,
+        *,
+        color: str | _Color | None = None,
+        max_width: int | None = None,
+    ):
         """
-        Set current color by fetching it from the theme by path.
+        Write string at the current position. Move cursor while printing.
 
-        """
+        Text is laid over the color of the place it is written to,
+        so a colorized string keeps its colors over it. `color` names that place:
 
-        self._frame_cursor_color = self._theme.get_color(path).as_code(
-            self._term.color_support
-        )
-
-    def set_color(self, color: _Color, /):
-        """
-        Set current color.
-
-        """
-
-        self._frame_cursor_color = color.as_code(self._term.color_support)
-
-    def reset_color(self):
-        """
-        Set current color to the default color of the terminal.
-
-        """
-
-        self._frame_cursor_color = self._none_color
-
-    def get_msg_decoration(self, name: str, /) -> str:
-        """
-        Get message decoration by name.
-
-        """
-
-        return self.theme.get_msg_decoration(name, is_unicode=self.term.is_unicode)
-
-    def write(self, text: yuio.string.AnyString, /, *, max_width: int | None = None):
-        """
-        Write string at the current position using the current color.
-        Move cursor while printing.
+        - names separated by spaces: the color of a scope with these names,
+          each directly inside the one before, inside the open scope;
+        - a :class:`~yuio.color.Color`: laid over the open scope's color;
+        - :data:`None`: the open scope's color.
 
         While the displayed text will not be clipped at frame's borders,
         its width can be limited by passing `max_width`. Note that
@@ -910,6 +913,10 @@ class RenderContext:
         if not isinstance(text, _ColorizedString):
             text = _ColorizedString(text, _isolate_colors=False)
 
+        cs = self._term.color_support
+        place = self.get(yuio.theme.COLOR) if color is None else self.get_color(color)
+        code = place.as_code(cs)
+
         x = self._frame_x + self._frame_cursor_x
         y = self._frame_y + self._frame_cursor_y
 
@@ -921,9 +928,6 @@ class RenderContext:
             self._frame_cursor_x = self._frame_cursor_x + text.width
 
         if not 0 <= y < self._height:
-            for s in text:
-                if isinstance(s, _Color):
-                    self._frame_cursor_color = s.as_code(self._term.color_support)
             return
 
         ll = self._lines[y]
@@ -934,7 +938,7 @@ class RenderContext:
 
         for s in text:
             if isinstance(s, _Color):
-                self._frame_cursor_color = s.as_code(self._term.color_support)
+                code = (place | s).as_code(cs)
                 continue
             elif s in (yuio.string.NO_WRAP_START, yuio.string.NO_WRAP_END):
                 continue
@@ -969,7 +973,7 @@ class RenderContext:
 
                 l = slice_end - slice_begin
                 ll[x : x + l] = s[slice_begin:slice_end]
-                cc[x : x + l] = [self._frame_cursor_color] * l
+                cc[x : x + l] = [code] * l
                 uu[x : x + l] = [url] * l
                 x += l
                 continue
@@ -994,7 +998,7 @@ class RenderContext:
                 elif x + cw > max_x:
                     # This character was split in half by the terminal border.
                     ll[x:max_x] = " " * (max_x - x)
-                    cc[x:max_x] = [self._frame_cursor_color] * (max_x - x)
+                    cc[x:max_x] = [code] * (max_x - x)
                     uu[x:max_x] = [url] * (max_x - x)
                     x += cw
                     break
@@ -1007,14 +1011,14 @@ class RenderContext:
                     continue
 
                 ll[x] = c
-                cc[x] = self._frame_cursor_color
+                cc[x] = code
                 uu[x] = url
 
                 x += 1
                 cw -= 1
                 if cw:
                     ll[x : x + cw] = [""] * cw
-                    cc[x : x + cw] = [self._frame_cursor_color] * cw
+                    cc[x : x + cw] = [code] * cw
                     uu[x : x + cw] = [url] * cw
                     x += cw
 
@@ -1023,12 +1027,13 @@ class RenderContext:
         lines: _t.Iterable[yuio.string.AnyString],
         /,
         *,
+        color: str | _Color | None = None,
         max_width: int | None = None,
     ):
         """
         Write multiple lines.
 
-        Each line is printed using :meth:`~RenderContext.write`,
+        Each line is printed using :meth:`~RenderContext.write` with the given `color`,
         so newline characters and tabs within each line are replaced with spaces.
         Use :meth:`yuio.string.ColorizedString.wrap` to properly handle them.
 
@@ -1072,7 +1077,7 @@ class RenderContext:
                 self._frame_cursor_x = x
                 self._frame_cursor_y += 1
 
-            self.write(line, max_width=max_width)
+            self.write(line, color=color, max_width=max_width)
 
     def bell(self):
         """
@@ -1115,7 +1120,7 @@ class RenderContext:
 
         if width is yuio.MISSING:
             width = self._frame_w
-        return yuio.string.ReprContext(
+        ctx = yuio.string.ReprContext(
             term=self._term,
             theme=self._theme,
             multiline=multiline,
@@ -1123,6 +1128,8 @@ class RenderContext:
             max_depth=max_depth,
             width=width,
         )
+        ctx._scope = self._scope
+        return ctx
 
     @functools.cached_property
     def _update_rate_us(self) -> int:
@@ -1180,7 +1187,6 @@ class RenderContext:
         self._frame_h = height
         self._frame_cursor_x = 0
         self._frame_cursor_y = 0
-        self._frame_cursor_color = self._none_color
 
         # Canvas
         self._width = width
@@ -1220,9 +1226,7 @@ class RenderContext:
         self,
     ) -> tuple[list[list[str]], list[list[str]], list[list[str]]]:
         lines = [l[:] for l in [[" "] * self._width] * self._height]
-        colors = [
-            c[:] for c in [[self._frame_cursor_color] * self._width] * self._height
-        ]
+        colors = [c[:] for c in [[self._none_color] * self._width] * self._height]
         urls = [l[:] for l in [[""] * self._width] * self._height]
         return lines, colors, urls
 
@@ -1511,53 +1515,56 @@ class Widget(abc.ABC, _t.Generic[T_co]):
             events = _event_stream(term.ostream, term.istream)
 
             try:
-                while True:
-                    rc.prepare(alternative_buffer=self.__in_help_menu)
+                with rc.scope("widget"):
+                    while True:
+                        rc.prepare(alternative_buffer=self.__in_help_menu)
 
-                    height = rc.height
-                    if self.__in_help_menu:
-                        min_h, max_h = self.__help_menu_layout(rc)
-                        inline_help_height = 0
-                    else:
-                        with rc.frame(0, 0):
-                            inline_help_height = self.__help_menu_layout_inline(rc)[0]
-                        if height > inline_help_height:
-                            height -= inline_help_height
-                        with rc.frame(0, 0, height=height):
-                            min_h, max_h = self.layout(rc)
-                        max_h = max(min_h, min(max_h, height))
-                    rc.set_final_pos(0, max_h + inline_help_height)
-                    if self.__in_help_menu:
-                        self.__help_menu_draw(rc)
-                    else:
-                        with rc.frame(0, 0, height=max_h):
-                            self.draw(rc)
-                        if max_h < rc.height:
-                            with rc.frame(0, max_h, height=rc.height - max_h):
-                                self.__help_menu_draw_inline(rc)
+                        height = rc.height
+                        if self.__in_help_menu:
+                            min_h, max_h = self.__help_menu_layout(rc)
+                            inline_help_height = 0
+                        else:
+                            with rc.frame(0, 0):
+                                inline_help_height, _ = self.__help_menu_layout_inline(
+                                    rc
+                                )
+                            if height > inline_help_height:
+                                height -= inline_help_height
+                            with rc.frame(0, 0, height=height):
+                                min_h, max_h = self.layout(rc)
+                            max_h = max(min_h, min(max_h, height))
+                        rc.set_final_pos(0, max_h + inline_help_height)
+                        if self.__in_help_menu:
+                            self.__help_menu_draw(rc)
+                        else:
+                            with rc.frame(0, 0, height=max_h):
+                                self.draw(rc)
+                            if max_h < rc.height:
+                                with rc.frame(0, max_h, height=rc.height - max_h):
+                                    self.__help_menu_draw_inline(rc)
 
-                    if self.__bell:
-                        rc.bell()
-                        self.__bell = False
-                    rc.render()
+                        if self.__bell:
+                            rc.bell()
+                            self.__bell = False
+                        rc.render()
 
-                    try:
-                        event = next(events)
-                    except StopIteration:
-                        assert False, "_event_stream supposed to be infinite"
+                        try:
+                            event = next(events)
+                        except StopIteration:
+                            assert False, "_event_stream supposed to be infinite"
 
-                    if event == KeyboardEvent("c", ctrl=True):
-                        raise KeyboardInterrupt()
-                    elif event == KeyboardEvent("l", ctrl=True):
-                        rc.clear_screen()
-                    elif event == KeyboardEvent(Key.F1) and not self.__in_help_menu:
-                        self.__in_help_menu = True
-                        self.__help_menu_line = 0
-                        self.__last_help_data = None
-                    elif self.__in_help_menu:
-                        self.__help_menu_event(event)
-                    elif result := self.event(event):
-                        return result.value
+                        if event == KeyboardEvent("c", ctrl=True):
+                            raise KeyboardInterrupt()
+                        elif event == KeyboardEvent("l", ctrl=True):
+                            rc.clear_screen()
+                        elif event == KeyboardEvent(Key.F1) and not self.__in_help_menu:
+                            self.__in_help_menu = True
+                            self.__help_menu_line = 0
+                            self.__last_help_data = None
+                        elif self.__in_help_menu:
+                            self.__help_menu_event(event)
+                        elif result := self.event(event):
+                            return result.value
             finally:
                 rc.finalize()
 
@@ -1616,6 +1623,7 @@ class Widget(abc.ABC, _t.Generic[T_co]):
 
         return WidgetHelp(inline_help, groups)
 
+    __help_key: _t.Hashable = None
     __last_help_data: WidgetHelp | None = None
     __prepared_inline_help: list[tuple[list[str], HelpMsg, HelpMsg, int]]
     __prepared_groups: dict[str, list[tuple[list[str], HelpMsg, HelpMsg, int]]]
@@ -1645,6 +1653,7 @@ class Widget(abc.ABC, _t.Generic[T_co]):
             list[str],  # Keys
             _ColorizedString,  # Title
             int,  # Keys width
+            str,  # Scope of the title
         ]
     ]
 
@@ -1675,9 +1684,7 @@ class Widget(abc.ABC, _t.Generic[T_co]):
             self.__help_menu_line -= self.__height
         elif not self.__help_menu_search and e == KeyboardEvent("/"):
             self.__help_menu_search = True
-            self.__help_menu_search_widget = Input(
-                decoration_path="menu/input/decoration_search"
-            )
+            self.__help_menu_search_widget = Input()
         elif self.__help_menu_search:
             if e == KeyboardEvent(Key.ESCAPE) or (
                 e == KeyboardEvent(Key.BACKSPACE)
@@ -1690,43 +1697,54 @@ class Widget(abc.ABC, _t.Generic[T_co]):
             else:
                 self.__help_menu_search_widget.event(e)
                 self.__last_help_data = None
-        self.__help_menu_line = min(
-            max(-self.__menu_content_height + self.__height, self.__help_menu_line), 0
-        )
 
     def __clear_layout_cache(self, rc: RenderContext, /) -> bool:
-        if self.__width == rc.width and self.__last_help_data == self.help_data:
+        key = rc.cache_key
+        if self.__help_key == key and self.__last_help_data == self.help_data:
             return False
 
         if self.__width != rc.width:
             self.__help_menu_line = 0
 
+        self.__help_key = key
         self.__width = rc.width
-        self.__height = rc.height
+        self.__last_help_data = self.help_data
 
-        if self.__last_help_data != self.help_data:
-            self.__last_help_data = self.help_data
+        with rc.scope("help-menu"):
             self.__prepared_groups = self.__prepare_groups(self.__last_help_data, rc)
+        with rc.scope("help-bar"):
             self.__prepared_inline_help = self.__prepare_inline_help(
                 self.__last_help_data, rc
             )
-            self.__has_help = bool(
-                self.__last_help_data.inline_help or self.__last_help_data.groups
-            )
+        self.__has_help = bool(
+            self.__last_help_data.inline_help or self.__last_help_data.groups
+        )
 
         return True
 
     def __help_menu_layout(self, rc: RenderContext, /) -> tuple[int, int]:
         if self.__help_menu_search:
-            self.__help_menu_search_layout = self.__help_menu_search_widget.layout(rc)
+            with rc.scope("search"):
+                self.__help_menu_search_layout = self.__help_menu_search_widget.layout(
+                    rc
+                )
 
-        if not self.__clear_layout_cache(rc):
+        layout_changed = self.__clear_layout_cache(rc)
+
+        # The height can change between key presses, so clamp on every layout.
+        self.__height = rc.height
+        self.__help_menu_line = min(
+            max(-self.__menu_content_height + self.__height, self.__help_menu_line), 0
+        )
+
+        if not layout_changed:
             return rc.height, rc.height
 
         self.__key_width = 10
-        ctx = rc.make_repr_context(
-            width=min(rc.width, 90) - self.__key_width - 2,
-        )
+        with rc.scope("help-menu", "action"):
+            ctx = rc.make_repr_context(
+                width=min(rc.width, 90) - self.__key_width - 2,
+            )
 
         self.__wrapped_groups = []
         for title, actions in self.__prepared_groups.items():
@@ -1740,37 +1758,35 @@ class Widget(abc.ABC, _t.Generic[T_co]):
     def __help_menu_draw(self, rc: RenderContext, /):
         y = self.__help_menu_line
 
-        if not self.__wrapped_groups:
-            rc.set_color_path("menu/decoration:help_menu")
-            rc.write("No actions to display")
-            y += 1
+        with rc.scope("help-menu"):
+            if not self.__wrapped_groups:
+                rc.write("No actions to display", color="empty")
+                y += 1
 
-        for title, actions in self.__wrapped_groups:
-            rc.set_pos(0, y)
-            if title:
-                rc.set_color_path("menu/text/heading:help_menu")
-                rc.write(title)
+            for title, actions in self.__wrapped_groups:
+                rc.set_pos(0, y)
+                if title:
+                    rc.write(title, color="heading")
+                    y += 2
+
+                for keys, lines, key_width in actions:
+                    if key_width > self.__key_width:
+                        rc.set_pos(0, y)
+                        y += 1
+                    else:
+                        rc.set_pos(self.__key_width - key_width, y)
+                    with rc.scope("action"):
+                        sep = ""
+                        for key in keys:
+                            rc.write(sep, color="sep")
+                            rc.write(key, color="kbd")
+                            sep = "/"
+
+                        rc.set_pos(0 + self.__key_width + 2, y)
+                        rc.write_text(lines)
+                    y += len(lines)
+
                 y += 2
-
-            for keys, lines, key_width in actions:
-                if key_width > self.__key_width:
-                    rc.set_pos(0, y)
-                    y += 1
-                else:
-                    rc.set_pos(self.__key_width - key_width, y)
-                sep = ""
-                for key in keys:
-                    rc.set_color_path("menu/text/help_sep:help_menu")
-                    rc.write(sep)
-                    rc.set_color_path("menu/text/help_key:help_menu")
-                    rc.write(key)
-                    sep = "/"
-
-                rc.set_pos(0 + self.__key_width + 2, y)
-                rc.write_text(lines)
-                y += len(lines)
-
-            y += 2
 
         self.__menu_content_height = y - self.__help_menu_line
 
@@ -1778,12 +1794,12 @@ class Widget(abc.ABC, _t.Generic[T_co]):
             if self.__help_menu_search:
                 rc.write(" " * rc.width)
                 rc.set_pos(0, 0)
-                self.__help_menu_search_widget.draw(rc)
+                with rc.scope("search"):
+                    self.__help_menu_search_widget.draw(rc)
             else:
-                rc.set_color_path("menu/decoration:help_menu")
-                rc.write(rc.get_msg_decoration("menu/help/decoration"))
-                rc.reset_color()
-                rc.write(" " * (rc.width - 1))
+                with rc.scope("help-menu"):
+                    rc.write(rc.get(yuio.theme.MARKER), color="marker")
+                    rc.write(" " * (rc.width - 1))
                 rc.set_final_pos(1, 0)
 
     def __help_menu_layout_inline(self, rc: RenderContext, /) -> tuple[int, int]:
@@ -1793,33 +1809,34 @@ class Widget(abc.ABC, _t.Generic[T_co]):
         if not self.__has_help:
             return 0, 0
 
-        ctx = rc.make_repr_context()
+        with rc.scope("help-bar"):
+            ctx = rc.make_repr_context()
+            f1 = rc.scope("kbd", key="f1").get(yuio.theme.KEY_LABEL)
         # Strings keep their width; a description node gets what is left
         # after them and the `f1 help` entry, and goes when nothing is left.
-        room = rc.width - _line_width(rc.get_msg_decoration("menu/help/key/f1")) - 5
-        rendered: list[tuple[list[str], _ColorizedString | yuio.desc.Desc, int]] = []
+        room = rc.width - _line_width(f1) - 5
+        rendered: list[
+            tuple[list[str], _ColorizedString | yuio.desc.Desc, int, str]
+        ] = []
         for keys, title, _, key_width in self.__prepared_inline_help:
             if isinstance(title, str):
-                title_color = (
-                    "menu/text/help_msg:help" if keys else "menu/text/help_info:help"
-                )
-                colorized = _render_help_msg(title, ctx, title_color)
+                part = "action" if keys else "hint"
+                with ctx.scope(part):
+                    colorized = _render_help_msg(title, ctx)
                 room -= key_width + bool(key_width) + colorized.width + 3
-                rendered.append((keys, colorized, key_width))
+                rendered.append((keys, colorized, key_width, part))
             else:
-                rendered.append((keys, title, key_width))
+                rendered.append((keys, title, key_width, "hint"))
 
         self.__colorized_inline_help = []
-        for keys, title, key_width in rendered:
+        for keys, title, key_width, part in rendered:
             if isinstance(title, yuio.desc.Desc):
-                node = title.truncate(ctx, room - key_width - bool(key_width) - 3)
-                if node.is_ellipsis():
-                    continue
-                # The node's own colors are too loud for the bar.
-                title = _ColorizedString(
-                    [ctx.get_color("menu/text/help_info:help"), str(ctx.str(node))]
-                )
-            self.__colorized_inline_help.append((keys, title, key_width))
+                with ctx.scope(part):
+                    node = title.truncate(ctx, room - key_width - bool(key_width) - 3)
+                    if node.is_ellipsis():
+                        continue
+                    title = ctx.str(node)
+            self.__colorized_inline_help.append((keys, title, key_width, part))
 
         return 1, 1
 
@@ -1827,38 +1844,37 @@ class Widget(abc.ABC, _t.Generic[T_co]):
         if not self.__has_help:
             return
 
-        used_width = _line_width(rc.get_msg_decoration("menu/help/key/f1")) + 5
-        col_sep = ""
+        with rc.scope("help-bar"):
+            f1 = rc.scope("kbd", key="f1").get(yuio.theme.KEY_LABEL)
+            used_width = _line_width(f1) + 5
+            col_sep = ""
 
-        for keys, title, keys_width in self.__colorized_inline_help:
-            action_width = keys_width + bool(keys_width) + title.width + 3
-            if used_width + action_width > rc.width:
-                break
+            for keys, title, keys_width, part in self.__colorized_inline_help:
+                action_width = keys_width + bool(keys_width) + title.width + 3
+                if used_width + action_width > rc.width:
+                    break
 
-            rc.set_color_path("menu/text/help_sep:help")
-            rc.write(col_sep)
+                rc.write(col_sep, color="sep")
 
-            sep = ""
-            for key in keys:
-                rc.set_color_path("menu/text/help_sep:help")
-                rc.write(sep)
-                rc.set_color_path("menu/text/help_key:help")
-                rc.write(key)
-                sep = "/"
+                with rc.scope("action"):
+                    sep = ""
+                    for key in keys:
+                        rc.write(sep, color="sep")
+                        rc.write(key, color="kbd")
+                        sep = "/"
 
-            if keys_width:
+                if keys_width:
+                    rc.move_pos(1, 0)
+                with rc.scope(part):
+                    rc.write(title)
+
+                col_sep = " • "
+
+            rc.write(col_sep, color="sep")
+            with rc.scope("action"):
+                rc.write(f1, color="kbd")
                 rc.move_pos(1, 0)
-            rc.write(title)
-
-            col_sep = " • "
-
-        rc.set_color_path("menu/text/help_sep:help")
-        rc.write(col_sep)
-        rc.set_color_path("menu/text/help_key:help")
-        rc.write(rc.get_msg_decoration("menu/help/key/f1"))
-        rc.move_pos(1, 0)
-        rc.set_color_path("menu/text/help_msg:help")
-        rc.write("help")
+                rc.write("help")
 
     def __prepare_inline_help(
         self, data: WidgetHelp, rc: RenderContext
@@ -1875,27 +1891,27 @@ class Widget(abc.ABC, _t.Generic[T_co]):
     ) -> dict[str, list[tuple[list[str], HelpMsg, HelpMsg, int]]]:
         help_data = (
             data.with_action(
-                rc.get_msg_decoration("menu/help/key/f1"),
+                rc.scope("kbd", key="f1").get(yuio.theme.KEY_LABEL),
                 group="Other Actions",
                 long_msg="toggle help menu",
             )
             .with_action(
-                rc.get_msg_decoration("menu/help/key/ctrl") + "l",
+                rc.scope("kbd", key="ctrl").get(yuio.theme.KEY_LABEL) + "l",
                 group="Other Actions",
                 long_msg="refresh screen",
             )
             .with_action(
-                rc.get_msg_decoration("menu/help/key/ctrl") + "c",
+                rc.scope("kbd", key="ctrl").get(yuio.theme.KEY_LABEL) + "c",
                 group="Other Actions",
                 long_msg="send interrupt signal",
             )
             .with_action(
-                rc.get_msg_decoration("menu/help/key/ctrl") + "...",
+                rc.scope("kbd", key="ctrl").get(yuio.theme.KEY_LABEL) + "...",
                 group="Legend",
                 long_msg="means `Ctrl+...`",
             )
             .with_action(
-                rc.get_msg_decoration("menu/help/key/alt") + "...",
+                rc.scope("kbd", key="alt").get(yuio.theme.KEY_LABEL) + "...",
                 group="Legend",
                 long_msg=(
                     "means `Option+...`"
@@ -1904,17 +1920,17 @@ class Widget(abc.ABC, _t.Generic[T_co]):
                 ),
             )
             .with_action(
-                rc.get_msg_decoration("menu/help/key/shift") + "...",
+                rc.scope("kbd", key="shift").get(yuio.theme.KEY_LABEL) + "...",
                 group="Legend",
                 long_msg="means `Shift+...`",
             )
             .with_action(
-                rc.get_msg_decoration("menu/help/key/enter"),
+                rc.scope("kbd", key="enter").get(yuio.theme.KEY_LABEL),
                 group="Legend",
                 long_msg="means `Return` or `Enter`",
             )
             .with_action(
-                rc.get_msg_decoration("menu/help/key/backspace"),
+                rc.scope("kbd", key="backspace").get(yuio.theme.KEY_LABEL),
                 group="Legend",
                 long_msg="means `Backspace`",
             )
@@ -2002,15 +2018,15 @@ class Widget(abc.ABC, _t.Generic[T_co]):
             key = key.name.lower()
 
         if shift:
-            symbol += rc.get_msg_decoration("menu/help/key/shift")
+            symbol += rc.scope("kbd", key="shift").get(yuio.theme.KEY_LABEL)
 
         if ctrl:
-            symbol += rc.get_msg_decoration("menu/help/key/ctrl")
+            symbol += rc.scope("kbd", key="ctrl").get(yuio.theme.KEY_LABEL)
 
         if alt:
-            symbol += rc.get_msg_decoration("menu/help/key/alt")
+            symbol += rc.scope("kbd", key="alt").get(yuio.theme.KEY_LABEL)
 
-        return symbol + (rc.get_msg_decoration(f"menu/help/key/{key}") or key)
+        return symbol + (rc.scope("kbd", key=key).get(yuio.theme.KEY_LABEL) or key)
 
 
 Widget.__init_subclass__()
@@ -2073,14 +2089,10 @@ def bind(
     return _Binding(e, show_in_inline_help, show_in_detailed_help)
 
 
-def _render_help_msg(
-    msg: HelpMsg, ctx: yuio.string.ReprContext, default_color: str | None = None
-) -> _ColorizedString:
+def _render_help_msg(msg: HelpMsg, ctx: yuio.string.ReprContext, /) -> _ColorizedString:
     if isinstance(msg, str):
-        return yuio.string.colorize(
-            msg, default_color=default_color or _Color.NONE, ctx=ctx
-        )
-    return ctx.str(msg).with_base_color(ctx.to_color(default_color))
+        return yuio.string.colorize(msg, ctx=ctx)
+    return ctx.str(msg)
 
 
 def _wrap_help_msg(
@@ -2600,25 +2612,17 @@ class Line(Widget[_t.Never]):
 
     :param text:
         text to print.
-    :param decoration_path:
-        path that will be used to look up decoration printed before the text.
-    :param decoration_color_path:
-        color path of the decoration.
+    :param marker:
+        draw the open scope's :data:`~yuio.theme.MARKER` before the text,
+        in the color of a ``marker`` scope inside it.
+        See :class:`InScope` to open a scope around the widget.
 
     """
 
-    def __init__(
-        self,
-        text: yuio.string.Colorable,
-        /,
-        *,
-        decoration_path: str | None = None,
-        decoration_color_path: str = "menu/decoration",
-    ):
+    def __init__(self, text: yuio.string.Colorable, /, *, marker: bool = False):
         self.__text = text
-        self.__colorized_text = None
-        self.__decoration_path = decoration_path
-        self.__decoration_color_path = decoration_color_path
+        self.__marker = marker
+        self.__rendered: tuple[_t.Hashable, _ColorizedString] | None = None
 
     @property
     def text(self) -> yuio.string.Colorable:
@@ -2632,24 +2636,20 @@ class Line(Widget[_t.Never]):
     @text.setter
     def text(self, text: yuio.string.Colorable, /):
         self.__text = text
-        self.__colorized_text = None
+        self.__rendered = None
 
     def layout(self, rc: RenderContext, /) -> tuple[int, int]:
         return 1, 1
 
     def draw(self, rc: RenderContext, /):
-        decoration = ""
-        if self.__decoration_path:
-            decoration = rc.get_msg_decoration(self.__decoration_path)
-        if decoration:
-            rc.set_color_path(self.__decoration_color_path)
-            rc.write(decoration)
-
-        if self.__colorized_text is None:
-            ctx = rc.make_repr_context(width=rc.width - _line_width(decoration))
-            self.__colorized_text = ctx.str(self.__text)
-
-        rc.write(self.__colorized_text)
+        marker = rc.get(yuio.theme.MARKER) if self.__marker else ""
+        key = rc.cache_key
+        if self.__rendered is None or self.__rendered[0] != key:
+            ctx = rc.make_repr_context(width=rc.width - _line_width(marker))
+            self.__rendered = key, ctx.str(self.__text)
+        if marker:
+            rc.write(marker, color="marker")
+        rc.write(self.__rendered[1])
 
 
 class Text(Widget[_t.Never]):
@@ -2658,28 +2658,18 @@ class Text(Widget[_t.Never]):
 
     :param text:
         text to print.
-    :param decoration_path:
-        path that will be used to look up decoration printed before the text.
-        Wrapped lines are indented by its width.
-    :param decoration_color_path:
-        color path of the decoration.
+    :param marker:
+        draw the open scope's :data:`~yuio.theme.MARKER` before the text,
+        in the color of a ``marker`` scope inside it. Wrapped lines are indented
+        by the marker's width.
+        See :class:`InScope` to open a scope around the widget.
 
     """
 
-    def __init__(
-        self,
-        text: yuio.string.Colorable,
-        /,
-        *,
-        decoration_path: str | None = None,
-        decoration_color_path: str = "menu/decoration",
-    ):
+    def __init__(self, text: yuio.string.Colorable, /, *, marker: bool = False):
         self.__text = text
-        self.__wrapped_text: list[_ColorizedString] | None = None
-        self.__wrapped_text_width: int = 0
-        self.__decoration_path = decoration_path
-        self.__decoration_color_path = decoration_color_path
-        self.__decoration = ""
+        self.__marker = marker
+        self.__rendered: tuple[_t.Hashable, str, list[_ColorizedString]] | None = None
 
     @property
     def text(self) -> yuio.string.Colorable:
@@ -2693,30 +2683,25 @@ class Text(Widget[_t.Never]):
     @text.setter
     def text(self, text: yuio.string.Colorable, /):
         self.__text = text
-        self.__wrapped_text = None
-        self.__wrapped_text_width = 0
+        self.__rendered = None
 
     def layout(self, rc: RenderContext, /) -> tuple[int, int]:
-        if self.__wrapped_text is None or self.__wrapped_text_width != rc.width:
-            self.__decoration = ""
-            if self.__decoration_path:
-                self.__decoration = rc.get_msg_decoration(self.__decoration_path)
-            width = rc.width - _line_width(self.__decoration)
+        key = rc.cache_key
+        if self.__rendered is None or self.__rendered[0] != key:
+            marker = rc.get(yuio.theme.MARKER) if self.__marker else ""
+            width = rc.width - _line_width(marker)
             colorized_text = rc.make_repr_context(width=width).str(self.__text)
-            self.__wrapped_text = colorized_text.wrap(
-                width,
-                break_long_nowrap_words=True,
-            )
-            self.__wrapped_text_width = rc.width
-        height = len(self.__wrapped_text)
+            lines = colorized_text.wrap(width, break_long_nowrap_words=True)
+            self.__rendered = key, marker, lines
+        height = len(self.__rendered[2])
         return height, height
 
     def draw(self, rc: RenderContext, /):
-        assert self.__wrapped_text is not None
-        if self.__decoration:
-            rc.set_color_path(self.__decoration_color_path)
-            rc.write(self.__decoration)
-        rc.write_text(self.__wrapped_text)
+        assert self.__rendered is not None
+        _, marker, lines = self.__rendered
+        if marker:
+            rc.write(marker, color="marker")
+        rc.write_text(lines)
 
 
 _CHAR_NAMES = {
@@ -2855,6 +2840,11 @@ class Input(Widget[str]):
         with :func:`yuio.io.ask`. If you need to edit large text, especially multiline,
         consider using :func:`yuio.io.edit` instead.
 
+    The input draws inside the ``input`` scope. Its :data:`~yuio.theme.MARKER`
+    goes before the text, in the color of a ``marker`` scope inside it;
+    ``placeholder``, ``esc`` and ``error`` scopes inside it color the placeholder,
+    escaped special characters and the error region.
+
     :param text:
         initial text.
     :param pos:
@@ -2862,8 +2852,6 @@ class Input(Widget[str]):
         Should be ``0 <= pos <= len(text)``.
     :param placeholder:
         placeholder text, shown when input is empty.
-    :param decoration_path:
-        path that will be used to look up decoration printed before the input box.
     :param allow_multiline:
         if `True`, :kbd:`Enter` key makes a new line, otherwise it accepts input.
         In this mode, newlines in pasted text are also preserved.
@@ -2917,18 +2905,16 @@ class Input(Widget[str]):
         text: str = "",
         pos: int | None = None,
         placeholder: str = "",
-        decoration_path: str = "menu/input/decoration",
         allow_multiline: bool = False,
         allow_special_characters: bool = False,
     ):
         self.__text: str = text
         self.__pos: int = len(text) if pos is None else max(0, min(pos, len(text)))
         self.__placeholder: str = placeholder
-        self.__decoration_path: str = decoration_path
         self.__allow_multiline: bool = allow_multiline
         self.__allow_special_characters: bool = allow_special_characters
 
-        self.__wrapped_text_width: int = 0
+        self.__wrapped_text_key: _t.Hashable = None
         self.__wrapped_text: list[_ColorizedString] | None = None
         self.__pos_after_wrap: tuple[int, int] | None = None
 
@@ -3340,57 +3326,57 @@ class Input(Widget[str]):
         self.pos += len(s)
 
     def layout(self, rc: RenderContext, /) -> tuple[int, int]:
-        decoration = rc.get_msg_decoration(self.__decoration_path)
-        decoration_width = _line_width(decoration)
-        text_width = rc.width - decoration_width
-        if text_width < 2:
-            self.__wrapped_text_width = max(text_width, 0)
-            self.__wrapped_text = None
-            self.__pos_after_wrap = None
-            return 0, 0
-
-        if self.__wrapped_text is None or self.__wrapped_text_width != text_width:
-            self.__wrapped_text_width = text_width
-
-            # Note: don't use wrap with overflow here
-            # or we won't be able to find the cursor position!
-            if self.__text:
-                self.__wrapped_text = self._prepare_display_text(
-                    self.__text,
-                    rc.theme.get_color("menu/text/esc:input"),
-                    rc.theme.get_color("menu/text:input"),
-                    rc.theme.get_color("menu/text/error:input"),
-                ).wrap(
-                    text_width,
-                    preserve_spaces=True,
-                    break_long_nowrap_words=True,
-                )
+        with rc.scope("input"):
+            marker_width = _line_width(rc.get(yuio.theme.MARKER))
+            text_width = rc.width - marker_width
+            if text_width < 2:
+                self.__wrapped_text = None
                 self.__pos_after_wrap = None
-            else:
-                self.__wrapped_text = _ColorizedString(
-                    rc.theme.get_color("menu/text/placeholder:input"),
-                    self.__placeholder,
-                ).wrap(
-                    text_width,
-                    preserve_newlines=False,
-                    break_long_nowrap_words=True,
-                )
-                self.__pos_after_wrap = (decoration_width, 0)
+                return 0, 0
 
-        if self.__pos_after_wrap is None:
-            x, y = _find_cursor_pos(self.__wrapped_text, text_width, self.__pos)
-            self.__pos_after_wrap = (decoration_width + x, y)
+            key = rc.cache_key
+            if self.__wrapped_text is None or self.__wrapped_text_key != key:
+                self.__wrapped_text_key = key
 
-        height = max(len(self.__wrapped_text), self.__pos_after_wrap[1] + 1)
-        return height, height
+                # Note: don't use wrap with overflow here
+                # or we won't be able to find the cursor position!
+                if self.__text:
+                    self.__wrapped_text = self._prepare_display_text(
+                        self.__text,
+                        rc.get_color("esc"),
+                        rc.get(yuio.theme.COLOR),
+                        rc.get_color("error"),
+                    ).wrap(
+                        text_width,
+                        preserve_spaces=True,
+                        break_long_nowrap_words=True,
+                    )
+                    self.__pos_after_wrap = None
+                else:
+                    self.__wrapped_text = _ColorizedString(
+                        rc.get_color("placeholder"),
+                        self.__placeholder,
+                    ).wrap(
+                        text_width,
+                        preserve_newlines=False,
+                        break_long_nowrap_words=True,
+                    )
+                    self.__pos_after_wrap = (marker_width, 0)
+
+            if self.__pos_after_wrap is None:
+                x, y = _find_cursor_pos(self.__wrapped_text, text_width, self.__pos)
+                self.__pos_after_wrap = (marker_width + x, y)
+
+            height = max(len(self.__wrapped_text), self.__pos_after_wrap[1] + 1)
+            return height, height
 
     def draw(self, rc: RenderContext, /):
-        if decoration := rc.get_msg_decoration(self.__decoration_path):
-            rc.set_color_path("menu/decoration:input")
-            rc.write(decoration)
+        with rc.scope("input"):
+            if marker := rc.get(yuio.theme.MARKER):
+                rc.write(marker, color="marker")
 
-        if self.__wrapped_text is not None:
-            rc.write_text(self.__wrapped_text)
+            if self.__wrapped_text is not None:
+                rc.write_text(self.__wrapped_text)
 
         if self.__pos_after_wrap is not None:
             rc.set_final_pos(*self.__pos_after_wrap)
@@ -3447,8 +3433,6 @@ class SecretInput(Input):
         Should be ``0 <= pos <= len(text)``.
     :param placeholder:
         placeholder text, shown when input is empty.
-    :param decoration:
-        decoration printed before the input box.
 
     """
 
@@ -3461,13 +3445,11 @@ class SecretInput(Input):
         text: str = "",
         pos: int | None = None,
         placeholder: str = "",
-        decoration_path: str = "menu/input/decoration",
     ):
         super().__init__(
             text=text,
             pos=pos,
             placeholder=placeholder,
-            decoration_path=decoration_path,
             allow_multiline=False,
             allow_special_characters=False,
         )
@@ -3523,9 +3505,9 @@ class Option(_t.Generic[T_co]):
     """
     Option's color tag.
 
-    This color tag will be used to display option.
-    Specifically, color for the option will be looked up py path
-    :samp:``menu/{element}:choice/{status}/{color_tag}``.
+    The option draws inside the scope :samp:`option[kind={color_tag}]`,
+    so a theme rule on that selector colors it. An option without a tag,
+    ``"none"``, opens no ``kind``.
 
     """
 
@@ -3545,10 +3527,21 @@ class Grid(Widget[_t.Never], _t.Generic[T]):
         On its own, :class:`Grid` doesn't return when you press :kbd:`Enter`
         or :kbd:`Ctrl+D`. It's meant to be used as part of another widget.
 
+    The grid draws inside the ``grid`` scope, and each option inside
+    an ``option`` scope: ``active=yes`` under the cursor, ``selected=yes``
+    when ticked (``no`` when it can be ticked and isn't), and ``kind``
+    from :attr:`Option.color_tag`. The :data:`~yuio.theme.MARKER`
+    of ``option[active=yes]`` goes before the option under the cursor;
+    it and the check marks draw in a ``marker`` scope inside the option.
+    ``prefix``, ``suffix`` and ``aside`` scopes color the option's prefix, suffix
+    and comment, and ``punct`` inside ``aside`` the comment's brackets.
+
     :param options:
         list of options displayed in the grid.
-    :param decoration:
-        decoration printed before the selected option.
+    :param checkable:
+        if `True`, show a check mark before each option:
+        the :data:`~yuio.theme.CHECK_MARK` of ``option[selected=yes]``
+        or ``option[selected=no]``.
     :param default_index:
         index of the initially selected option.
     :param min_rows:
@@ -3563,23 +3556,27 @@ class Grid(Widget[_t.Never], _t.Generic[T]):
         options: list[Option[T]],
         /,
         *,
-        active_item_decoration_path: str = "menu/choice/decoration/active_item",
-        selected_item_decoration_path: str = "",
-        deselected_item_decoration_path: str = "",
+        checkable: bool = False,
         default_index: int | None = 0,
         min_rows: int | None = 5,
     ):
         self.__options: list[Option[T]]
         self.__index: int | None
         self.__min_rows: int | None = min_rows
-        self.__max_column_width: int | None
+        # Without marks, whose width depends on the open scope.
+        self.__max_option_width: int | None
         self.__column_width: int
         self.__num_rows: int
         self.__num_columns: int
 
-        self.__active_item_decoration_path = active_item_decoration_path
-        self.__selected_item_decoration_path = selected_item_decoration_path
-        self.__deselected_item_decoration_path = deselected_item_decoration_path
+        self.__checkable = checkable
+        # Read once per layout: every row shares one column width.
+        self.__marker: str
+        self.__marker_width: int
+        # Padded to one width.
+        self.__selected_mark: str
+        self.__deselected_mark: str
+        self.__check_mark_width: int
 
         self.set_options(options)
         self.index = default_index
@@ -3642,7 +3639,7 @@ class Grid(Widget[_t.Never], _t.Generic[T]):
         """
 
         self.__options = options
-        self.__max_column_width = None
+        self.__max_option_width = None
         self.index = default_index
 
     _NAVIGATE = "Navigate"
@@ -3781,31 +3778,35 @@ class Grid(Widget[_t.Never], _t.Generic[T]):
                     break
 
     def layout(self, rc: RenderContext, /) -> tuple[int, int]:
-        active_item_decoration = rc.get_msg_decoration(
-            self.__active_item_decoration_path
-        )
-        selected_item_decoration = rc.get_msg_decoration(
-            self.__selected_item_decoration_path
-        )
-        deselected_item_decoration = rc.get_msg_decoration(
-            self.__deselected_item_decoration_path
-        )
+        selected_mark = deselected_mark = ""
+        grid = rc.scope("grid")
+        self.__marker = grid.scope("option", active="yes").get(yuio.theme.MARKER)
+        if self.__checkable:
+            selected = grid.scope("option", selected="yes")
+            selected_mark = selected.get(yuio.theme.CHECK_MARK)
+            deselected = grid.scope("option", selected="no")
+            deselected_mark = deselected.get(yuio.theme.CHECK_MARK)
 
-        decoration_width = _line_width(active_item_decoration) + max(
-            _line_width(selected_item_decoration),
-            _line_width(deselected_item_decoration),
+        self.__marker_width = _line_width(self.__marker)
+        selected_width = _line_width(selected_mark)
+        deselected_width = _line_width(deselected_mark)
+        self.__check_mark_width = max(selected_width, deselected_width)
+        self.__selected_mark = selected_mark + " " * (
+            self.__check_mark_width - selected_width
         )
+        self.__deselected_mark = deselected_mark + " " * (
+            self.__check_mark_width - deselected_width
+        )
+        decoration_width = self.__marker_width + self.__check_mark_width
 
-        if self.__max_column_width is None:
-            self.__max_column_width = max(
-                0,
-                _MIN_COLUMN_WIDTH,
-                *(
-                    self._get_option_width(option, decoration_width)
-                    for option in self.__options
-                ),
+        if self.__max_option_width is None:
+            self.__max_option_width = max(
+                map(self._get_option_width, self.__options), default=0
             )
-        self.__column_width = max(1, min(self.__max_column_width, rc.width))
+        max_column_width = max(
+            _MIN_COLUMN_WIDTH, decoration_width + self.__max_option_width
+        )
+        self.__column_width = max(1, min(max_column_width, rc.width))
         self.__num_columns = num_columns = max(1, rc.width // self.__column_width)
         self.__num_rows = max(
             1,
@@ -3821,58 +3822,54 @@ class Grid(Widget[_t.Never], _t.Generic[T]):
         return 1 + additional_space, self.__num_rows + additional_space
 
     def draw(self, rc: RenderContext, /):
-        if not self.__options:
-            rc.set_color_path("menu/decoration:choice")
-            rc.write("No options to display")
-            return
+        with rc.scope("grid"):
+            if not self.__options:
+                rc.write("No options to display", color="empty")
+                return
 
-        # Adjust for the actual available height.
-        self.__num_rows = max(1, min(self.__num_rows, rc.height))
-        pages = math.ceil(len(self.__options) / self._page_size)
-        if pages > 1 and self.__num_rows > 1:
-            self.__num_rows -= 1
+            # Adjust for the actual available height.
+            self.__num_rows = max(1, min(self.__num_rows, rc.height))
+            pages = math.ceil(len(self.__options) / self._page_size)
+            if pages > 1 and self.__num_rows > 1:
+                self.__num_rows -= 1
 
-        column_width = self.__column_width
-        num_rows = self.__num_rows
-        page_size = self._page_size
+            column_width = self.__column_width
+            num_rows = self.__num_rows
+            page_size = self._page_size
 
-        page_start_index = 0
-        if page_size and self.__index is not None:
-            page_start_index = self.__index - self.__index % page_size
-        page = self.__options[page_start_index : page_start_index + page_size]
+            page_start_index = 0
+            if page_size and self.__index is not None:
+                page_start_index = self.__index - self.__index % page_size
+            page = self.__options[page_start_index : page_start_index + page_size]
 
-        if self.__num_columns > 1:
-            available_column_width = column_width - _SPACE_BETWEEN_COLUMNS
-        else:
-            available_column_width = column_width
+            if self.__num_columns > 1:
+                available_column_width = column_width - _SPACE_BETWEEN_COLUMNS
+            else:
+                available_column_width = column_width
 
-        for i, option in enumerate(page):
-            x = i // num_rows
-            y = i % num_rows
+            for i, option in enumerate(page):
+                x = i // num_rows
+                y = i % num_rows
 
-            rc.set_pos(x * column_width, y)
+                rc.set_pos(x * column_width, y)
 
-            index = i + page_start_index
-            is_current = index == self.__index
-            self._render_option(rc, available_column_width, option, is_current)
+                index = i + page_start_index
+                is_current = index == self.__index
+                self._render_option(rc, available_column_width, option, is_current)
 
-        pages = math.ceil(len(self.__options) / self._page_size)
-        if pages > 1:
-            page = (self.index or 0) // self._page_size + 1
-            rc.set_pos(0, num_rows)
-            rc.set_color_path("menu/text:choice/status_line")
-            rc.write("Page ")
-            rc.set_color_path("menu/text:choice/status_line/number")
-            rc.write(f"{page}")
-            rc.set_color_path("menu/text:choice/status_line")
-            rc.write(" of ")
-            rc.set_color_path("menu/text:choice/status_line/number")
-            rc.write(f"{pages}")
+            pages = math.ceil(len(self.__options) / self._page_size)
+            if pages > 1:
+                page = (self.index or 0) // self._page_size + 1
+                rc.set_pos(0, num_rows)
+                with rc.scope("status"):
+                    rc.write("Page ")
+                    rc.write(f"{page}", color="number")
+                    rc.write(" of ")
+                    rc.write(f"{pages}", color="number")
 
-    def _get_option_width(self, option: Option[object], decoration_width: int):
+    def _get_option_width(self, option: Option[object]) -> int:
         return (
             _SPACE_BETWEEN_COLUMNS
-            + decoration_width
             + (_line_width(option.display_text_prefix))
             + (_line_width(option.display_text))
             + (_line_width(option.display_text_suffix))
@@ -3887,29 +3884,11 @@ class Grid(Widget[_t.Never], _t.Generic[T]):
         option: Option[object],
         is_active: bool,
     ):
-        active_item_decoration = rc.get_msg_decoration(
-            self.__active_item_decoration_path
-        )
-        active_item_decoration_width = _line_width(active_item_decoration)
-        selected_item_decoration = rc.get_msg_decoration(
-            self.__selected_item_decoration_path
-        )
-        selected_item_decoration_width = _line_width(selected_item_decoration)
-        deselected_item_decoration = rc.get_msg_decoration(
-            self.__deselected_item_decoration_path
-        )
-        deselected_item_decoration_width = _line_width(deselected_item_decoration)
-        item_selection_decoration_width = max(
-            selected_item_decoration_width, deselected_item_decoration_width
-        )
-
         left_prefix_width = _line_width(option.display_text_prefix)
         left_main_width = _line_width(option.display_text)
         left_suffix_width = _line_width(option.display_text_suffix)
         left_width = left_prefix_width + left_main_width + left_suffix_width
-        left_decoration_width = (
-            active_item_decoration_width + item_selection_decoration_width
-        )
+        left_decoration_width = self.__marker_width + self.__check_mark_width
 
         right = option.comment or ""
         right_width = _line_width(right)
@@ -3935,69 +3914,46 @@ class Grid(Widget[_t.Never], _t.Generic[T]):
             left_width = max(left_width - (total_width - width), 3)
             total_width = left_decoration_width + left_width
 
-        if is_active:
-            status_tag = "active"
-        else:
-            status_tag = "normal"
+        with rc.scope(
+            "option",
+            active="yes" if is_active else None,
+            selected="yes" if option.selected else "no" if self.__checkable else None,
+            kind=None if option.color_tag == "none" else option.color_tag,
+        ):
+            if is_active:
+                rc.write(self.__marker, color="marker")
+            else:
+                rc.write(" " * self.__marker_width)
 
-        if option.selected:
-            color_tag = "selected"
-        else:
-            color_tag = option.color_tag
+            if self.__checkable:
+                rc.write(
+                    self.__selected_mark if option.selected else self.__deselected_mark,
+                    color="marker",
+                )
 
-        if is_active:
-            rc.set_color_path(f"menu/decoration:choice/{status_tag}/{color_tag}")
-            rc.write(active_item_decoration)
-        else:
-            rc.set_color_path(f"menu/text:choice/{status_tag}/{color_tag}")
-            rc.write(" " * active_item_decoration_width)
-
-        if option.selected:
-            rc.set_color_path(f"menu/decoration:choice/{status_tag}/{color_tag}")
-            rc.write(selected_item_decoration)
+            rc.write(option.display_text_prefix, color="prefix", max_width=left_width)
+            rc.write(option.display_text, max_width=left_width - left_prefix_width)
             rc.write(
-                " " * (item_selection_decoration_width - selected_item_decoration_width)
+                option.display_text_suffix,
+                color="suffix",
+                max_width=left_width - left_prefix_width - left_main_width,
             )
-        else:
-            rc.set_color_path(f"menu/decoration:choice/{status_tag}/{color_tag}")
-            rc.write(deselected_item_decoration)
             rc.write(
                 " "
-                * (item_selection_decoration_width - deselected_item_decoration_width)
+                * (
+                    width
+                    - left_decoration_width
+                    - left_width
+                    - right_decoration_width
+                    - right_width
+                )
             )
 
-        rc.set_color_path(f"menu/text/prefix:choice/{status_tag}/{color_tag}")
-        rc.write(option.display_text_prefix, max_width=left_width)
-        rc.set_color_path(f"menu/text:choice/{status_tag}/{color_tag}")
-        rc.write(option.display_text, max_width=left_width - left_prefix_width)
-        rc.set_color_path(f"menu/text/suffix:choice/{status_tag}/{color_tag}")
-        rc.write(
-            option.display_text_suffix,
-            max_width=left_width - left_prefix_width - left_main_width,
-        )
-        rc.set_color_path(f"menu/text:choice/{status_tag}/{color_tag}")
-        rc.write(
-            " "
-            * (
-                width
-                - left_decoration_width
-                - left_width
-                - right_decoration_width
-                - right_width
-            )
-        )
-
-        if right:
-            rc.set_color_path(
-                f"menu/decoration/comment:choice/{status_tag}/{color_tag}"
-            )
-            rc.write(" [")
-            rc.set_color_path(f"menu/text/comment:choice/{status_tag}/{color_tag}")
-            rc.write(right, max_width=right_width)
-            rc.set_color_path(
-                f"menu/decoration/comment:choice/{status_tag}/{color_tag}"
-            )
-            rc.write("]")
+            if right:
+                with rc.scope("aside"):
+                    rc.write(" [", color="punct")
+                    rc.write(right, max_width=right_width)
+                    rc.write("]", color="punct")
 
     @property
     def help_data(self) -> WidgetHelp:
@@ -4042,8 +3998,6 @@ class Choice(Widget[T], _t.Generic[T]):
             x.display_text or str(x.value)
         ),
         default_index: int = 0,
-        search_bar_decoration_path: str = "menu/input/decoration_search",
-        active_item_decoration_path: str = "menu/choice/decoration/active_item",
     ): ...
 
     @_t.overload
@@ -4054,8 +4008,6 @@ class Choice(Widget[T], _t.Generic[T]):
         *,
         filter: _t.Callable[[Option[T], str], bool],
         default_index: int = 0,
-        search_bar_decoration_path: str = "menu/input/decoration_search",
-        active_item_decoration_path: str = "menu/choice/decoration/active_item",
     ): ...
 
     def __init__(
@@ -4068,8 +4020,6 @@ class Choice(Widget[T], _t.Generic[T]):
         ),
         filter: _t.Callable[[Option[T], str], bool] | None = None,
         default_index: int = 0,
-        search_bar_decoration_path: str = "menu/input/decoration_search",
-        active_item_decoration_path: str = "menu/choice/decoration/active_item",
     ):
         self.__options = options
 
@@ -4080,12 +4030,9 @@ class Choice(Widget[T], _t.Generic[T]):
 
         self.__default_index = default_index
 
-        self.__input = Input(
-            placeholder="Filter options...", decoration_path=search_bar_decoration_path
-        )
-        self.__grid = Grid[T](
-            [], active_item_decoration_path=active_item_decoration_path
-        )
+        self.__input = Input(placeholder="Filter options...")
+        self.__search = InScope(self.__input, "search")
+        self.__grid = Grid[T]([])
 
         self.__enable_search = False
 
@@ -4099,7 +4046,7 @@ class Choice(Widget[T], _t.Generic[T]):
         if not self.__enable_search:
             self.__enable_search = True
         else:
-            self.__input.event(KeyboardEvent("/"))
+            self.__search.event(KeyboardEvent("/"))
             self.__update_completion()
 
     @bind(Key.ENTER)
@@ -4137,7 +4084,7 @@ class Choice(Widget[T], _t.Generic[T]):
         elif e == KeyboardEvent(Key.BACKSPACE) and not self.__input.text:
             self.__enable_search = False
         else:
-            self.__input.event(e)
+            self.__search.event(e)
             self.__update_completion()
 
     def __update_completion(self):
@@ -4162,7 +4109,7 @@ class Choice(Widget[T], _t.Generic[T]):
         self.__layout.append(self.__grid)
 
         if self.__enable_search:
-            self.__layout.append(self.__input)
+            self.__layout.append(self.__search)
 
         return self.__layout.layout(rc)
 
@@ -4227,10 +4174,6 @@ class Multiselect(Widget[list[T]], _t.Generic[T]):
             x.display_text or str(x.value)
         ),
         filter: _t.Callable[[Option[T], str], bool] | None = None,
-        search_bar_decoration_path: str = "menu/input/decoration_search",
-        active_item_decoration_path: str = "menu/choice/decoration/active_item",
-        selected_item_decoration_path: str = "menu/choice/decoration/selected_item",
-        deselected_item_decoration_path: str = "menu/choice/decoration/deselected_item",
     ):
         self.__options = options
 
@@ -4239,15 +4182,9 @@ class Multiselect(Widget[list[T]], _t.Generic[T]):
 
         self.__filter = filter
 
-        self.__input = Input(
-            placeholder="Filter options...", decoration_path=search_bar_decoration_path
-        )
-        self.__grid = Grid[tuple[T, bool]](
-            [],
-            active_item_decoration_path=active_item_decoration_path,
-            selected_item_decoration_path=selected_item_decoration_path,
-            deselected_item_decoration_path=deselected_item_decoration_path,
-        )
+        self.__input = Input(placeholder="Filter options...")
+        self.__search = InScope(self.__input, "search")
+        self.__grid = Grid[tuple[T, bool]]([], checkable=True)
 
         self.__enable_search = False
 
@@ -4260,7 +4197,7 @@ class Multiselect(Widget[list[T]], _t.Generic[T]):
     def select(self):
         """select"""
         if self.__enable_search and self._cur_event == KeyboardEvent(" "):
-            self.__input.event(KeyboardEvent(" "))
+            self.__search.event(KeyboardEvent(" "))
             self.__update_completion()
             return
         option = self.__grid.get_option()
@@ -4280,7 +4217,7 @@ class Multiselect(Widget[list[T]], _t.Generic[T]):
         if not self.__enable_search:
             self.__enable_search = True
         else:
-            self.__input.event(KeyboardEvent("/"))
+            self.__search.event(KeyboardEvent("/"))
             self.__update_completion()
 
     @bind(Key.ESCAPE)
@@ -4306,7 +4243,7 @@ class Multiselect(Widget[list[T]], _t.Generic[T]):
         elif e == KeyboardEvent(Key.BACKSPACE) and not self.__input.text:
             self.__enable_search = False
         else:
-            self.__input.event(e)
+            self.__search.event(e)
             self.__update_completion()
 
     def __update_completion(self):
@@ -4329,7 +4266,7 @@ class Multiselect(Widget[list[T]], _t.Generic[T]):
         self.__layout.append(self.__grid)
 
         if self.__enable_search:
-            self.__layout.append(self.__input)
+            self.__layout.append(self.__search)
 
         return self.__layout.layout(rc)
 
@@ -4358,15 +4295,11 @@ class InputWithCompletion(Widget[str]):
         /,
         *,
         placeholder: str = "",
-        decoration_path: str = "menu/input/decoration",
-        active_item_decoration_path: str = "menu/choice/decoration/active_item",
     ):
         self.__completer = completer
 
-        self.__input = Input(placeholder=placeholder, decoration_path=decoration_path)
-        self.__grid = Grid[yuio.complete.Completion](
-            [], active_item_decoration_path=active_item_decoration_path, min_rows=None
-        )
+        self.__input = Input(placeholder=placeholder)
+        self.__grid = Grid[yuio.complete.Completion]([], min_rows=None)
         self.__grid_active = False
 
         self.__layout: VerticalLayout[_t.Never]
@@ -4650,9 +4583,84 @@ class Apply(Map[T, T], _t.Generic[T]):
         super().__init__(inner, mapper)
 
 
+@_t.final
+class InScope(Widget[T], _t.Generic[T]):
+    """
+    A wrapper that draws a widget inside a scope, so theme rules for that scope
+    apply to it. The scope's :data:`~yuio.theme.MARKER` is not drawn;
+    :class:`Line` and :class:`Text` draw it when given ``marker=True``.
+
+    :param inner:
+        widget to draw inside the scope.
+    :param scopes:
+        scopes to open, each directly inside the one before,
+        as in :meth:`RenderContext.scope`.
+    :param attrs:
+        attributes of the last scope, when all scopes are given as names.
+    :raises:
+        :class:`ValueError` and :class:`TypeError`, as :meth:`RenderContext.scope` does.
+    :example:
+        .. code-block:: python
+
+            error = InScope(Text("no space left", marker=True), "msg", tag="error")
+
+    """
+
+    @_t.overload
+    def __init__(
+        self,
+        inner: Widget[T],
+        /,
+        *scopes: str | yuio.color.Color | tuple[str, _t.Mapping[str, str | int | None]],
+    ): ...
+    @_t.overload
+    def __init__(
+        self, inner: Widget[T], name: str, /, *names: str, **attrs: str | int | None
+    ): ...
+    def __init__(
+        self,
+        inner: Widget[T],
+        /,
+        *scopes: yuio.theme._ScopeArg,
+        **attrs: str | int | None,
+    ):
+        self._inner = inner
+        self._scopes = scopes
+        self._attrs = attrs
+        yuio.theme._check_scopes(scopes, attrs)
+
+    def event(self, e: KeyboardEvent, /) -> Result[T] | None:
+        return self._inner.event(e)
+
+    def layout(self, rc: RenderContext, /) -> tuple[int, int]:
+        with rc.scope(*self._scopes, **self._attrs):
+            return self._inner.layout(rc)
+
+    def draw(self, rc: RenderContext, /):
+        with rc.scope(*self._scopes, **self._attrs):
+            self._inner.draw(rc)
+
+    @property
+    def help_data(self) -> WidgetHelp:
+        return self._inner.help_data
+
+
 class Task(Widget[_t.Never]):
     """
     Widget that's used to render :class:`~yuio.io.Task`\\ s.
+
+    A task draws inside the ``task`` scope, with ``status`` set to its
+    :class:`~yuio.widget.Task.Status` value. A running task shows a progress bar
+    or a frame of :data:`~yuio.theme.SPINNER`, and any other task shows
+    :data:`~yuio.theme.SPINNER_STATIC`. The spinner frame and
+    :data:`~yuio.theme.SPINNER_STATIC` draw in the color of a ``marker`` scope;
+    printed as text, a task shows its :data:`~yuio.theme.MARKER` there instead.
+    ``sep``, ``progress`` and ``aside`` scopes color the separators, the progress
+    and the comment. The bar draws inside a ``bar`` scope, which gives its
+    :data:`~yuio.theme.BAR_START`, :data:`~yuio.theme.BAR_END`,
+    :data:`~yuio.theme.BAR_DONE`, :data:`~yuio.theme.BAR_PENDING` and
+    :data:`~yuio.theme.BAR_TRANSITION`; its cells draw in ``done`` and ``pending``
+    scopes, each of which can lay a :data:`~yuio.theme.GRADIENT` over its color.
 
     """
 
@@ -4705,8 +4713,10 @@ class Task(Widget[_t.Never]):
 
         self.status: Task.Status = Task.Status.PENDING
 
-        self._cached_msg: yuio.string.ColorizedString | None = None
-        self._cached_comment: yuio.string.ColorizedString | None = None
+        self._cached_msg: tuple[_t.Hashable, yuio.string.ColorizedString] | None = None
+        self._cached_comment: tuple[_t.Hashable, yuio.string.ColorizedString] | None = (
+            None
+        )
 
     @_t.overload
     def progress(self, progress: float | None, /, *, ndigits: int = 2): ...
@@ -4867,18 +4877,17 @@ class Task(Widget[_t.Never]):
 
         res = yuio.string.ColorizedString()
 
-        status = self.status.value
+        with ctx.scope("task", status=self.status.value):
+            if marker := ctx.get(yuio.theme.MARKER):
+                res += ctx.get_color("marker")
+                res += marker
 
-        if decoration := ctx.get_msg_decoration("task"):
-            res += ctx.get_color(f"task/decoration:{status}")
-            res += decoration
-
-        res += self._format_task_msg(ctx)
-        res += ctx.get_color(f"task:{status}")
-        res += " - "
-        res += ctx.get_color(f"task/progress:{status}")
-        res += self.status.value
-        res += ctx.get_color(f"task:{status}")
+            res += self._format_task_msg(ctx)
+            res += ctx.get_color("sep")
+            res += " - "
+            res += ctx.get_color("progress")
+            res += self.status.value
+            res += ctx.get_color("sep")
 
         return res
 
@@ -4890,15 +4899,8 @@ class Task(Widget[_t.Never]):
 
         """
 
-        if self._cached_msg is None:
-            msg = yuio.string.colorize(
-                self._msg,
-                *self._args,
-                default_color=f"task/heading:{self.status.value}",
-                ctx=ctx,
-            )
-            self._cached_msg = msg
-        return self._cached_msg
+        msg = yuio.string.colorize(self._msg, *self._args, ctx=ctx)
+        return msg.with_base_color(ctx.get(yuio.theme.COLOR))
 
     def _format_task_comment(
         self, rc: RenderContext
@@ -4908,17 +4910,20 @@ class Task(Widget[_t.Never]):
 
         """
 
-        if self.status is not Task.Status.RUNNING:
+        if self.status is not Task.Status.RUNNING or self._comment is None:
             return None
-        if self._cached_comment is None and self._comment is not None:
-            comment = yuio.string.colorize(
-                self._comment,
-                *(self._comment_args or ()),
-                default_color=f"task/comment:{self.status.value}",
-                ctx=rc.make_repr_context(),
-            )
-            self._cached_comment = comment
-        return self._cached_comment
+        with rc.scope("aside"):
+            ctx = rc.make_repr_context()
+            key = ctx.cache_key
+            cached = self._cached_comment
+            if cached is None or cached[0] != key:
+                comment = yuio.string.colorize(
+                    self._comment,
+                    *(self._comment_args or ()),
+                    ctx=ctx,
+                )
+                cached = self._cached_comment = key, comment
+        return cached[1]
 
     def _draw_task(self, rc: RenderContext):
         """
@@ -4926,13 +4931,17 @@ class Task(Widget[_t.Never]):
 
         """
 
-        self._draw_task_progressbar(rc)
-        rc.write(self._format_task_msg(rc.make_repr_context()))
-        self._draw_task_progress(rc)
-        if comment := self._format_task_comment(rc):
-            rc.set_color_path(f"task:{self.status.value}")
-            rc.write(" - ")
-            rc.write(comment)
+        with rc.scope("task", status=self.status.value):
+            self._draw_task_progressbar(rc)
+            ctx = rc.make_repr_context()
+            key = ctx.cache_key
+            if self._cached_msg is None or self._cached_msg[0] != key:
+                self._cached_msg = key, self._format_task_msg(ctx)
+            rc.write(self._cached_msg[1])
+            self._draw_task_progress(rc)
+            if comment := self._format_task_comment(rc):
+                rc.write(" - ", color="sep")
+                rc.write(comment, color="aside")
 
     def _draw_task_progress(self, rc: RenderContext):
         """
@@ -4941,55 +4950,49 @@ class Task(Widget[_t.Never]):
         """
 
         if self.status is not Task.Status.RUNNING:
-            rc.set_color_path(f"task:{self.status.value}")
-            rc.write(" - ")
-            rc.set_color_path(f"task/progress:{self.status.value}")
-            rc.write(self.status.value)
+            rc.write(" - ", color="sep")
+            rc.write(self.status.value, color="progress")
         elif self._progress_done is not None:
-            rc.set_color_path(f"task:{self.status.value}")
-            rc.write(" - ")
-            rc.set_color_path(f"task/progress:{self.status.value}")
-            rc.write(self._progress_done)
+            rc.write(" - ", color="sep")
+            rc.write(self._progress_done, color="progress")
             if self._progress_total is not None:
-                rc.set_color_path(f"task:{self.status.value}")
-                rc.write("/")
-                rc.set_color_path(f"task/progress:{self.status.value}")
-                rc.write(self._progress_total)
+                rc.write("/", color="sep")
+                rc.write(self._progress_total, color="progress")
 
     def _draw_task_progressbar(self, rc: RenderContext):
         """
-        Draw task's progressbar.
+        Draw everything that goes before task's message: a progressbar, a spinner
+        if the bar can't be drawn, or a static symbol if the task is not running;
+        and a space after it.
 
         """
 
-        progress_bar_start_symbol = rc.get_msg_decoration("progress_bar/start_symbol")
-        progress_bar_end_symbol = rc.get_msg_decoration("progress_bar/end_symbol")
-        total_width = (
-            rc.theme.progress_bar_width
-            - yuio.string.line_width(progress_bar_start_symbol)
-            - yuio.string.line_width(progress_bar_end_symbol)
-        )
-        progress_bar_done_symbol = rc.get_msg_decoration("progress_bar/done_symbol")
-        progress_bar_pending_symbol = rc.get_msg_decoration(
-            "progress_bar/pending_symbol"
-        )
-        if self.status != Task.Status.RUNNING:
-            rc.set_color_path(f"task/decoration:{self.status.value}")
-            rc.write(rc.get_msg_decoration("spinner/static_symbol"))
-        elif (
-            self._progress is None
-            or total_width <= 1
-            or not progress_bar_done_symbol
-            or not progress_bar_pending_symbol
-        ):
-            rc.set_color_path(f"task/decoration:{self.status.value}")
-            spinner_pattern = rc.get_msg_decoration("spinner/pattern")
-            if spinner_pattern:
-                rc.write(spinner_pattern[rc.spinner_state % len(spinner_pattern)])
-        else:
-            transition_pattern = rc.get_msg_decoration(
-                "progress_bar/transition_pattern"
+        if self.status is not Task.Status.RUNNING:
+            rc.write(rc.get(yuio.theme.SPINNER_STATIC), color="marker")
+        elif not self.__draw_bar(rc) and (frames := rc.get(yuio.theme.SPINNER)):
+            rc.write(frames[rc.spinner_state % len(frames)], color="marker")
+        rc.write(" ", color="sep")
+
+    def __draw_bar(self, rc: RenderContext) -> bool:
+        # Draws nothing and returns `False` if the bar has no room, no progress
+        # to show, or no symbol for a done or pending cell.
+
+        if self._progress is None:
+            return False
+
+        with rc.scope("bar"):
+            start_symbol = rc.get(yuio.theme.BAR_START)
+            end_symbol = rc.get(yuio.theme.BAR_END)
+            total_width = (
+                rc.theme.progress_bar_width
+                - _line_width(start_symbol)
+                - _line_width(end_symbol)
             )
+            done_symbol = rc.get(yuio.theme.BAR_DONE)
+            pending_symbol = rc.get(yuio.theme.BAR_PENDING)
+            if total_width <= 1 or not done_symbol or not pending_symbol:
+                return False
+            transition_pattern = rc.get(yuio.theme.BAR_TRANSITION)
 
             progress = max(0, min(1, self._progress))
             if transition_pattern:
@@ -5001,40 +5004,40 @@ class Task(Widget[_t.Never]):
                 transition_factor = 0
                 transition_width = 0
 
-            rc.set_color_path(f"task/progressbar:{self.status.value}")
-            rc.write(progress_bar_start_symbol)
+            rc.write(start_symbol)
 
-            done_color = yuio.color.Color.lerp(
-                rc.theme.get_color("task/progressbar/done/start"),
-                rc.theme.get_color("task/progressbar/done/end"),
-            )
+            with rc.scope("done"):
+                done_color = yuio.color.Color.lerp(*rc.get(yuio.theme.GRADIENT))
+                if done_color(0) == done_color(1):
+                    rc.write(done_symbol * done_width, color=done_color(0))
+                else:
+                    for i in range(done_width):
+                        rc.write(done_symbol, color=done_color(i / (total_width - 1)))
 
-            for i in range(done_width):
-                rc.set_color(done_color(i / (total_width - 1)))
-                rc.write(progress_bar_done_symbol)
+                if transition_pattern and done_width < total_width:
+                    rc.write(
+                        transition_pattern[
+                            int(len(transition_pattern) * transition_factor - 1)
+                        ],
+                        color=done_color(done_width / (total_width - 1)),
+                    )
 
-            if transition_pattern and done_width < total_width:
-                rc.set_color(done_color(done_width / (total_width - 1)))
-                rc.write(
-                    transition_pattern[
-                        int(len(transition_pattern) * transition_factor - 1)
-                    ]
-                )
+            with rc.scope("pending"):
+                pending_color = yuio.color.Color.lerp(*rc.get(yuio.theme.GRADIENT))
+                first = done_width + transition_width
+                if pending_color(0) == pending_color(1):
+                    rc.write(
+                        pending_symbol * (total_width - first), color=pending_color(0)
+                    )
+                else:
+                    for i in range(first, total_width):
+                        rc.write(
+                            pending_symbol, color=pending_color(i / (total_width - 1))
+                        )
 
-            pending_color = yuio.color.Color.lerp(
-                rc.theme.get_color("task/progressbar/pending/start"),
-                rc.theme.get_color("task/progressbar/pending/end"),
-            )
+            rc.write(end_symbol)
 
-            for i in range(done_width + transition_width, total_width):
-                rc.set_color(pending_color(i / (total_width - 1)))
-                rc.write(progress_bar_pending_symbol)
-
-            rc.set_color_path(f"task/progressbar:{self.status.value}")
-            rc.write(progress_bar_end_symbol)
-
-        rc.set_color_path(f"task:{self.status.value}")
-        rc.write(" ")
+        return True
 
     def __colorized_str__(self, ctx: yuio.string.ReprContext) -> _ColorizedString:
         return self._format_task(ctx)
@@ -5089,6 +5092,7 @@ class LogTask(Task):
     def draw(self, rc: RenderContext):
         self._draw_task(rc)
 
+        # Outside the task's scope, whose bold would reach the lines.
         for i, line in enumerate(self._log_lines, start=1):
             if i >= rc.height:
                 break

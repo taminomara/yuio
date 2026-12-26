@@ -24,27 +24,15 @@ in a :class:`Theme` object:
 
     .. autoattribute:: spinner_update_rate_ms
 
-    .. autoattribute:: msg_decorations_unicode
-
-    .. automethod:: set_msg_decoration_unicode
-
-    .. automethod:: _set_msg_decoration_unicode_if_not_overridden
-
-    .. autoattribute:: msg_decorations_ascii
-
-    .. automethod:: set_msg_decoration_ascii
-
-    .. automethod:: _set_msg_decoration_ascii_if_not_overridden
-
     .. autoattribute:: colors
 
     .. automethod:: set_color
 
-    .. automethod:: _set_color_if_not_overridden
+    .. autoattribute:: rules
 
-    .. automethod:: get_color
+    .. automethod:: add_rule
 
-    .. automethod:: to_color
+    .. automethod:: resolve_color
 
     .. automethod:: check
 
@@ -61,423 +49,1520 @@ Use the following loader to create an instance of the default theme:
 .. autoclass:: DefaultTheme
 
 
-.. _all-color-paths:
+Scopes, rules and slots
+-----------------------
 
-Color paths
+Code that renders output can open *scopes* around its work, such as ``report``
+or ``row[status=failed]``: a name with optional attributes. The scopes open
+at one moment form a chain, outermost first. A theme's :attr:`~Theme.rules`
+match chains of scopes with selectors, and give the innermost scope a color
+and values for *slots*: typed properties, such as the marker before a heading.
+Rendering code opens scopes and reads slots through its context,
+see :meth:`ReprContext.scope <yuio.string.ReprContext.scope>`
+and :meth:`ReprContext.get <yuio.string.ReprContext.get>`. The scopes Yuio opens
+are listed in :ref:`builtin-scopes`, and the slots it reads
+in :ref:`builtin-slots`.
+
+**Example:**
+
+.. code-block:: python
+
+    class MyTheme(yuio.theme.DefaultTheme):
+        rules = {
+            "report": "bold",
+            "report > row[status=failed]": [
+                "red",
+                yuio.theme.MARKER("✗ ", ascii="x "),
+            ],
+        }
+
+.. invisible-code-block: python
+
+    import yuio.string
+
+    ctx = yuio.string.ReprContext.make_dummy(theme=MyTheme())
+
+Code that renders a report with this theme reads:
+
+.. code-block:: python
+
+    with ctx.scope("report").scope("row", status="failed"):
+        marker = ctx.get(yuio.theme.MARKER)  # "✗ ", or "x " without Unicode
+        color = ctx.get(yuio.theme.COLOR)  # bold red
+
+.. invisible-code-block: python
+
+    assert marker == "✗ "
+    assert color == yuio.color.Color.STYLE_BOLD | yuio.color.Color.FORE_RED
+
+To render one value of a message inside a scope, wrap it
+in :class:`yuio.string.InScope`; for a widget, use :class:`yuio.widget.InScope`.
+
+Names of scopes and colors are lowercase: a letter, then letters, digits,
+``-`` or ``_``. A selector is a list of parts, each matching one scope:
+
+-   a part is a name, or ``*`` for any scope, followed by attribute tests
+    such as ``[status=failed]``;
+-   parts are separated by spaces, meaning "anywhere inside",
+    or by ``>``, meaning "directly inside";
+-   the last part matches the innermost scope.
+
+An attribute name is a lowercase letter, then lowercase letters, digits
+or ``_``. A test's value is letters, digits, ``_``, ``:`` or ``-``; a scope
+whose attribute value has other characters opens as usual, but no test
+matches that attribute.
+
+A rule gives color text, a :class:`~yuio.color.Color`, a :class:`SlotValue`
+made by calling a slot, or a list of them. Color text is color names
+from :attr:`~Theme.colors` and color codes (``#rrggbb`` for a foreground,
+``bg#rrggbb`` for a background), separated by spaces; it and
+a :class:`~yuio.color.Color` stand for calling :data:`COLOR` with them.
+In a list, all of them stand for one call, which lays them over each other
+in order, unless a call of :data:`COLOR` splits them. If a list sets a slot twice,
+the last value wins, and the theme warns with :class:`ThemeWarning`.
+
+When several rules match a scope, the one with more conditions ranks higher;
+each name and each attribute test in a selector is a condition. Among rules
+with as many conditions, the one written later ranks higher, and rules
+of a derived class are written after those of its bases.
+
+-   A scope's color is the colors of all matching rules laid over each other,
+    from the lowest rank to the highest, and laid over the color
+    of the enclosing scope. A scope whose name is a color name
+    of :attr:`~Theme.colors` also takes that color, ranked below every rule
+    written with a condition. A lone ``*`` rule matches inner scopes too,
+    so there the color it sets covers the color of the enclosing scope.
+-   A slot reads as the value of the highest-ranked rule that sets it,
+    or as the slot's :attr:`~Slot.unset` value when no rule does.
+    A :class:`StackingSlot` and an :class:`InheritingSlot` combine values instead.
+-   A slot that holds text has one text for terminals that show Unicode, and one
+    for those that don't, and reads as the text for its terminal. A value that has
+    only one of them takes the other from the next-ranked rule that has it.
+
+.. autoclass:: Scope()
+
+    .. automethod:: scope
+
+    .. automethod:: get_color
+
+    .. automethod:: get
+
+.. autoclass:: ThemeError
+
+.. autoclass:: ThemeWarning
+
+.. autoclass:: RecursiveThemeWarning
+
+
+Slots
+~~~~~
+
+.. autoclass:: Slot
+
+    .. autoattribute:: name
+
+    .. autoproperty:: unset
+
+    .. automethod:: __call__
+
+    .. automethod:: resolve
+
+.. autoclass:: ThemeResolver
+
+    .. autoattribute:: is_unicode
+
+    .. automethod:: resolve_color
+
+.. autoclass:: StackingSlot
+
+    .. automethod:: stack
+
+.. autoclass:: InheritingSlot
+
+    .. automethod:: inherit
+
+.. autoclass:: SlotValue
+
+    .. autoattribute:: slot
+
+    .. autoattribute:: value
+
+.. autoclass:: TextVariants
+
+    .. autoattribute:: unicode
+
+    .. autoattribute:: ascii
+
+    .. automethod:: get
+
+.. autoclass:: TextSlot
+
+    .. automethod:: __call__
+
+.. autoclass:: CharSlot
+
+    .. automethod:: __call__
+
+.. autoclass:: FramesSlot
+
+    .. automethod:: __call__
+
+.. autoclass:: RulerSlot
+
+    .. automethod:: __call__
+
+.. autoclass:: RulerParts
+
+    .. autoattribute:: left_start
+
+    .. autoattribute:: left_middle
+
+    .. autoattribute:: left_end
+
+    .. autoattribute:: middle
+
+    .. autoattribute:: right_start
+
+    .. autoattribute:: right_middle
+
+    .. autoattribute:: right_end
+
+.. autoclass:: GradientSlot
+
+    .. automethod:: __call__
+
+.. autoclass:: ColorSlot
+
+    .. automethod:: __call__
+
+.. autodata:: COLOR
+
+
+.. _builtin-slots:
+
+Built-in slots
+~~~~~~~~~~~~~~
+
+Yuio's components read these slots, each in the scope listed under "Read in",
+so a rule that sets one names that scope. A value draws in the color
+of the leaf scope listed under "Colored with", opened inside the scope
+it was read in.
+
+.. list-table::
+    :header-rows: 1
+
+    *   - Slot
+        - Kind
+        - Read in
+        - Colored with
+    *   - :data:`yuio.theme.COLOR`
+        - :class:`ColorSlot`
+        - ``*``
+        - the scope itself
+    *   - :data:`yuio.theme.MARKER`
+        - :class:`TextSlot`
+        - ``msg``, ``heading``, ``question``, ``task``, ``pane``, ``item``,
+          ``quote``, ``codeblock``, ``title``, ``body``, ``input``,
+          ``option[active=yes]``, ``help-menu``, and the innermost scope given
+          to :class:`~yuio.widget.Line` or :class:`~yuio.widget.Text`
+        - ``marker``
+    *   - :data:`yuio.theme.CHECK_MARK`
+        - :class:`TextSlot`
+        - ``option[selected=yes]``, ``option[selected=no]``
+        - ``marker``
+    *   - :data:`yuio.theme.KEY_LABEL`
+        - :class:`TextSlot`
+        - ``kbd``
+        - the scope itself, without ``key``, inside ``action``
+    *   - :data:`yuio.theme.SEPARATOR`
+        - :class:`TextSlot`
+        - ``role``
+        - ``sep``
+    *   - :data:`yuio.theme.BREAK`
+        - :class:`TextSlot`
+        - ``break``
+        - the scope itself
+    *   - :data:`yuio.theme.OVERFLOW`
+        - :class:`CharSlot`
+        - ``*``
+        - the scope itself, as part of the text it ends; ``punct``
+          in :class:`yuio.desc.Ellipsis`
+    *   - :data:`yuio.theme.SPINNER`
+        - :class:`FramesSlot`
+        - ``task``
+        - ``marker``
+    *   - :data:`yuio.theme.SPINNER_STATIC`
+        - :class:`CharSlot`
+        - ``task``
+        - ``marker``
+    *   - :data:`yuio.theme.BAR_START`
+        - :class:`TextSlot`
+        - ``bar``
+        - the scope itself
+    *   - :data:`yuio.theme.BAR_END`
+        - :class:`TextSlot`
+        - ``bar``
+        - the scope itself
+    *   - :data:`yuio.theme.BAR_DONE`
+        - :class:`CharSlot`
+        - ``bar``
+        - ``done``
+    *   - :data:`yuio.theme.BAR_PENDING`
+        - :class:`CharSlot`
+        - ``bar``
+        - ``pending``
+    *   - :data:`yuio.theme.BAR_TRANSITION`
+        - :class:`FramesSlot`
+        - ``bar``
+        - ``done``
+    *   - :data:`yuio.theme.GRADIENT`
+        - :class:`GradientSlot`
+        - ``done``, ``pending``
+        - laid over the scope itself
+    *   - :data:`yuio.theme.RULER`
+        - :class:`RulerSlot`
+        - ``hr``
+        - the scope itself
+
+.. autodata:: MARKER
+
+.. autodata:: CHECK_MARK
+
+.. autodata:: KEY_LABEL
+
+.. autodata:: SEPARATOR
+
+.. autodata:: BREAK
+
+.. autodata:: OVERFLOW
+
+.. autodata:: SPINNER
+
+.. autodata:: SPINNER_STATIC
+
+.. autodata:: BAR_START
+
+.. autodata:: BAR_END
+
+.. autodata:: BAR_DONE
+
+.. autodata:: BAR_PENDING
+
+.. autodata:: BAR_TRANSITION
+
+.. autodata:: GRADIENT
+
+.. autodata:: RULER
+
+
+.. _builtin-scopes:
+
+Built-in scopes
+---------------
+
+Yuio's components open the scopes below around what they draw. Content
+that a component renders inside itself sits under that component's chain.
+For example, an argument of a log message formatted with ``%#r`` is under
+``log[level=…] field[name=colMessage] hl[syntax=repr]``, while the other
+fields of a log record are colored by their ``field`` but not rendered
+inside it; and a message in a task's pane is under ``task pane msg[tag=…]``.
+
+In the trees below, a line holds one scope, or several sibling scopes separated
+by two spaces, and two spaces of indentation show a scope opened directly
+inside the one above. ``name[attr]`` is a scope that carries the attribute
+``attr``, and ``name[attr=value]`` one that always carries that value.
+A line ``*`` under a scope marks that it holds rendered content of any kind,
+such as a message's text or a document's blocks.
+
+An attribute value that is not letters, digits, ``_``, ``:`` or ``-``,
+such as the syntax ``c++``, still opens its scope, but no selector can test it.
+
+
+Messages
+~~~~~~~~
+
+:func:`yuio.io.info` and the other message functions draw a message inside
+``msg``, and so does :func:`yuio.io.raw` given a ``tag``. The message's
+:data:`MARKER` draws before it:
+
+.. code-block:: text
+
+    msg[tag]
+      *
+      marker
+
+.. list-table::
+    :header-rows: 1
+
+    *   - Attribute
+        - Values
+    *   - ``msg[tag]``
+        - ``info``, ``warning``, ``success``, ``error``, ``failure``,
+          or the ``tag`` given to :func:`yuio.io.raw`
+
+
+Headings
+~~~~~~~~
+
+:func:`yuio.io.heading` draws a heading inside ``heading``, with its
+:data:`MARKER` before it. Documents and command-line help draw their
+headings in the same scope:
+
+.. code-block:: text
+
+    heading[level]
+      *
+      marker
+
+.. list-table::
+    :header-rows: 1
+
+    *   - Attribute
+        - Values
+    *   - ``heading[level]``
+        - the ``level`` given to :func:`yuio.io.heading`, ``1`` by default,
+          or a document heading's level, from ``1``; absent wherever else
+          ``heading`` opens, such as in command-line help and its usage line,
+          an error's help, the help menu and a traceback
+
+
+Questions
+~~~~~~~~~
+
+:func:`yuio.io.ask` and :func:`yuio.io.wait_for_user` draw a question inside
+``question``, with its :data:`MARKER` before it. When they run a widget,
+``question`` opens inside ``widget``, and the line that reports an answer
+the widget can't parse opens ``msg[tag=error]`` inside ``question``:
+
+.. code-block:: text
+
+    question
+      *
+      marker  default  answer
+      details
+        *
+      hint
+        *
+      msg[tag=error]
+        *
+        marker
+
+
+Rulers
+~~~~~~
+
+:func:`yuio.io.hr` and :class:`yuio.string.Hr` draw a ruler from the parts
+of :data:`RULER`, in the color of ``hr``. The text in the middle renders
+outside it:
+
+.. code-block:: text
+
+    hr[weight]
+
+.. list-table::
+    :header-rows: 1
+
+    *   - Attribute
+        - Values
+    *   - ``hr[weight]``
+        - the ``weight`` given to :func:`yuio.io.hr` or :class:`yuio.string.Hr`,
+          ``1`` by default; :class:`DefaultTheme` draws rulers for ``1`` and ``2``
+
+
+Tasks
+~~~~~
+
+A :class:`yuio.io.Task` draws inside ``task``. A running task shows its
+progress bar inside ``bar``, or a frame of :data:`SPINNER`; any other task
+shows :data:`SPINNER_STATIC`, and a task printed as text shows its
+:data:`MARKER`. ``aside`` holds the task's comment, and ``more`` is the row
+that counts hidden tasks. Messages of a :class:`yuio.io.LogTask` render
+inside ``pane``, after the pane's :data:`MARKER`:
+
+.. code-block:: text
+
+    task[status]
+      *
+      marker  sep  progress  aside  more
+      bar
+        done  pending
+      pane
+        *
+        marker
+
+.. list-table::
+    :header-rows: 1
+
+    *   - Attribute
+        - Values
+    *   - ``task[status]``
+        - ``pending``, ``running``, ``done`` or ``error``, the task's
+          :class:`~yuio.widget.Task.Status`; absent around a pane
+          and the row of hidden tasks
+
+
+Logging
+~~~~~~~
+
+:class:`yuio.io.Formatter` formats a log record inside ``log``, and colors
+each field with the ``field`` of its name inside it. The color tags
+of the format render inside ``log``, and the arguments of ``%(colMessage)s``
+inside its ``field``:
+
+.. code-block:: text
+
+    log[level]
+      *
+      field[name]
+        *
+
+.. list-table::
+    :header-rows: 1
+
+    *   - Attribute
+        - Values
+    *   - ``log[level]``
+        - the record's level name in lower case, such as ``info``
+    *   - ``field[name]``
+        - the name of a log record attribute, such as ``asctime``,
+          or ``colMessage``
+
+
+Tracebacks
+~~~~~~~~~~
+
+The highlighter for the ``tb`` syntax draws a traceback inside ``traceback``,
+and each frame's lines inside ``frame``. Messages that print an exception
+and :class:`yuio.io.Formatter` use it. A frame's code is highlighted
+as Python, and the line that marks the failing code draws in ``error``:
+
+.. code-block:: text
+
+    hl[syntax=tb]
+      traceback
+        heading  message
+        frame[origin]
+          path  lineno  func  error  hl[syntax=py]
+
+.. list-table::
+    :header-rows: 1
+
+    *   - Attribute
+        - Values
+    *   - ``frame[origin]``
+        - ``lib`` for a frame whose file's path has a ``lib/python…``,
+          ``lib64/python…`` or ``lib/site-packages`` directory, as the standard
+          library and installed packages have on Linux and macOS; ``usr`` for
+          any other
+
+
+Highlighted code
+~~~~~~~~~~~~~~~~
+
+:meth:`SyntaxHighlighter.highlight <yuio.hl.SyntaxHighlighter.highlight>`
+draws code inside ``hl``. Each token opens a scope inside it, and each ``/``
+step of a token's name opens a scope inside the one before, so ``str/esc``
+is ``esc`` inside ``str``. A state with a :attr:`~yuio.hl.State.base_color`
+opens its tokens inside the base's scopes, so an escape in a JSON string
+is ``str str esc``. The built-in highlighters use these tokens:
+
+.. code-block:: text
+
+    hl[syntax]
+      kwd  comment  punct  key  anchor  prog  flag
+      metavar  meta  added  removed  error
+      str
+        esc  prefix
+      lit
+        builtin  date
+        num
+          dec  hex  oct  bin
+      type
+        builtin  user
+      doctest_marker
+        start  continue
+
+Usage lines and the hints of values draw under ``hl[syntax=sh-usage]``,
+and :class:`~yuio.string.ReprContext` draws a highlighted value, such as
+a ``%#r`` argument, under ``hl[syntax=repr]``, where it highlights the repr
+of a plain value as Python; a multiline value, such as a ``%+r`` argument,
+takes the color of ``hl[syntax=repr]`` from its first line break. Each reads
+these leaves too:
+
+.. code-block:: text
+
+    hl[syntax=sh-usage]
+      prog  flag  metavar  value  punct  str
+
+    hl[syntax=repr]
+      type  punct  param  more  space
+
+.. list-table::
+    :header-rows: 1
+
+    *   - Attribute
+        - Values
+    *   - ``hl[syntax]``
+        - the highlighter's canonical name: ``py``, ``sh``, ``sh-usage``,
+          ``json``, ``toml``, ``yaml``, ``diff``, ``tb`` or ``text``; ``repr``
+          for highlighted and multiline values; the syntax a code block names
+          when no highlighter knows it
+
+
+Documents
+~~~~~~~~~
+
+:class:`yuio.doc.Formatter` draws a document inside ``doc``; :func:`yuio.io.md`,
+:func:`yuio.io.rst` and command-line help use it. Each block opens a scope,
+and the block's glyph, such as a bullet or a footnote's label, draws
+in ``marker`` inside it; a thematic break draws its :data:`BREAK` in ``break``.
+Links, roles and the other inline spans open scopes in the text
+of a paragraph, a heading or an admonition's title:
+
+.. code-block:: text
+
+    doc
+      heading[level]
+        *
+        marker
+      paragraph
+        *
+        link
+          *
+        role[name]
+          *
+          accelerator  variable  sep  code
+      list
+        item
+          *
+          marker
+      quote
+        *
+        marker
+      admonition[kind]
+        title
+          *
+          marker
+        body
+          *
+          marker
+      codeblock
+        marker  hl[syntax]
+      footnote
+        *
+        marker
+      break
+
+A role that no handler knows opens ``code`` inside it, and
+:class:`DefaultTheme` has no rule for ``role`` alone, so a theme restyles
+such roles with ``role code``.
+
+.. list-table::
+    :header-rows: 1
+
+    *   - Attribute
+        - Values
+    *   - ``heading[level]``
+        - the heading's level, from ``1``
+    *   - ``admonition[kind]``
+        - the admonition's type, such as ``note``, ``warning``
+          or ``versionadded``
+    *   - ``role[name]``
+        - the role's name, such as ``flag``, ``code`` or ``cli:cmd``
+
+
+Widgets
+~~~~~~~
+
+:meth:`Widget.run <yuio.widget.Widget.run>` opens ``widget`` once, around
+everything the widget draws. :class:`~yuio.widget.InScope` opens the scopes it is
+given around another widget. :class:`~yuio.widget.Line`
+and :class:`~yuio.widget.Text` given ``marker=True`` draw the open
+scope's :data:`MARKER` before their text, and a :class:`~yuio.widget.Grid` given
+``checkable=True`` draws a :data:`CHECK_MARK` before each option.
+The help bar and the help menu read each key's :data:`KEY_LABEL`
+in ``kbd[key]``:
+
+.. code-block:: text
+
+    widget
+      *
+      marker
+      input
+        marker  placeholder  esc  error
+      search
+        input
+      grid
+        empty
+        option[active][selected][kind]
+          marker  prefix  suffix
+          aside
+            punct
+        status
+          number
+      help-bar
+        kbd[key]  sep
+        action
+          *
+          kbd  sep
+        hint
+          *
+      help-menu
+        kbd[key]  marker  heading  empty
+        action
+          *
+          kbd  sep
+      question
+        *
+
+.. list-table::
+    :header-rows: 1
+
+    *   - Attribute
+        - Values
+    *   - ``option[active]``
+        - ``yes`` on the option under the cursor, absent on the others
+    *   - ``option[selected]``
+        - ``yes`` on a selected option, ``no`` on an option that can be ticked
+          and isn't, absent on the others
+    *   - ``option[kind]``
+        - the option's :attr:`~yuio.widget.Option.color_tag`, absent when it has
+          none; completions of files use ``file``, ``dir``, ``exec``,
+          ``symlink``, ``socket``, ``pipe``, ``block_device`` and ``char_device``,
+          and corrected spellings ``original`` and ``corrected``
+    *   - ``kbd[key]``
+        - ``ctrl``, ``alt`` or ``shift`` for a modifier, the name
+          of a :class:`~yuio.widget.Key` in lower case, such as ``enter``
+          or ``arrow_up``, ``space``, or a character
+
+
+Command-line help
+~~~~~~~~~~~~~~~~~
+
+The help of a :class:`yuio.app.App` draws inside ``cli-help`` as a document,
+with blocks of its own: the usage line, section headings, and a row for each
+option, argument and subcommand. A row holds the item's help, and ``tail``
+its aliases and default value; ``more`` counts the global options left out:
+
+.. code-block:: text
+
+    cli-help
+      doc
+        usage
+          heading  hl[syntax=sh-usage]
+        heading
+          *
+          marker
+        row
+          *
+          hl[syntax=sh-usage]
+          tail
+            hl[syntax=sh-usage]
+            code
+              hl[syntax=repr]
+        more
+
+
+Command-line errors
+~~~~~~~~~~~~~~~~~~~
+
+A :class:`yuio.cli.ArgumentError` draws inside ``cli-error``: it echoes
+the command line inside ``echo``, reports the error in messages, and shows
+the option's help inside ``help``:
+
+.. code-block:: text
+
+    cli-error
+      echo
+        marker  hl[syntax=sh-usage]  error
+      msg[tag=failure]
+        *
+        msg[tag=error]
+      msg[tag=error]
+        *
+      help
+        *
+        heading  hl[syntax=sh-usage]  doc  tail
+
+A :class:`yuio.parse.ParsingError` that knows where its input failed echoes
+the input inside ``echo`` too, wherever it is printed:
+
+.. code-block:: text
+
+    echo
+      marker  error
+      hl[syntax=text]
+        error
+
+
+Spans
+~~~~~
+
+These scopes open wherever text is formatted. In a message or a format
+string, a backtick span opens ``code``, or ``flag`` when it holds a flag;
+in a document it is the role ``code``, or ``literal`` for single backticks
+in reStructuredText. An inline color tag opens the scopes it names. Documents
+open ``em`` and ``strong``. ``error`` marks an offending span, such as the part
+of an input that failed to parse. Every block's glyph draws in ``marker``.
+:class:`DefaultTheme`'s rule for ``marker`` reaches them all, and the rules
+for a block's own marker, such as ``heading > marker``, are laid over it:
+
+.. code-block:: text
+
+    code
+      *
+    flag  path  kbd  note  em  strong  gui  error  marker
+
+
+.. _color-names:
+
+Color names
 -----------
 
 .. _common-tags:
 
-.. color-path:: common tags
+Common tags
+~~~~~~~~~~~
 
-    :class:`BaseTheme` sets up commonly used colors that you can use
-    in formatted messages:
+:class:`BaseTheme` defines colors that you can use in inline color tags
+and as scope names:
 
-    -   ``code``: inline code,
-    -   ``note``: inline highlighting,
-    -   ``path``: file paths,
-    -   ``flag``: CLI flags,
-    -   ``bold``, ``b``: font style,
-    -   ``dim``, ``d``: font style,
-    -   ``italic``, ``i``: font style,
-    -   ``underline``, ``u``: font style,
-    -   ``inverse``: swap foreground and background colors,
-    -   ``regular``: no font style; cancels styles inherited from a parent path,
-    -   ``normal``: normal foreground,
-    -   ``muted``: muted foreground (see :attr:`~yuio.color.Color.FORE_NORMAL_DIM`),
-    -   ``red``: foreground,
-    -   ``green``: foreground,
-    -   ``yellow``: foreground,
-    -   ``blue``: foreground,
-    -   ``magenta``: foreground,
-    -   ``cyan``: foreground,
+-   ``code``: inline code,
+-   ``note``: inline highlighting,
+-   ``strong``: strong emphasis,
+-   ``em``: emphasis,
+-   ``path``: file paths,
+-   ``flag``: CLI flags,
+-   ``kbd``: keyboard keys,
+-   ``gui``: names of GUI elements,
+-   ``bold``, ``b``: font style,
+-   ``dim``, ``d``: font style,
+-   ``italic``, ``i``: font style,
+-   ``underline``, ``u``: font style,
+-   ``inverse``: swap foreground and background colors,
+-   ``regular``: no font style; turns off styles the enclosing scope has,
+-   ``normal``: normal foreground,
+-   ``muted``: muted foreground (see :attr:`~yuio.color.Color.FORE_NORMAL_DIM`),
+-   ``black``, ``red``, ``green``, ``yellow``, ``blue``, ``magenta``, ``cyan``,
+    ``white``: foreground.
 
-    .. note::
+.. note::
 
-        We don't define ``black`` and ``white`` because they can be invisible
-        with some terminal themes. Prefer ``muted`` when you need a muted color.
-
-        We also don't define tags for backgrounds because there's no way to tell
-        which foreground/background combination will be readable and which will not.
-        Prefer ``inverse`` when you need to add a background.
+    We don't define tags for backgrounds because there's no way to tell
+    which foreground/background combination will be readable and which will not.
+    Prefer ``inverse`` when you need to add a background.
 
 .. _main-colors:
 
-.. color-path:: main colors
+Main colors
+~~~~~~~~~~~
 
-    :class:`DefaultTheme` defines *main colors*, which you can override by subclassing.
+:class:`DefaultTheme` defines *main colors*, which you can override by subclassing:
 
-    -   ``heading_color``: for headings,
-    -   ``primary_color``: for main text,
-    -   ``accent_color``, ``accent_color_2``: for visually highlighted elements,
-    -   ``secondary_color``: for visually dimmed elements,
-    -   ``error_color``: for everything that indicates an error,
-    -   ``warning_color``: for everything that indicates a warning,
-    -   ``success_color``: for everything that indicates a success,
-    -   ``critical_color``: for critical or internal errors,
-    -   ``low_priority_color_a``: for auxiliary elements such as help widget,
-    -   ``low_priority_color_b``: for auxiliary elements such as help widget,
-        even lower priority.
+-   ``heading_color``: for headings,
+-   ``primary_color``: for main text,
+-   ``accent_color``, ``accent_color_2``: for visually highlighted elements,
+-   ``secondary_color``: for visually dimmed elements,
+-   ``error_color``: for everything that indicates an error,
+-   ``warning_color``: for everything that indicates a warning,
+-   ``success_color``: for everything that indicates a success,
+-   ``critical_color``: for critical or internal errors,
+-   ``low_priority_color_a``: for auxiliary elements such as help widget,
+-   ``low_priority_color_b``: for auxiliary elements such as help widget,
+    even lower priority.
 
 .. _term-colors:
 
-.. color-path:: `term/{color}`
-
-    :class:`DefaultTheme` will export default colors for the attached terminal
-    as :samp:`term/{color}`. This is useful when defining gradients for progress bars,
-    as they require exact color values for interpolation.
-
-    ``color`` can be one ``background``, ``foreground``, ``black``, ``bright_black``,
-    ``red``, ``bright_red``, ``green``, ``bright_green``, ``yellow``, ``bright_yellow``,
-    ``blue``, ``bright_blue``, ``magenta``, ``bright_magenta``,
-    ``cyan``, ``bright_cyan``, ``white``, or ``bright_white``.
-
-.. color-path:: `msg/decoration:{tag}`
-
-    Color for decorations in front of messages:
-
-    -   ``msg/decoration:info``: messages from :mod:`yuio.io.info`,
-    -   ``msg/decoration:warning``: messages from :mod:`yuio.io.warning`,
-    -   ``msg/decoration:error``: messages from :mod:`yuio.io.error`,
-    -   ``msg/decoration:success``: messages from :mod:`yuio.io.success`,
-    -   ``msg/decoration:failure``: messages from :mod:`yuio.io.failure`,
-    -   :samp:`msg/decoration:heading/{level}`: messages from :mod:`yuio.io.heading`
-        and headings in markdown,
-    -   ``msg/decoration:heading/section``: first-level headings in CLI help,
-    -   ``msg/decoration:question``: messages from :func:`yuio.io.ask`,
-    -   ``msg/decoration:list``: bullets in markdown,
-    -   ``msg/decoration:quote``: quote decorations in markdown,
-    -   ``msg/decoration:code``: code decorations in markdown,
-    -   ``msg/decoration:thematic_break``: thematic breaks
-        (i.e. horizontal rulers) in markdown,
-    -   :samp:`msg/decoration:hr/{weight}`: horizontal rulers (see :func:`yuio.io.hr`
-        and :func:`yuio.string.Hr`).
-
-.. color-path:: `msg/text:{tag}`
-
-    Color for the text part of messages:
-
-    -   ``msg/text:info`` and all other tags from ``msg/decoration``,
-    -   ``msg/text:paragraph``: plain text in markdown,
-    -   ``msg/text/details:question``: details under a question
-        from :func:`yuio.io.ask`,
-    -   :samp:`msg/text:code/{syntax}`: plain text in highlighted code blocks.
-
-.. color-path:: `task/...:{status}`
-
-    Running and finished tasks:
-
-    -   :samp:`task/decoration`: decoration before the task,
-    -   ``task/progressbar/done``: filled portion of the progress bar,
-    -   ``task/progressbar/done/start``: gradient start for the filled
-        portion of the progress bar,
-    -   ``task/progressbar/done/end``: gradient end for the filled
-        portion of the progress bar,
-    -   ``task/progressbar/pending``: unfilled portion of the progress bar,
-    -   ``task/progressbar/pending/start``: gradient start for the unfilled
-        portion of the progress bar,
-    -   ``task/progressbar/pending/end``: gradient end for the unfilled
-        portion of the progress bar,
-    -   ``task/heading``: task title,
-    -   ``task/progress``: number that indicates task progress,
-    -   ``task/comment``: task comment.
-
-    ``status`` can be ``running``, ``done``, or ``error``.
-
-.. color-path:: `hl/{token}:{syntax}`
-
-    Color for highlighted part of code:
-
-    -   ``hl/comment``: code comments,
-    -   ``hl/kwd``: keyword,
-    -   ``hl/lit``: non-string literals,
-    -   ``hl/lit/builtin``: built-in literals, i.e. ``None``, ``True``, ``False``,
-    -   ``hl/lit/num``: numeric literals,
-    -   ``hl/lit/num/bin``: binary numeric literals,
-    -   ``hl/lit/num/oct``: octal numeric literals,
-    -   ``hl/lit/num/dec``: decimal numeric literals,
-    -   ``hl/lit/num/hex``: hexadecimal numeric literals,
-    -   ``hl/lit/date``: date and time literals,
-    -   ``hl/key``: keys in YAML mappings and TOML tables, and TOML table names,
-    -   ``hl/anchor``: YAML anchors and aliases,
-    -   ``hl/punct``: punctuation,
-    -   ``hl/str``: string literals,
-    -   ``hl/str/esc``: escape sequences in strings,
-    -   ``hl/str/prefix``: string prefix, i.e. ``f`` in ``f"str"``,
-    -   ``hl/type``: type names,
-    -   ``hl/type/builtin``: type names for builtin types,
-    -   ``hl/type/user``: type names for user-defined types,
-    -   ``hl/meta``: diff meta info for diff highlighting, YAML directives
-        and document markers,
-    -   ``hl/added``: added lines in diff highlighting,
-    -   ``hl/removed``: removed lines in diff highlighting,
-    -   ``hl/prog``: program name in CLI usage and shell highlighting,
-    -   ``hl/flag``: CLI flags,
-    -   ``hl/metavar``: meta variables in CLI usage,
-    -   ``hl/value``: literal values and delimiters in CLI usage.
-
-.. color-path:: `tb/heading`
-                `tb/message`
-                `tb/frame/{location}/...`
-
-    For highlighted tracebacks:
-
-    -   ``tb/heading``: traceback heading,
-    -   ``tb/message``: error message,
-    -   :samp:`tb/frame/{location}/file/module`: module name,
-    -   :samp:`tb/frame/{location}/file/line`: line number,
-    -   :samp:`tb/frame/{location}/file/path`: file path,
-    -   :samp:`tb/frame/{location}/code`: code sample at the error line,
-    -   :samp:`tb/frame/{location}/highlight`: highlighting under the code sample.
+Terminal colors
+~~~~~~~~~~~~~~~
+
+:class:`DefaultTheme` defines :samp:`term_{name}` for each color
+of the terminal's palette: ``term_background``, ``term_foreground``,
+``term_black``, ``term_bright_black``, ``term_red``, ``term_bright_red``,
+``term_green``, ``term_bright_green``, ``term_yellow``, ``term_bright_yellow``,
+``term_blue``, ``term_bright_blue``, ``term_magenta``, ``term_bright_magenta``,
+``term_cyan``, ``term_bright_cyan``, ``term_white`` and ``term_bright_white``.
+Its :meth:`~Theme.for_term` sets them on a true-color terminal that reported
+its palette; elsewhere they set no color. They give an exact color where one
+is needed, as in a :data:`GRADIENT`.
+
+"""
+
+from __future__ import annotations
+
+import abc
+import contextvars
+import copy
+import dataclasses
+import functools
+import os
+import pathlib
+import re
+import warnings
+from dataclasses import dataclass
+from enum import IntFlag
+
+import yuio.color
+import yuio.term
+import yuio.util
+
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    import yuio.parse  # noqa: TC004
+
+    import typing_extensions as _t
+else:
+    from yuio import _typing as _t
+
+__all__ = [
+    "BAR_DONE",
+    "BAR_END",
+    "BAR_PENDING",
+    "BAR_START",
+    "BAR_TRANSITION",
+    "BREAK",
+    "CHECK_MARK",
+    "COLOR",
+    "GRADIENT",
+    "KEY_LABEL",
+    "MARKER",
+    "OVERFLOW",
+    "RULER",
+    "SEPARATOR",
+    "SPINNER",
+    "SPINNER_STATIC",
+    "BaseTheme",
+    "CharSlot",
+    "ColorSlot",
+    "DefaultTheme",
+    "FramesSlot",
+    "GradientSlot",
+    "InheritingSlot",
+    "RecursiveThemeWarning",
+    "RulerParts",
+    "RulerSlot",
+    "Scope",
+    "Slot",
+    "SlotValue",
+    "StackingSlot",
+    "TableJunction",
+    "TextSlot",
+    "TextVariants",
+    "Theme",
+    "ThemeError",
+    "ThemeResolver",
+    "ThemeWarning",
+    "load",
+]
+
+T = _t.TypeVar("T")
+K = _t.TypeVar("K")
+V = _t.TypeVar("V")
+
+
+class ThemeWarning(yuio.YuioWarning):
+    """
+    A problem in a theme or a theme file that doesn't stop the program.
+
+    """
+
+
+class RecursiveThemeWarning(ThemeWarning):
+    """
+    Color names of a theme refer to each other in a loop.
+
+    """
+
 
-    ``location`` is either ``lib`` or ``usr`` depending on whether the code
-    is located in site-packages or in user code.
+class ThemeError(ValueError):
+    """
+    A mistake in a theme, raised where the theme is written, by :meth:`~Theme.check`
+    when it finds a loop, or by :meth:`~Theme.resolve_color` for malformed color text.
+
+    """
+
+
+_NAME = r"[a-z][a-z0-9_-]*"
+_ATTR_NAME = r"[a-z][a-z0-9_]*"
+_NAME_RE = re.compile(_NAME)
+_ATTR_NAME_RE = re.compile(_ATTR_NAME)
+_SELECTOR_HEAD_RE = re.compile(rf"({_NAME})|\*")
+_SELECTOR_ATTR_RE = re.compile(rf"\[({_ATTR_NAME})=([A-Za-z0-9_:-]+)\]")
+_SELECTOR_COMBINATOR_RE = re.compile(r"\s*>\s*|\s+")
+_COLOR_CODE_RE = re.compile(r"(bg)?(#[0-9a-fA-F]{6})")
+_LINE_BREAK_RE = re.compile(r"[\r\n\v]")
+_NAME_HINT = "a name is lowercase letters, digits, `_` and `-`, starting with a letter"
+_ATTR_NAME_HINT = (
+    "an attribute name is lowercase letters, digits and `_`, starting with a letter"
+)
+
+
+_Attrs: _t.TypeAlias = tuple[tuple[str, str], ...]
+
+
+@dataclass(frozen=True, slots=True)
+class _Compound:
+    # A name or `*`, with the attributes the scope must have.
+    name: str | None
+    attrs: _Attrs
+    # Written after `>`: its scope is directly inside the previous compound's scope.
+    direct_child: bool = False
+
+
+_Selector: _t.TypeAlias = tuple[_Compound, ...]
+
+
+def _parse_selector(text: str, /) -> _Selector:
+    if not isinstance(text, str):
+        raise ThemeError(f"invalid selector {text!r}: it is not a string")
+    selector = text.strip()
+    if not selector:
+        raise ThemeError(f"invalid selector {text!r}: it is empty")
+
+    compounds: list[_Compound] = []
+    direct_child = False
+    pos = 0
+    while True:
+        if not (head := _SELECTOR_HEAD_RE.match(selector, pos)):
+            rest = selector[pos:]
+            where = f"at {rest!r}" if rest else "at the end"
+            raise ThemeError(
+                f"invalid selector {text!r}: expected a name or `*` {where}"
+            )
+        pos = head.end()
+        attrs: list[tuple[str, str]] = []
+        while attr := _SELECTOR_ATTR_RE.match(selector, pos):
+            attrs.append((attr[1], attr[2]))
+            pos = attr.end()
+        compounds.append(_Compound(head[1], tuple(sorted(attrs)), direct_child))
+
+        if pos == len(selector):
+            return tuple(compounds)
+        elif selector[pos] == "[":
+            raise ThemeError(
+                f"invalid selector {text!r}: expected `[name=value]` "
+                f"at {selector[pos:]!r}"
+            )
+        elif combinator := _SELECTOR_COMBINATOR_RE.match(selector, pos):
+            direct_child = ">" in combinator[0]
+            pos = combinator.end()
+        else:
+            raise ThemeError(
+                f"invalid selector {text!r}: unexpected {selector[pos:]!r}"
+            )
+
+
+def _specificity(selector: _Selector, /) -> int:
+    # How many names and attributes a selector tests.
+    return sum(
+        (compound.name is not None) + len(compound.attrs) for compound in selector
+    )
+
+
+def _parse_color_text(text: str, /) -> tuple[yuio.color.Color | str, ...]:
+    items: list[yuio.color.Color | str] = []
+    for word in text.split():
+        if _is_name(word):
+            items.append(word)
+        elif code := _COLOR_CODE_RE.fullmatch(word):
+            if code[1]:
+                items.append(yuio.color.Color.back_from_hex(code[2]))
+            else:
+                items.append(yuio.color.Color.fore_from_hex(code[2]))
+        elif "#" in word:
+            raise ThemeError(
+                f"invalid color text {text!r}: {word!r} is not `#rrggbb` or `bg#rrggbb`"
+            )
+        else:
+            raise ThemeError(
+                f"invalid color text {text!r}: {word!r} is not a name; {_NAME_HINT}"
+            )
+    return tuple(items)
+
+
+def _is_name(text: str, /) -> bool:
+    return _NAME_RE.fullmatch(text) is not None
+
+
+def _check_text(what: str, text: str, /, *, ascii_only: bool = False) -> None:
+    if _LINE_BREAK_RE.search(text):
+        raise ThemeError(f"invalid {what} {text!r}: it has a line break")
+    if ascii_only and not text.isascii():
+        raise ThemeError(f"invalid {what} {text!r}: it is not plain ASCII")
+
+
+def _check_char(what: str, text: str, /, *, ascii_only: bool = False) -> None:
+    _check_text(what, text, ascii_only=ascii_only)
+    if text and (width := yuio.util.line_width(text)) != 1:
+        raise ThemeError(f"invalid {what} {text!r}: it is {width} cells wide, not 1")
+
+
+def _check_ruler(what: str, parts: RulerParts, /, *, ascii_only: bool = False) -> None:
+    for field in dataclasses.fields(parts):
+        _check_text(
+            f"{what} {field.name}", getattr(parts, field.name), ascii_only=ascii_only
+        )
+
+
+def _parse_colors(*colors: object) -> tuple[yuio.color.Color | str, ...]:
+    items: list[yuio.color.Color | str] = []
+    for color in colors:
+        if isinstance(color, yuio.color.Color):
+            items.append(color)
+        elif isinstance(color, str):
+            items += _parse_color_text(color)
+        else:
+            raise ThemeError(f"invalid color {color!r}: expected color text or a Color")
+    return tuple(items)
+
+
+@_t.final
+class ThemeResolver:
+    """
+    What a slot can look up to resolve a value: colors of the theme, and whether
+    the terminal shows Unicode.
+
+    The theme makes it and passes it to :meth:`Slot.resolve`.
+
+    """
+
+    __slots__ = ("_colors", "is_unicode")
+
+    is_unicode: bool
+    """
+    Whether the terminal shows Unicode.
+
+    """
+
+    def __init__(
+        self, colors: _t.Mapping[str, yuio.color.Color], is_unicode: bool, /
+    ) -> None:
+        self._colors = colors
+        self.is_unicode = is_unicode
+
+    def resolve_color(
+        self, items: tuple[yuio.color.Color | str, ...], /
+    ) -> yuio.color.Color:
+        """
+        Lay colors over each other in order, looking up color names in the theme.
+
+        :param items:
+            colors and color names, such as ``COLOR("bold red").value``.
+        :returns:
+            the finished color.
+
+        """
+
+        color = yuio.color.Color.NONE
+        for item in items:
+            if isinstance(item, yuio.color.Color):
+                color |= item
+            else:
+                color |= self._colors.get(item, yuio.color.Color.NONE)
+        return color
+
+
+class Slot(abc.ABC, _t.Generic[V, T]):
+    """
+    A typed property that theme rules set on scopes, such as a marker glyph.
+
+    Rules hold values of type `V`, and a theme turns them into the `T` that reads
+    return.
+
+    To make a new kind of slot, subclass :class:`Slot`, :class:`StackingSlot`
+    or :class:`InheritingSlot`, and define :attr:`~Slot.unset`,
+    :meth:`~Slot.__call__` and :meth:`~Slot.resolve`.
+    Slots are told apart by identity, so a kind must not override ``__eq__``
+    or ``__hash__``; write a dataclass kind with ``eq=False`` and a `name` field.
+    A copy of a slot is the slot itself. Slots can't be pickled.
+
+    :param name:
+        name of the slot for messages, usually that of the variable that holds it.
+
+    """
+
+    name: str
+    """
+    Name of the slot for messages.
+
+    """
+
+    def __init__(self, name: str, /) -> None:
+        self.name = name
+
+    @property
+    @abc.abstractmethod
+    def unset(self) -> T:
+        """
+        What a read returns when no rule sets this slot.
+
+        """
+
+        raise NotImplementedError()
+
+    @abc.abstractmethod
+    def __call__(self, *args: _t.Any, **kwargs: _t.Any) -> SlotValue[V, T]:
+        """
+        Make a value for theme rules.
+
+        Each kind takes its own arguments, and checks them here, where the theme
+        is written.
+
+        :returns:
+            a value for theme rules.
+        :raises:
+            :class:`ThemeError` if the arguments don't fit this kind of slot.
+
+        """
+
+        raise NotImplementedError()
+
+    @abc.abstractmethod
+    def resolve(
+        self,
+        value: V,
+        resolver: ThemeResolver,
+        /,
+    ) -> T:
+        """
+        Turn what rules hold into what a read returns.
 
-.. color-path:: `log/{part}:{level}`
+        The theme caches the result, so it must depend on the arguments alone.
 
-    Colors for log records. ``part`` is name of a `log record attribute`__,
-    level is lowercase name of logging level.
+        :param value:
+            value from a rule, or what :meth:`StackingSlot.stack`
+            and :meth:`InheritingSlot.inherit` made of several.
+        :param resolver:
+            looks up colors in the theme, and knows whether the terminal shows
+            Unicode.
+        :returns:
+            the value for reads, `value` itself for a kind that needs neither.
 
-    __ https://docs.python.org/3/library/logging.html#logrecord-attributes
+        """
 
-    .. seealso::
+        raise NotImplementedError()
 
-        :class:`yuio.io.Formatter`.
+    def __repr__(self) -> str:
+        return f"<{type(self).__name__} {self.name}>"
 
-.. color-path:: input widget
+    @_t.final
+    def __eq__(self, other: object, /) -> bool:
+        return self is other
 
-    Colors for :class:`yuio.widget.Input`:
+    @_t.final
+    def __hash__(self) -> int:
+        return object.__hash__(self)
 
-    -   ``menu/decoration:input``: decoration before an input box,
-    -   ``menu/text:input``: entered text in an input box,
-    -   ``menu/text/esc:input``: highlights for invisible characters in an input box,
-    -   ``menu/text/error:input``: highlights for error region reported by a parser,
-    -   ``menu/text/placeholder:input``: placeholder text in an input box,
+    def __copy__(self) -> _t.Self:
+        return self
 
-.. color-path:: grid widgets
+    def __deepcopy__(self, memo: dict[int, object], /) -> _t.Self:
+        return self
 
-    Colors for :class:`yuio.widget.Grid`, :class:`yuio.widget.Choice`, and other
-    similar widgets:
+    def __reduce__(self) -> _t.NoReturn:
+        raise TypeError(f"cannot pickle {self!r}: slots can't be pickled")
 
-    -   :samp:`menu/decoration:choice/{status}/{color_tag}`:
-        decoration before a grid item,
-    -   :samp:`menu/decoration/comment:choice/{status}/{color_tag}`:
-        decoration around comments for a grid item,
-    -   :samp:`menu/text:choice/{status}/{color_tag}`:
-        text of a grid item,
-    -   :samp:`menu/text/comment:choice/{status}/{color_tag}`:
-        comment for a grid item,
-    -   :samp:`menu/text/prefix:choice/{status}/{color_tag}`:
-        prefix before the main text of a grid item
-        (see :attr:`yuio.widget.Option.display_text_prefix` and
-        :attr:`yuio.complete.Completion.dprefix`),
-    -   :samp:`menu/text/suffix:choice/{status}/{color_tag}`:
-        suffix after the main text of a grid item
-        (see :attr:`yuio.widget.Option.display_text_suffix` and
-        :attr:`yuio.complete.Completion.dsuffix`),
-    -   ``menu/text:choice/status_line``: status line (i.e. "Page x of y").
-    -   ``menu/text:choice/status_line/number``: page numbers in a status line.
 
-    ``status`` is either ``normal`` or ``active``:
+class StackingSlot(Slot[V, T], _t.Generic[V, T]):
+    """
+    A slot that combines the values of every rule that matches a scope.
 
-    -   ``normal`` for regular grid items,
-    -   ``active`` for the currently selected item.
+    """
 
-    ``color_tag`` is whatever tag specified by :attr:`yuio.widget.Option.color_tag`
-    and :attr:`yuio.complete.Completion.group_color_tag`. Currently supported tags:
+    @abc.abstractmethod
+    def stack(self, lower: V, higher: V, /) -> V:
+        """
+        Combine values of two rules that match the same scope.
 
-    -   ``none``: color tag is not given,
-    -   ``selected``: items selected in :class:`yuio.widget.Multiselect`,
-    -   ``dir``: directory (in file completion),
-    -   ``exec``: executable file (in file completion),
-    -   ``symlink``: symbolic link (in file completion),
-    -   ``socket``: socket (in file completion),
-    -   ``pipe``: FIFO pipe (in file completion),
-    -   ``block_device``: block device (in file completion),
-    -   ``char_device``: character device (in file completion),
-    -   ``original``: original completion item before spelling correction,
-    -   ``corrected``: completion item that was found after spelling correction.
+        Return a new value and leave the arguments unchanged: values are shared
+        between scopes and threads.
 
-.. color-path:: question widget
+        :param lower:
+            value of the lower-ranked rule.
+        :param higher:
+            value of the higher-ranked rule.
+        :returns:
+            the combined value.
 
-    Colors for the question that :func:`yuio.io.ask` shows above its widget:
+        """
 
-    -   ``menu/decoration:question``: decoration before the question,
-    -   ``menu/text:question``: question text,
-    -   ``menu/text/details:question``: details under the question,
-    -   ``menu/decoration:question/error``: decoration before an input error,
-    -   ``menu/text:question/error``: text of an input error.
+        raise NotImplementedError()
 
-.. color-path:: full screen help menu
 
-    Colors for help menu that appears when pressing :kbd:`F1`:
+class InheritingSlot(Slot[V, T], _t.Generic[V, T]):
+    """
+    A slot whose value on a scope combines with its value on the enclosing scope.
 
-    -   ``menu/text/heading:help_menu``: section heading,
-    -   ``menu/text/help_key:help_menu``: key names,
-    -   ``menu/text/help_sep:help_menu``: separators between key names,
-    -   ``menu/decoration:help_menu``: decorations.
+    A lone ``*`` rule matches every scope, so its value combines once more
+    at each level of the chain. For :data:`COLOR`, the only built-in inheriting
+    slot, it covers what an enclosing scope set: if ``*`` is red and ``msg`` is
+    bold blue, a scope inside ``msg`` that no other rule matches is bold red.
 
-.. color-path:: inline help menu
+    """
 
-    Colors for help items rendered under a widget:
+    @abc.abstractmethod
+    def inherit(self, outer: V, own: V, /) -> V:
+        """
+        Combine a scope's own value with the value of the enclosing scope.
 
-    -   ``menu/text/help_info:help``: help items that aren't associated with any key,
-    -   ``menu/text/help_msg:help``: regular help items,
-    -   ``menu/text/help_key:help``: keybinding names,
-    -   ``menu/text/help_sep:help``: separator between items.
+        Return a new value and leave the arguments unchanged: values are shared
+        between scopes and threads.
 
+        :param outer:
+            value on the enclosing scope.
+        :param own:
+            value on this scope.
+        :returns:
+            the combined value.
 
-.. _all-decorations:
+        """
 
-Decorations
------------
+        raise NotImplementedError()
 
-.. decoration-path:: `info`
 
-    Messages from :mod:`yuio.io.info`.
+@_t.final
+@dataclass(frozen=True, slots=True)
+class SlotValue(_t.Generic[V, T]):
+    """
+    A value for theme rules, made by calling a slot.
 
-.. decoration-path:: `warning`
+    """
 
-    Messages from :mod:`yuio.io.warning`.
+    slot: Slot[V, T]
+    """
+    Slot that the value is for.
 
-.. decoration-path:: `error`
+    """
 
-    Messages from :mod:`yuio.io.error`.
+    value: V
+    """
+    What the rule holds, see :meth:`Slot.resolve`.
 
-.. decoration-path:: `success`
+    """
 
-    Messages from :mod:`yuio.io.success`.
 
-.. decoration-path:: `failure`
+@_t.final
+@dataclass(frozen=True, slots=True)
+class TextVariants(_t.Generic[T]):
+    """
+    A text for terminals that show Unicode, and one for those that don't.
 
-    Messages from :mod:`yuio.io.failure`.
+    Rules hold it for slots that read as text, such as :class:`TextSlot`.
 
-.. decoration-path:: `heading/{level}`
+    """
 
-    Messages from :mod:`yuio.io.heading` and headings in markdown.
+    unicode: T | None
+    """
+    Text for terminals that show Unicode, or :data:`None` if there is none.
 
-.. decoration-path:: `heading/section`
+    """
 
-    First-level headings in CLI help.
+    ascii: T | None
+    """
+    Plain ASCII text for other terminals, or :data:`None` if there is none.
 
-.. decoration-path:: `question`
+    """
 
-    Messages from :func:`yuio.io.ask`.
+    def get(self, is_unicode: bool, /) -> T | None:
+        """
+        Pick the text for a terminal.
 
-.. decoration-path:: `list`
+        :param is_unicode:
+            whether the terminal shows Unicode.
+        :returns:
+            the text, or :data:`None` if there is none.
 
-    Bullets in markdown.
+        """
+
+        return self.unicode if is_unicode else self.ascii
 
-.. decoration-path:: `quote`
 
-    Quote decorations in markdown.
+class _TextVariantsSlot(StackingSlot[TextVariants[T], T], _t.Generic[T]):
+    # Reads as the text for the terminal. A value takes the text it lacks
+    # from lower rules.
 
-.. decoration-path:: `code`
+    def resolve(
+        self,
+        value: TextVariants[T],
+        resolver: ThemeResolver,
+        /,
+    ) -> T:
+        text = value.get(resolver.is_unicode)
+        return self.unset if text is None else text
 
-    Code decorations in markdown.
+    def stack(
+        self, lower: TextVariants[T], higher: TextVariants[T], /
+    ) -> TextVariants[T]:
+        return TextVariants(
+            lower.unicode if higher.unicode is None else higher.unicode,
+            lower.ascii if higher.ascii is None else higher.ascii,
+        )
 
-.. decoration-path:: `thematic_break`
 
-    Thematic breaks (i.e. horizontal rulers) in markdown.
+class TextSlot(_TextVariantsSlot[str]):
+    """
+    A slot that holds one line of text, such as a marker before a heading.
 
-.. decoration-path:: `overflow`
+    It reads as ``""`` when no rule sets it.
 
-    Ellipsis symbol for lines that don't fit terminal width. Must be one character wide.
+    """
 
-.. decoration-path:: `progress_bar/{position}`
+    @property
+    def unset(self) -> str:
+        return ""
 
-    Decorations for progress bars.
+    def __call__(
+        self, value: str | None, /, *, ascii: str | None = None
+    ) -> SlotValue[TextVariants[str], str]:
+        """
+        Make a value for theme rules.
 
-    Available positions are:
-
-    :``start_symbol``:
-        Start of the progress bar.
-    :``done_symbol``:
-        Tiles finished portion of the progress bar, must be one character wide.
-    :``pending_symbol``:
-        Tiles unfinished portion of the progress bar, must be one character wide.
-    :``end_symbol``:
-        End of the progress bar.
-    :``transition_pattern``:
-        If this decoration is empty, there's no symbol between finished and unfinished
-        parts of the progress bar.
-
-        Otherwise, this decoration defines a left-to-right gradient of transition
-        characters, ordered from most filled to least filled. Each character
-        must be one character wide.
-
-    .. raw:: html
-
-        <div class="highlight-text notranslate">
-        <div class="highlight">
-        <pre class="ascii-graphics">
-            <span class="k">[------>          ]</span>
-            │└┬───┘│└┬───────┘│
-            │ │    │ │       end_symbol
-            │ │    │ └ pending_symbol
-            │ │    └ transition_pattern
-            │ └ done_symbol
-            └ start_symbol
-        </pre>
-        </div>
-        </div>
-
-    **Example:**
-
-    To get the classic blocky look, you can do the following:
-
-    .. code-block:: python
-
-        class BlockProgressTheme(yuio.theme.DefaultTheme):
-            msg_decorations = {
-                "progress_bar/start_symbol": "|",
-                "progress_bar/end_symbol": "|",
-                "progress_bar/done_symbol": "█",
-                "progress_bar/pending_symbol": " ",
-                "progress_bar/transition_pattern": "█▉▊▋▌▍▎▏ ",
-            }
-
-.. decoration-path:: `spinner/pattern`
-
-    Defines a sequence of symbols that will be used to show spinners for tasks
-    without known progress. Next element of the sequence will be shown
-    every :attr:`~Theme.spinner_update_rate_ms`.
-
-    You can find some pre-made patterns in py-spinners__ package.
-
-    __ https://github.com/ManrajGrover/py-spinners?tab=readme-ov-file
-
-.. decoration-path:: `spinner/static_symbol`
-
-    Static spinner symbol, for sub-tasks that've finished running but'.
-
-.. decoration-path:: `hr/{weight}/{position}`
-
-    Decorations for horizontal rulers (see :func:`yuio.io.hr`
-    and :func:`yuio.string.Hr`).
-
-    Default theme defines three weights:
-
-    -   ``0`` prints no ruler (but still prints centered text),
-    -   ``1`` prints normal ruler,
-    -   ``2`` prints bold ruler.
-
-    Available positions are:
-
-    :``left_start``:
-        Start of the ruler to the left of the message.
-    :``left_middle``:
-        Filler of the ruler to the left of the message.
-    :``left_end``:
-        End of the ruler to the left of the message.
-    :``middle``:
-        Filler of the ruler that's used if `msg` is empty.
-    :``right_start``:
-        Start of the ruler to the right of the message.
-    :``right_middle``:
-        Filler of the ruler to the right of the message.
-    :``right_end``:
-        End of the ruler to the right of the message.
+        :param value:
+            text without line breaks; ``""`` means no text here, and :data:`None`
+            leaves the text for terminals that show Unicode to the next-ranked rule.
+        :param ascii:
+            plain ASCII text for terminals that don't show Unicode. Without it,
+            such terminals read `value` if it is plain ASCII, and the next-ranked rule
+            otherwise.
+        :returns:
+            a value for theme rules.
+        :raises:
+            :class:`ThemeError` if a text has a line break, or `ascii`
+            is not plain ASCII.
+
+        """
+
+        if value is not None:
+            _check_text("text", value)
+            if ascii is None and value.isascii():
+                ascii = value
+        if ascii is not None:
+            _check_text("ASCII text", ascii, ascii_only=True)
+        return SlotValue(self, TextVariants(value, ascii))
+
+
+class CharSlot(_TextVariantsSlot[str]):
+    """
+    A slot that holds one character cell or nothing, such as the symbol
+    that ends cut text.
+
+    It reads as ``""`` when no rule sets it.
+
+    """
+
+    @property
+    def unset(self) -> str:
+        return ""
+
+    def __call__(
+        self, value: str | None, /, *, ascii: str | None = None
+    ) -> SlotValue[TextVariants[str], str]:
+        """
+        Make a value for theme rules.
+
+        :param value:
+            text one cell wide and without line breaks, or ``""`` for nothing here;
+            :data:`None` leaves the text for terminals that show Unicode
+            to the next-ranked rule.
+        :param ascii:
+            plain ASCII text for terminals that don't show Unicode, one cell wide
+            or ``""``. Without it, such terminals read `value` if it is plain ASCII,
+            and the next-ranked rule otherwise.
+        :returns:
+            a value for theme rules.
+        :raises:
+            :class:`ThemeError` if a text has a line break or is neither ``""``
+            nor one cell wide, or `ascii` is not plain ASCII.
+
+        """
+
+        if value is not None:
+            _check_char("character", value)
+            if ascii is None and value.isascii():
+                ascii = value
+        if ascii is not None:
+            _check_char("ASCII character", ascii, ascii_only=True)
+        return SlotValue(self, TextVariants(value, ascii))
+
+
+class FramesSlot(_TextVariantsSlot[_t.Sequence[str]]):
+    """
+    A slot that holds frames of an animation, such as a spinner.
+
+    It reads as a tuple of frames, empty when no rule sets it.
+
+    :param name:
+        see :class:`Slot`.
+    :param width:
+        if given, every frame must be this many cells wide.
+
+    """
+
+    def __init__(self, name: str, /, *, width: int | None = None) -> None:
+        super().__init__(name)
+        self._width = width
+
+    @property
+    def unset(self) -> _t.Sequence[str]:
+        return ()
+
+    def __call__(
+        self,
+        value: _t.Sequence[str] | None,
+        /,
+        *,
+        ascii: _t.Sequence[str] | None = None,
+    ) -> SlotValue[TextVariants[_t.Sequence[str]], _t.Sequence[str]]:
+        """
+        Make a value for theme rules.
+
+        :param value:
+            frames without line breaks, all of one width. A string gives one frame
+            per character, and :data:`None` leaves the frames for terminals that show
+            Unicode to the next-ranked rule.
+        :param ascii:
+            plain ASCII frames for terminals that don't show Unicode. Without them,
+            such terminals read `value` if it is plain ASCII, and the next-ranked rule
+            otherwise.
+        :returns:
+            a value for theme rules.
+        :raises:
+            :class:`ThemeError` if a frame has a line break, frames differ in width
+            or don't have the width this slot requires, or `ascii` is not plain ASCII.
+
+        """
+
+        frames = ascii_frames = None
+        if value is not None:
+            frames = self._check("frame", value)
+            if all(frame.isascii() for frame in frames):
+                ascii_frames = frames
+        if ascii is not None:
+            ascii_frames = self._check("ASCII frame", ascii, ascii_only=True)
+        return SlotValue(self, TextVariants(frames, ascii_frames))
+
+    def _check(
+        self, what: str, value: _t.Sequence[str], /, *, ascii_only: bool = False
+    ) -> tuple[str, ...]:
+        frames = tuple(value)
+        for frame in frames:
+            _check_text(what, frame, ascii_only=ascii_only)
+        widths = {yuio.util.line_width(frame) for frame in frames}
+        if len(widths) > 1:
+            raise ThemeError(f"invalid {what}s {frames!r}: they differ in width")
+        if self._width is not None and widths - {self._width}:
+            raise ThemeError(
+                f"invalid {what}s {frames!r}: they are {widths.pop()} cells wide, "
+                f"not {self._width}"
+            )
+        return frames
+
+
+@dataclass(frozen=True, slots=True)
+class RulerParts:
+    """
+    Parts of a horizontal ruler, see :class:`yuio.string.Hr`.
 
     .. raw:: html
 
@@ -501,83 +1586,881 @@ Decorations
         </div>
         </div>
 
-.. decoration-path:: input widget
+    """
 
-    Decorations for :class:`yuio.widget.Input`:
+    left_start: str = ""
+    """
+    Start of the ruler to the left of the message.
 
-    -   ``menu/input/decoration``: decoration before an input box,
-    -   ``menu/input/decoration_search``: decoration before a search input box.
+    """
 
-.. decoration-path:: question widget
+    left_middle: str = ""
+    """
+    Filler of the ruler to the left of the message.
 
-    Decorations for the question that :func:`yuio.io.ask` shows above its widget:
+    """
 
-    -   ``menu/question/decoration``: decoration before the question,
-    -   ``menu/question/decoration_error``: decoration before an input error.
+    left_end: str = ""
+    """
+    End of the ruler to the left of the message.
 
-.. decoration-path:: choice and multiselect widget
+    """
 
-    Decorations for :class:`yuio.widget.Choice` and :class:`yuio.widget.Multiselect`:
+    middle: str = ""
+    """
+    Filler of the ruler when there is no message.
 
-    -   ``menu/choice/decoration/active_item``: current item,
-    -   ``menu/choice/decoration/selected_item``: selected item in multiselect widget,
-    -   ``menu/choice/decoration/deselected_item``: deselected item in multiselect widget.
+    """
 
-.. decoration-path:: inline help and help menu
+    right_start: str = ""
+    """
+    Start of the ruler to the right of the message.
 
-    Decorations for widget help:
+    """
 
-    -   ``menu/help/decoration``: decoration at the bottom of the help menu,
-    -   :samp:`menu/help/key/{key}`: text for functional keys.
+    right_middle: str = ""
+    """
+    Filler of the ruler to the right of the message.
 
-        ``key`` can be one of ``ctrl``, ``shift``, ``enter``, ``escape``, ``insert``,
-        ``delete``, ``backspace``, ``tab``, ``home``, ``end``, ``page_up``,
-        ``page_down``, ``arrow_up``, ``arrow_down``, ``arrow_left``, ``arrow_right``,
-        ``space``, ``f1``...\\ ``f12``.
+    """
+
+    right_end: str = ""
+    """
+    End of the ruler to the right of the message.
+
+    """
+
+
+class RulerSlot(_TextVariantsSlot[RulerParts]):
+    """
+    A slot that holds parts of a horizontal ruler.
+
+    It reads as :class:`RulerParts`, with every part empty when no rule sets it.
+
+    """
+
+    @property
+    def unset(self) -> RulerParts:
+        return RulerParts()
+
+    def __call__(
+        self, value: RulerParts | None, /, *, ascii: RulerParts | None = None
+    ) -> SlotValue[TextVariants[RulerParts], RulerParts]:
+        """
+        Make a value for theme rules.
+
+        :param value:
+            parts without line breaks; :data:`None` leaves the parts for terminals
+            that show Unicode to the next-ranked rule. A part left out is empty,
+            not taken from another rule.
+        :param ascii:
+            plain ASCII parts for terminals that don't show Unicode. Without them,
+            such terminals read `value` if it is plain ASCII, and the next-ranked rule
+            otherwise.
+        :returns:
+            a value for theme rules.
+        :raises:
+            :class:`ThemeError` if a part has a line break, or `ascii`
+            is not plain ASCII.
+
+        """
+
+        if value is not None:
+            _check_ruler("ruler part", value)
+            parts = dataclasses.astuple(value)
+            if ascii is None and all(part.isascii() for part in parts):
+                ascii = value
+        if ascii is not None:
+            _check_ruler("ASCII ruler part", ascii, ascii_only=True)
+        return SlotValue(self, TextVariants(value, ascii))
+
+
+class GradientSlot(
+    Slot[
+        tuple[tuple[yuio.color.Color | str, ...], tuple[yuio.color.Color | str, ...]],
+        tuple[yuio.color.Color, yuio.color.Color],
+    ]
+):
+    """
+    A slot that holds colors at both ends of a gradient.
+
+    It reads as ``(Color.NONE, Color.NONE)`` when no rule sets it.
+
+    """
+
+    @property
+    def unset(self) -> tuple[yuio.color.Color, yuio.color.Color]:
+        return yuio.color.Color.NONE, yuio.color.Color.NONE
+
+    def __call__(
+        self, start: str | yuio.color.Color, end: str | yuio.color.Color, /
+    ) -> SlotValue[
+        tuple[tuple[yuio.color.Color | str, ...], tuple[yuio.color.Color | str, ...]],
+        tuple[yuio.color.Color, yuio.color.Color],
+    ]:
+        """
+        Make a value for theme rules.
+
+        :param start:
+            color at the start, or color text; ``""`` sets no color.
+        :param end:
+            color at the end, or color text; ``""`` sets no color.
+        :returns:
+            a value for theme rules.
+        :raises:
+            :class:`ThemeError` if color text is malformed.
+
+        """
+
+        return SlotValue(self, (_parse_colors(start), _parse_colors(end)))
+
+    def resolve(
+        self,
+        value: tuple[
+            tuple[yuio.color.Color | str, ...], tuple[yuio.color.Color | str, ...]
+        ],
+        resolver: ThemeResolver,
+        /,
+    ) -> tuple[yuio.color.Color, yuio.color.Color]:
+        start, end = value
+        return resolver.resolve_color(start), resolver.resolve_color(end)
+
+
+@_t.final
+class ColorSlot(
+    StackingSlot[tuple[yuio.color.Color | str, ...], yuio.color.Color],
+    InheritingSlot[tuple[yuio.color.Color | str, ...], yuio.color.Color],
+):
+    """
+    Kind of :data:`COLOR`, the slot that holds a scope's color.
+
+    Colors of every rule that matches a scope are laid over each other, and the result
+    is laid over the color of the enclosing scope.
+
+    """
+
+    @property
+    def unset(self) -> yuio.color.Color:
+        return yuio.color.Color.NONE
+
+    def __call__(
+        self, *colors: str | yuio.color.Color
+    ) -> SlotValue[tuple[yuio.color.Color | str, ...], yuio.color.Color]:
+        """
+        Make a value for theme rules.
+
+        In a rule, plain color text and :class:`~yuio.color.Color` objects stand
+        for one call with all of them, unless a written-out call splits them.
+
+        :param colors:
+            color text or :class:`~yuio.color.Color` objects, each laid over the one
+            before.
+        :returns:
+            a value for theme rules.
+        :raises:
+            :class:`ThemeError` if color text is malformed.
+
+        """
+
+        return SlotValue(self, _parse_colors(*colors))
+
+    def resolve(
+        self,
+        value: tuple[yuio.color.Color | str, ...],
+        resolver: ThemeResolver,
+        /,
+    ) -> yuio.color.Color:
+        return resolver.resolve_color(value)
+
+    def stack(
+        self,
+        lower: tuple[yuio.color.Color | str, ...],
+        higher: tuple[yuio.color.Color | str, ...],
+        /,
+    ) -> tuple[yuio.color.Color | str, ...]:
+        return lower + higher
+
+    def inherit(
+        self,
+        outer: tuple[yuio.color.Color | str, ...],
+        own: tuple[yuio.color.Color | str, ...],
+        /,
+    ) -> tuple[yuio.color.Color | str, ...]:
+        return outer + own
+
+
+COLOR: _t.Final[ColorSlot] = ColorSlot("COLOR")
+"""
+Color of a scope.
 
 """
 
-from __future__ import annotations
+MARKER: _t.Final[TextSlot] = TextSlot("MARKER")
+"""
+Text that marks the start of an element, such as a heading, a list item,
+a task or a prompt.
 
-import copy
-import dataclasses
-import functools
-import os
-import pathlib
-import warnings
-from dataclasses import dataclass
-from enum import IntFlag
+"""
 
-import yuio.color
-import yuio.term
+CHECK_MARK: _t.Final[TextSlot] = TextSlot("CHECK_MARK")
+"""
+Text that shows whether an option of a multiselect menu is selected.
 
-from typing import TYPE_CHECKING
+"""
 
-if TYPE_CHECKING:
-    import typing_extensions as _t
-else:
-    from yuio import _typing as _t
+KEY_LABEL: _t.Final[TextSlot] = TextSlot("KEY_LABEL")
+"""
+Text that names a key in a widget's help, such as ``"↑"`` for the up arrow.
 
-__all__ = [
-    "BaseTheme",
-    "DefaultTheme",
-    "RecursiveThemeWarning",
-    "TableJunction",
-    "Theme",
-    "ThemeWarning",
-    "load",
-]
+"""
 
-K = _t.TypeVar("K")
-V = _t.TypeVar("V")
+SEPARATOR: _t.Final[TextSlot] = TextSlot("SEPARATOR")
+"""
+Text between parts of a menu selection, such as ``" → "``.
+
+"""
+
+BREAK: _t.Final[TextSlot] = TextSlot("BREAK")
+"""
+Text that draws a thematic break in a document.
+
+"""
+
+OVERFLOW: _t.Final[CharSlot] = CharSlot("OVERFLOW")
+"""
+Character that ends text cut to fit its width, such as ``"…"``.
+
+"""
+
+SPINNER: _t.Final[FramesSlot] = FramesSlot("SPINNER")
+"""
+Frames of the spinner a running task shows.
+
+"""
+
+SPINNER_STATIC: _t.Final[CharSlot] = CharSlot("SPINNER_STATIC")
+"""
+Character a task shows in place of the spinner when it is not running.
+
+"""
+
+BAR_START: _t.Final[TextSlot] = TextSlot("BAR_START")
+"""
+Text before a progress bar.
+
+"""
+
+BAR_END: _t.Final[TextSlot] = TextSlot("BAR_END")
+"""
+Text after a progress bar.
+
+"""
+
+BAR_DONE: _t.Final[CharSlot] = CharSlot("BAR_DONE")
+"""
+Character that fills the done part of a progress bar.
+
+"""
+
+BAR_PENDING: _t.Final[CharSlot] = CharSlot("BAR_PENDING")
+"""
+Character that fills the pending part of a progress bar.
+
+"""
+
+BAR_TRANSITION: _t.Final[FramesSlot] = FramesSlot("BAR_TRANSITION", width=1)
+"""
+Characters for the cell between the done and pending parts of a progress bar,
+from the most filled to the least filled. With no frames, there is no such cell.
+
+"""
+
+GRADIENT: _t.Final[GradientSlot] = GradientSlot("GRADIENT")
+"""
+Colors at both ends of a progress bar. Its done and pending parts each read
+this slot and draw their cells in the colors between the two ends.
+
+"""
+
+RULER: _t.Final[RulerSlot] = RulerSlot("RULER")
+"""
+Parts of a horizontal ruler.
+
+"""
 
 
-class ThemeWarning(yuio.YuioWarning):
-    pass
+# A plain string or a `Color` sets the color slot.
+_Declaration: _t.TypeAlias = str | yuio.color.Color | SlotValue[_t.Any, _t.Any]
+_RuleValue: _t.TypeAlias = _Declaration | _t.Sequence[_Declaration]
 
 
-class RecursiveThemeWarning(ThemeWarning):
-    pass
+@dataclass(frozen=True, slots=True)
+class _Rule:
+    # Empty for a tint's rule, which only its own scope has.
+    selector: _Selector
+    # What the rule sets on the scopes it matches.
+    values: _t.Mapping[Slot[_t.Any, _t.Any], SlotValue[_t.Any, _t.Any]]
+
+
+@dataclass(slots=True)
+class _Block:
+    colors: dict[str, tuple[yuio.color.Color | str, ...]] = dataclasses.field(
+        default_factory=dict
+    )
+    rules: list[_Rule] = dataclasses.field(default_factory=list)
+
+
+def _parse_rule(where: str, selector: str, value: object, /) -> _Rule:
+    # `where` starts the warning, which points at the caller's caller.
+    compounds = _parse_selector(selector)
+    if isinstance(value, (list, tuple)):
+        declarations = value
+    elif isinstance(value, (str, yuio.color.Color, SlotValue)):
+        declarations = (value,)
+    else:
+        raise ThemeError(
+            f"invalid rule value {value!r}: expected color text, a Color, "
+            "a slot value or a list of them"
+        )
+    # Plain colors since the last `COLOR(...)`, which are one value together.
+    colors: list[yuio.color.Color | str] = []
+    values: dict[Slot[_t.Any, _t.Any], SlotValue[_t.Any, _t.Any]] = {}
+    for declaration in declarations:
+        if isinstance(declaration, (str, yuio.color.Color)):
+            colors.append(declaration)
+            declaration = COLOR(*colors)
+            is_set = COLOR in values and len(colors) == 1
+        elif isinstance(declaration, SlotValue):
+            is_set = declaration.slot in values
+            if declaration.slot is COLOR:
+                colors.clear()
+        else:
+            raise ThemeError(
+                f"invalid rule value {value!r}: {declaration!r} is not color text, "
+                "a Color or a slot value"
+            )
+        slot = declaration.slot
+        if is_set:
+            warnings.warn(
+                f"{where}: `{slot.name}` is set twice, "
+                f"to {values[slot].value!r} and to {declaration.value!r}; "
+                "the last value wins",
+                ThemeWarning,
+                stacklevel=3,
+            )
+        values[slot] = declaration
+    return _Rule(compounds, values)
+
+
+def _parse_named_color(
+    name: object, value: object, /
+) -> tuple[yuio.color.Color | str, ...]:
+    if not isinstance(name, str):
+        raise ThemeError(f"invalid color name {name!r}: expected a string")
+    elif not _is_name(name):
+        raise ThemeError(f"invalid color name {name!r}: {_NAME_HINT}")
+    return _parse_colors(value)
+
+
+class _RankedRule(_t.NamedTuple):
+    specificity: int
+    # Position in compile order, which no other rule of the theme has.
+    order: int
+    rule: _Rule
+
+    def __hash__(self) -> int:
+        return self.order
+
+
+# A rule, and the index of its selector's compound that the next scope may match.
+_PendingRule: _t.TypeAlias = tuple[_RankedRule, int]
+
+
+def _resolve_color_names(
+    texts: _t.Mapping[str, tuple[yuio.color.Color | str, ...]], strict: bool, /
+) -> tuple[dict[str, yuio.color.Color], list[str]]:
+    # Colors of every name, resolved in table order, and the loops found:
+    # a name that refers back to one being resolved adds nothing.
+    colors: dict[str, yuio.color.Color] = {}
+    loops: list[str] = []
+
+    def resolve(name: str, path: tuple[str, ...]) -> yuio.color.Color:
+        if (color := colors.get(name)) is not None:
+            return color
+        if name in path:
+            loop = " -> ".join((*path[path.index(name) :], name))
+            if strict:
+                raise ThemeError(f"color names refer to each other in a loop: {loop}")
+            loops.append(loop)
+            return yuio.color.Color.NONE
+        color = yuio.color.Color.NONE
+        for item in texts[name]:
+            if isinstance(item, yuio.color.Color):
+                color |= item
+            elif item in texts:
+                color |= resolve(item, (*path, name))
+        colors[name] = color
+        return color
+
+    for name in texts:
+        resolve(name, ())
+    return colors, loops
+
+
+class _CompiledTheme:
+    # A theme's tables merged in rank order.
+    # With `strict`, a loop of color names raises instead of being listed in `loops`.
+
+    def __init__(
+        self,
+        blocks: _t.Iterable[_Block],
+        /,
+        *,
+        strict: bool = False,
+    ) -> None:
+        texts: dict[str, tuple[yuio.color.Color | str, ...]] = {}
+        rules: list[_Rule] = []
+        for block in blocks:
+            texts.update(block.colors)
+            rules += block.rules
+        self.colors, self.loops = _resolve_color_names(texts, strict)
+        # For terminals without Unicode and with it, by `is_unicode`.
+        self.resolvers = (
+            ThemeResolver(self.colors, False),
+            ThemeResolver(self.colors, True),
+        )
+        # A scope named like a color takes that color, ranked below written rules
+        # of the same specificity.
+        implicit = [
+            _Rule((_Compound(name, ()),), {COLOR: COLOR(name)}) for name in texts
+        ]
+        # Rules by the name in their first compound.
+        self.rules_by_name: dict[str, list[_PendingRule]] = {}
+        # Rules whose first compound is `*`.
+        self.wildcard_rules: list[_PendingRule] = []
+        for order, rule in enumerate(implicit + rules):
+            ranked = _RankedRule(_specificity(rule.selector), order, rule)
+            if (name := rule.selector[0].name) is None:
+                self.wildcard_rules.append((ranked, 0))
+            else:
+                self.rules_by_name.setdefault(name, []).append((ranked, 0))
+        # The scope that a name or a tint opens in another scope; without arguments,
+        # the scope of a context that has none open.
+        self.get_scope = functools.lru_cache(maxsize=_SCOPE_CACHE_SIZE)(
+            functools.partial(_CompiledScope, self)
+        )
+
+    def __deepcopy__(self, memo: dict[int, object], /) -> _t.Self:
+        # Nothing in it changes, so copies of a theme share it.
+        return self
+
+    def match(
+        self, pending: _t.Collection[_PendingRule], name: str | None, attrs: _Attrs, /
+    ) -> tuple[tuple[_Rule, ...], _t.Collection[_PendingRule]]:
+        # Rules that match a scope, lowest rank first, and rules pending inside it.
+        # `pending` are those of its parent.
+        named = () if name is None else self.rules_by_name.get(name, ())
+        matched: list[_RankedRule] = []
+        pending_inside: set[_PendingRule] = set()
+        for ranked, index in [*named, *self.wildcard_rules, *pending]:
+            selector = ranked.rule.selector
+            compound = selector[index]
+            # A compound after a space can match any scope further in.
+            if index and not compound.direct_child:
+                pending_inside.add((ranked, index))
+            if _compound_matches(compound, name, attrs):
+                if index + 1 < len(selector):
+                    pending_inside.add((ranked, index + 1))
+                else:
+                    matched.append(ranked)
+        return tuple(ranked.rule for ranked in sorted(matched)), pending_inside
+
+
+# How many scopes a theme keeps for reuse.
+_SCOPE_CACHE_SIZE = 4096
+
+# What the `scope` methods take: a name, a name with attributes, or a color.
+_ScopeArg: _t.TypeAlias = (
+    str | yuio.color.Color | tuple[str, _t.Mapping[str, str | int | None]]
+)
+
+# Name and attributes of a scope, or a color laid over the scope before it, which
+# selectors don't see.
+_PathItem: _t.TypeAlias = tuple[str, _Attrs] | yuio.color.Color
+# The open scopes, outermost first.
+_Path: _t.TypeAlias = tuple[_PathItem, ...]
+
+
+def _parse_scopes(
+    scopes: _t.Sequence[_ScopeArg], attrs: _t.Mapping[str, str | int | None], /
+) -> list[_PathItem]:
+    # What scopes add to the path they are opened in. Doesn't check names.
+    items: list[_PathItem] = []
+    for scope in scopes:
+        if isinstance(scope, str):
+            items.append((scope, ()))
+        elif isinstance(scope, tuple):
+            name, its_attrs = scope
+            items.append((name, _parse_attrs(its_attrs)))
+        elif isinstance(scope, yuio.color.Color):
+            items.append(scope)
+        else:
+            raise TypeError(
+                "expected a scope name, a tuple of a name and attributes, or a color, "
+                f"got {scope!r}"
+            )
+    if attrs:
+        if not scopes or not isinstance(name := scopes[-1], str):
+            raise TypeError("scope attributes need a scope name before them")
+        items[-1] = name, _parse_attrs(attrs)
+    return items
+
+
+def _parse_attrs(attrs: _t.Mapping[str, str | int | None], /) -> _Attrs:
+    items: list[tuple[str, str]] = []
+    for attr, value in attrs.items():
+        if isinstance(value, bool):
+            raise TypeError(
+                f"invalid value {value!r} for scope attribute {attr!r}: "
+                "use `yes` or `no` instead of a bool"
+            )
+        if value is not None:
+            # Unlike `str`, gives the value of an `IntEnum` member on Python 3.10.
+            items.append((attr, f"{value}"))
+    return tuple(sorted(items))
+
+
+def _check_scopes(
+    scopes: _t.Sequence[_ScopeArg], attrs: _t.Mapping[str, str | int | None], /
+) -> None:
+    # Raise what opening the scopes would raise.
+    for item in _parse_scopes(scopes, attrs):
+        if not isinstance(item, yuio.color.Color):
+            _check_names(*item)
+
+
+def _check_names(name: str, attrs: _Attrs, /) -> None:
+    if not _is_name(name):
+        raise ValueError(f"invalid scope name {name!r}: {_NAME_HINT}")
+    for attr, _ in attrs:
+        if not _ATTR_NAME_RE.fullmatch(attr):
+            raise ValueError(
+                f"invalid attribute name {attr!r} of scope {name!r}: {_ATTR_NAME_HINT}"
+            )
+
+
+class _CompiledScope:
+    # The innermost scope of a path, and what slots read on it.
+
+    __slots__ = (
+        "_found",
+        "_values",
+        "compiled",
+        "parent",
+        "path",
+        "pending",
+        "rules",
+    )
+
+    def __init__(
+        self,
+        compiled: _CompiledTheme,
+        opened_in: _CompiledScope | None = None,
+        item: _PathItem | None = None,
+        /,
+    ) -> None:
+        self.compiled = compiled
+        self.path: _Path
+        # The scope that slots inherit from, `None` when no scope is open. A tint has
+        # the parent of the scope it is laid over.
+        self.parent: _CompiledScope | None
+        # Rules that match this scope, lowest rank first.
+        self.rules: tuple[_Rule, ...]
+        # Rules that scopes opened here can go on matching.
+        self.pending: _t.Collection[_PendingRule]
+        if opened_in is None or item is None:
+            self.path = ()
+            self.parent = None
+            # A lone `*` applies with no scope open, but a `*` before other compounds
+            # needs a real scope.
+            self.rules, _ = compiled.match((), None, ())
+            self.pending = ()
+        elif isinstance(item, yuio.color.Color):
+            self.path = (*opened_in.path, item)
+            self.parent = opened_in.parent
+            self.rules = (*opened_in.rules, _Rule((), {COLOR: COLOR(item)}))
+            self.pending = opened_in.pending
+        else:
+            _check_names(*item)
+            self.path = (*opened_in.path, item)
+            self.parent = opened_in
+            self.rules, self.pending = compiled.match(opened_in.pending, *item)
+        # What rules hold for a slot here, before it is resolved.
+        self._found: dict[Slot[_t.Any, _t.Any], _t.Any] = {}
+        # What reads return, by `is_unicode`.
+        self._values: tuple[
+            dict[Slot[_t.Any, _t.Any], _t.Any], dict[Slot[_t.Any, _t.Any], _t.Any]
+        ] = ({}, {})
+
+    # Equal paths make equal scopes, so one made again after it left the cache
+    # still finds its cached children.
+
+    def __eq__(self, other: object, /) -> bool:
+        if not isinstance(other, _CompiledScope):
+            return NotImplemented
+        return self.compiled is other.compiled and self.path == other.path
+
+    def __hash__(self) -> int:
+        return hash(self.path)
+
+    def inside(self, items: _t.Iterable[_PathItem], /) -> _CompiledScope:
+        scope = self
+        for item in items:
+            scope = self.compiled.get_scope(scope, item)
+        return scope
+
+    def inside_color(self, color: str | yuio.color.Color | None, /) -> _CompiledScope:
+        # A string is names separated by spaces, each a scope of its own.
+        if color is None:
+            return self
+        if isinstance(color, str):
+            return self.inside([(name, ()) for name in color.split()])
+        return self.inside([color])
+
+    def get(self, slot: Slot[_t.Any, T], is_unicode: bool, /) -> T:
+        values = self._values[is_unicode]
+        try:
+            return values[slot]
+        except KeyError:
+            pass
+        found = self._find(slot)
+        if found is yuio.MISSING:
+            value = slot.unset
+        else:
+            value = slot.resolve(found, self.compiled.resolvers[is_unicode])
+        # Threads that read a slot at once store equal values.
+        values[slot] = value
+        return value
+
+    def _find(self, slot: Slot[V, _t.Any], /) -> V | yuio.Missing:
+        # `MISSING` when nothing sets the slot here.
+        try:
+            return self._found[slot]
+        except KeyError:
+            pass
+        found: V | yuio.Missing = yuio.MISSING
+        if isinstance(slot, StackingSlot):
+            for rule in self.rules:
+                if slot in rule.values:
+                    higher = rule.values[slot].value
+                    found = (
+                        higher if found is yuio.MISSING else slot.stack(found, higher)
+                    )
+        else:
+            for rule in reversed(self.rules):
+                if slot in rule.values:
+                    found = rule.values[slot].value
+                    break
+        if isinstance(slot, InheritingSlot) and self.parent is not None:
+            outer = self.parent._find(slot)
+            if outer is not yuio.MISSING:
+                found = outer if found is yuio.MISSING else slot.inherit(outer, found)
+        self._found[slot] = found
+        return found
+
+    def get_color(
+        self, spec: str | yuio.color.Color, is_unicode: bool, /
+    ) -> yuio.color.Color:
+        if isinstance(spec, yuio.color.Color):
+            return self.get(COLOR, is_unicode) | spec
+        return self.inside_color(spec).get(COLOR, is_unicode)
+
+
+# Shared by every theme without colors and rules.
+_EMPTY_THEME: _t.Final = _CompiledTheme(())
+
+
+def _compound_matches(compound: _Compound, name: str | None, attrs: _Attrs, /) -> bool:
+    if compound.name is not None and compound.name != name:
+        return False
+    return all(attr in attrs for attr in compound.attrs)
+
+
+@_t.final
+class Scope:
+    """
+    A scope of a theme, made by the ``scope`` method of a context.
+
+    Read slots on it, make scopes inside it, or open it with a ``with`` statement.
+    Leaving the block, even with an exception, returns to the scope that was open
+    before.
+
+    A scope stays where it was made: it opens there and reads there, whatever was
+    opened since. So make it in the ``with`` statement that opens it, and open
+    nested scopes as one:
+
+    .. code-block:: python
+
+        with ctx.scope("help-menu", "action"):
+            ...
+
+        with ctx.scope("task", status="done").scope("bar"):
+            ...
+
+    """
+
+    __slots__ = ("_context", "_opened_from", "_scope")
+
+    def __init__(self, context: _StyleContext, scope: _CompiledScope, /) -> None:
+        self._context = context
+        self._scope = scope
+        # Scopes to return to, one for each block this scope is open in.
+        self._opened_from: list[_CompiledScope] = []
+
+    def __enter__(self) -> None:
+        self._opened_from.append(self._context._scope)
+        self._context._scope = self._scope
+
+    def __exit__(self, *_: object) -> None:
+        self._context._scope = self._opened_from.pop()
+
+    @_t.overload
+    def scope(
+        self,
+        *scopes: str | yuio.color.Color | tuple[str, _t.Mapping[str, str | int | None]],
+    ) -> Scope: ...
+    @_t.overload
+    def scope(self, name: str, /, *names: str, **attrs: str | int | None) -> Scope: ...
+    def scope(self, *scopes: _ScopeArg, **attrs: str | int | None) -> Scope:
+        """
+        Make a scope inside this one,
+        see :meth:`ReprContext.scope <yuio.string.ReprContext.scope>`.
+
+        """
+
+        scope = self._scope.inside(_parse_scopes(scopes, attrs))
+        return Scope(self._context, scope)
+
+    def get_color(self, spec: str | yuio.color.Color, /) -> yuio.color.Color:
+        """
+        Read the color of a scope inside this one,
+        see :meth:`ReprContext.get_color <yuio.string.ReprContext.get_color>`.
+
+        """
+
+        return self._scope.get_color(spec, self._context._is_unicode)
+
+    def get(self, slot: Slot[_t.Any, T], /) -> T:
+        """
+        Read a slot on this scope,
+        see :meth:`ReprContext.get <yuio.string.ReprContext.get>`.
+
+        """
+
+        return self._scope.get(slot, self._context._is_unicode)
+
+
+class _StyleContext:
+    # Holds the open scope. A context belongs to one thread; compiled scopes
+    # are shared.
+
+    def __init__(self, theme: Theme, is_unicode: bool, /) -> None:
+        compiled: _CompiledTheme = getattr(theme, "_Theme__get_compiled")()  # noqa: B009
+        self._scope = compiled.get_scope()
+        self._is_unicode = is_unicode
+
+    @_t.overload
+    def scope(
+        self,
+        *scopes: str | yuio.color.Color | tuple[str, _t.Mapping[str, str | int | None]],
+    ) -> Scope: ...
+    @_t.overload
+    def scope(self, name: str, /, *names: str, **attrs: str | int | None) -> Scope: ...
+    def scope(self, *scopes: _ScopeArg, **attrs: str | int | None) -> Scope:
+        """
+        Make a scope inside the open one, to open it or to read slots on it.
+
+        :param scopes:
+            scopes to make, each directly inside the one before: a name, or a tuple
+            of a name and its attributes. A :class:`~yuio.color.Color` is laid over
+            the color of the scope before it; selectors and slots other
+            than :data:`~yuio.theme.COLOR` don't see it.
+        :param attrs:
+            attributes of the last scope, when all scopes are given as names.
+            Selectors can test them. A value is converted with :func:`format`,
+            and :data:`None` leaves the attribute out.
+        :returns:
+            the last scope. Until it is opened, it changes nothing in the context.
+        :raises:
+            :class:`ValueError` if a name is not a scope or attribute name,
+            :class:`TypeError` if `attrs` don't follow a name, or if an attribute
+            value is a :class:`bool`; spell on and off states ``"yes"``
+            and ``"no"``.
+        :example:
+            ::
+
+                with ctx.scope("heading", level=1):
+                    marker = ctx.get(yuio.theme.MARKER)
+
+                label = ctx.scope("kbd", key="enter").get(yuio.theme.KEY_LABEL)
+
+                with ctx.scope(("task", {"status": "done"}), "bar"):
+                    ...
+
+        """
+
+        return Scope(self, self._scope.inside(_parse_scopes(scopes, attrs)))
+
+    def _color_scope(self, color: str | yuio.color.Color | None, /) -> Scope:
+        # The scope that text rendered in this color opens.
+        return Scope(self, self._scope.inside_color(color))
+
+    def get_color(self, spec: str | yuio.color.Color, /) -> yuio.color.Color:
+        """
+        Read the color of a scope inside the open one: ``get_color("a b")`` is
+        ``scope("a", "b").get(COLOR)``.
+
+        :param spec:
+            names of scopes separated by spaces, each directly inside the one
+            before, or a :class:`~yuio.color.Color`, as in :meth:`scope`.
+        :returns:
+            the finished color.
+        :raises:
+            :class:`ValueError` if a word of `spec` is not a name.
+
+        """
+
+        return self._scope.get_color(spec, self._is_unicode)
+
+    def get(self, slot: Slot[_t.Any, T], /) -> T:
+        """
+        Read a slot on the open scope.
+
+        ``get(COLOR)`` is the finished color of the open scope. Slots that hold text
+        read as the text for this terminal.
+
+        :param slot:
+            a slot, such as :data:`~yuio.theme.COLOR`.
+        :returns:
+            the value theme rules give the slot on the open scope,
+            or the slot's :attr:`~yuio.theme.Slot.unset` value if no rule does.
+
+        """
+
+        return self._scope.get(slot, self._is_unicode)
+
+    @property
+    def cache_key(self) -> _t.Hashable:
+        """
+        A key that differs when the open scopes or the terminal's Unicode
+        support differ.
+
+        Keep it beside text rendered in this context, and render the text again
+        when the key differs. Keys are compared for equality only.
+
+        """
+
+        return self._scope.compiled, self._scope.path, self._is_unicode
 
 
 _COLOR_NAMES = [
@@ -604,11 +2487,8 @@ _COLOR_NAMES = [
 
 @_t.final
 class _ImmutableDict(_t.Mapping[K, V], _t.Generic[K, V]):
-    def __init__(
-        self, data: dict[K, V], sources: dict[K, type[Theme] | None], attr: str
-    ):
+    def __init__(self, data: dict[K, V], attr: str):
         self.__data = data
-        self.__sources = sources
         self.__attr = attr
 
     def items(self) -> _t.ItemsView[K, V]:
@@ -641,27 +2521,6 @@ class _ImmutableDict(_t.Mapping[K, V], _t.Generic[K, V]):
     def __delitem__(self, key):
         raise TypeError(f"Theme.{self.__attr} is immutable")
 
-    def copy(self) -> _t.Self:
-        return self.__class__(
-            self.__data.copy(),
-            self.__sources.copy(),
-            self.__attr,
-        )
-
-    def _set(self, key: K, value: V, source: type[Theme]):
-        self.__data[key] = value
-        self.__sources[key] = source
-
-    def _set_if_not_overridden(self, key: K, value: V, source: type[Theme] | None):
-        if source is None:
-            raise TypeError(
-                f"Theme._set_{self.__attr}_if_not_overridden can't be called "
-                "outside of __init__ or for_term"
-            )
-        prev_source = self.__sources.get(key)
-        if prev_source is None or issubclass(source, prev_source):
-            self._set(key, value, source)
-
 
 @_t.final
 class _ReadOnlyDescriptor:
@@ -672,12 +2531,9 @@ class _ReadOnlyDescriptor:
     def __get__(self, instance: object | None, owner: type[object] | None = None):
         if instance is None:  # pragma: no cover
             return self
-        elif (data := instance.__dict__.get(self.__private_name)) is not None:
-            return data
-        else:
-            data = owner.__dict__[self.__private_name].copy()
-            instance.__dict__[self.__private_name] = data
-            return data
+        # Read on a theme class, `instance` is that class.
+        cls = instance if isinstance(instance, type) else type(instance)
+        return cls.__dict__[self.__private_name]
 
     def __set__(self, instance: object, value: _t.Any):
         raise TypeError(f"Theme.{self.__attr} is immutable")
@@ -686,157 +2542,100 @@ class _ReadOnlyDescriptor:
         raise TypeError(f"Theme.{self.__attr} is immutable")
 
 
-class _ThemeMeta(type):
-    # BEWARE OF MAGIC!
-    #
-    #
-    # Descriptors
-    # -----------
-    #
-    # _ThemeMeta.__dict__["colors"]
-    #     this is a `_ReadOnlyDescriptor` that handles access to `Theme.colors`,
-    #     proxying it to `Theme.__dict__["_Theme__colors"]`.
-    #
-    #     Accessing `Theme.colors` is equivalent to calling
-    #     `_ThemeMeta.__dict__["colors"].__get__(Theme)`,
-    #     which in turn will return `Theme.__dict__["_Theme__colors"]`.
-    #
-    #     Value for `Theme.__dict__["_Theme__colors"]` is assigned by this metaclass.
-    #
-    # Theme.__dict__["colors"]
-    #     this is a `_ReadOnlyDescriptor` that handles access to `theme.colors`,
-    #     proxying it to `theme.__dict__["_Theme__colors"]`.
-    #
-    #     Accessing `theme.colors` is equivalent to calling
-    #     `Theme.__dict__["colors"].__get__(theme)`,
-    #     which in turn will return `theme.__dict__["_Theme__colors"]`.
-    #
-    #     If `theme.__dict__` does not contain `"_Theme__colors"`, then it  will assign
-    #     `theme.__dict__["_Theme__colors"] = Theme.__dict__["_Theme__colors"].copy()`.
-    #
-    # theme.__dict__["colors"]
-    #     this attribute does not exist. Accessing `theme.colors` is handled
-    #     by its descriptor.
-    #
-    #
-    # Data
-    # ----
-    #
-    # Theme.__dict__["_Theme__colors"]
-    #     this is the data returned when accessing `Theme.colors`. It contains
-    #     an `_ImmutableDict` with combination of all colors from all bases.
-    #
-    # Theme.__dict__["_Theme__colors__orig"]
-    #     this is original data assigned to `colors` variable in `Theme`'s namespace.
-    #
-    #     For example:
-    #
-    #         class MyTheme(Theme):
-    #             colors = {"foo": "#000000"}
-    #
-    #     In this class:
-    #
-    #     - `MyTheme.__dict__["_Theme__colors"]` will contain combination of
-    #       colors defined in `Theme` and in `MyTheme`.
-    #     - `MyTheme.__dict__["_Theme__colors__orig"]` will contain initial dict
-    #       `{"foo": "#000000"}`.
-    #
-    # theme.__dict__["_Theme__colors"]
-    #     this is lazily initialized copy of `Theme.__dict__["_Theme__colors"]`;
-    #     `Theme.set_color` will mutate this value.
+# The theme class whose `__init__` or `for_term` runs in this context.
+_running_class: contextvars.ContextVar[type[Theme] | None] = contextvars.ContextVar(
+    "_running_class", default=None
+)
 
-    _managed_attrs = ["msg_decorations_ascii", "msg_decorations_unicode", "colors"]
-    for _attr in _managed_attrs:
-        locals()[_attr] = _ReadOnlyDescriptor()
-    del _attr  # type: ignore
+
+def _running_as(
+    cls: type[Theme], method: _t.Callable[..., T], /
+) -> _t.Callable[..., T]:
+    @functools.wraps(method)
+    def wrapped(*args: _t.Any, **kwargs: _t.Any) -> T:
+        token = _running_class.set(cls)
+        try:
+            return method(*args, **kwargs)
+        finally:
+            _running_class.reset(token)
+
+    return wrapped
+
+
+class _ThemeMeta(type):
+    # `Theme.colors` goes through `_ThemeMeta.__dict__["colors"]`, and
+    # `theme.colors` through `Theme.__dict__["colors"]`, which `__new__` puts
+    # into every theme class. Both return `Theme.__dict__["_Theme__colors"]`:
+    # the table written in that class's namespace. `rules` works the same way.
+    # `Theme.__dict__["_Theme__block"]` is a `_Block` with both tables parsed.
+
+    locals()["colors"] = _ReadOnlyDescriptor()
+    locals()["rules"] = _ReadOnlyDescriptor()
 
     def __new__(mcs, name, bases, ns, **kwargs):
-        # Pop any overrides from class' namespace and save them in `_Theme__attr__orig`.
-        # Set up read-only descriptors for managed attributes.
-        for attr in mcs._managed_attrs:
-            ns[f"_Theme__{attr}__orig"] = ns.pop(attr, {})
-            ns[attr] = _ReadOnlyDescriptor()
+        # Parse the class's tables, so a mistake fails where the class is written.
+        qualname = ns.get("__qualname__", name)
+        block = _Block()
+        colors = ns.pop("colors", {})
+        if not isinstance(colors, _t.Mapping):
+            raise ThemeError(
+                f"{qualname}.colors: expected a mapping of color names to colors, "
+                f"not {type(colors).__name__}"
+            )
+        for key, value in colors.items():
+            try:
+                block.colors[key] = _parse_named_color(key, value)
+            except ThemeError as e:
+                raise ThemeError(f"{qualname}.colors[{key!r}]: {e}") from None
+        rules = ns.pop("rules", {})
+        if not isinstance(rules, _t.Mapping):
+            raise ThemeError(
+                f"{qualname}.rules: expected a mapping of selectors to rule values, "
+                f"not {type(rules).__name__}"
+            )
+        for selector, value in rules.items():
+            where = f"{qualname}.rules[{selector!r}]"
+            try:
+                block.rules.append(_parse_rule(where, selector, value))
+            except ThemeError as e:
+                raise ThemeError(f"{where}: {e}") from None
+        ns["_Theme__block"] = block
+        ns["_Theme__colors"] = _ImmutableDict(dict(colors), "colors")
+        ns["_Theme__rules"] = _ImmutableDict(dict(rules), "rules")
+        ns["colors"] = _ReadOnlyDescriptor()
+        ns["rules"] = _ReadOnlyDescriptor()
 
         # Create metaclass instance.
         cls = super().__new__(mcs, name, bases, ns, **kwargs)
 
-        # Set up class-level data for managed attributes.
-        for attr in mcs._managed_attrs:
-            setattr(cls, f"_Theme__{attr}", mcs._collect_data(cls, attr))
-
-        # Patch `__init__` so that it handles `__expected_source`.
+        # What `__init__` and `for_term` add to a theme ranks with this class.
+        theme_cls = _t.cast("type[Theme]", cls)
         if init := cls.__dict__.get("__init__", None):
-
-            @functools.wraps(init)
-            def _wrapped_init(self, *args, **kwargs):
-                prev_expected_source = self._Theme__expected_source
-                self._Theme__expected_source = cls
-                try:
-                    return init(self, *args, **kwargs)
-                finally:
-                    self._Theme__expected_source = prev_expected_source
-
-            setattr(cls, "__init__", _wrapped_init)  # noqa: B010
-
-        # Patch `for_term` so that it handles `__expected_source`.
+            setattr(cls, "__init__", _running_as(theme_cls, init))  # noqa: B010
         if for_term := cls.__dict__.get("for_term", None):
 
             @functools.wraps(for_term)
-            def _wrapped_for_term(self, *args, **kwargs):
-                prev_expected_source = self._Theme__expected_source
-                self._Theme__expected_source = cls
-                try:
-                    result = for_term(self, *args, **kwargs)
-                finally:
-                    self._Theme__expected_source = prev_expected_source
-                if result is self or not issubclass(type(result), Theme):
+            def _checked_for_term(self, *args, **kwargs):
+                result = for_term(self, *args, **kwargs)
+                if result is self or not isinstance(result, Theme):
                     raise TypeError(
                         f"{cls.__name__}.for_term must return a copy of the theme, "
                         f"such as the result of super().for_term(term, palette)"
                     )
-                result._Theme__expected_source = prev_expected_source
                 return result
 
-            setattr(cls, "for_term", _wrapped_for_term)  # noqa: B010
+            setattr(cls, "for_term", _running_as(theme_cls, _checked_for_term))  # noqa: B010
 
         return cls
-
-    def _collect_data(cls, attr):
-        attr_orig = f"_Theme__{attr}__orig"
-        data = {}
-        sources = {}
-        for base in reversed(cls.__mro__):
-            if base_data := base.__dict__.get(attr_orig):
-                data.update(base_data)
-                sources.update(dict.fromkeys(base_data, base))
-        return _ImmutableDict(data, sources, attr)  # pyrefly: ignore[bad-argument-type]  # ty: ignore[invalid-argument-type]
 
 
 class Theme(metaclass=_ThemeMeta):
     """
     Base class for Yuio themes.
 
-    .. warning::
-
-        Do not change theme contents after it was passed to :func:`yuio.io.setup`.
-        Otherwise there's a risc of race conditions.
-
-    """
-
-    msg_decorations_unicode: _t.Mapping[str, str] = {}
-    """
-    Decorative symbols for certain text elements, such as headings,
-    list items, etc.
-
-    This mapping becomes immutable once a theme class is created. The only possible
-    way to modify it is by using :meth:`~Theme.set_msg_decoration_ascii`
-    or :meth:`~Theme._set_msg_decoration_ascii_if_not_overridden`.
-
-    """
-
-    msg_decorations_ascii: _t.Mapping[str, str] = {}
-    """
-    Like :attr:`~Theme.msg_decorations_unicode`, but suitable for non-unicode terminals.
+    A theme can be read from any thread at any time. Changing it is not
+    thread-safe, so don't change a theme after handing it to Yuio. A rendering
+    context, and any context made from it, belongs to one thread at a time.
 
     """
 
@@ -854,38 +2653,13 @@ class Theme(metaclass=_ThemeMeta):
 
     colors: _t.Mapping[str, str | yuio.color.Color] = {}
     """
-    Mapping of color paths to actual colors.
+    Colors of this theme class, each mapping a color name to color text
+    or a :class:`~yuio.color.Color`.
 
-    Themes use color paths to describe styles and colors for different
-    parts of an application. Color paths are similar to file paths,
-    they use snake case identifiers separated by slashes, and consist of
-    two parts separated by a colon.
-
-    The first part represents an object, i.e. what we're coloring.
-
-    The second part represents a context, i.e. what is the state or location
-    of an object that we're coloring.
-
-    For example, a color for the filled part of the task's progress bar
-    has path ``"task/progressbar/done"``, a color for a text of an error
-    log record has path ``"log/message:error"``, and a color for a string escape
-    sequence in a highlighted python code has path ``"hl/str/esc:python"``.
-
-    A color at a certain path is propagated to all sub-paths. For example,
-    if ``"task/progressbar"`` is bold, and ``"task/progressbar/done"`` is green,
-    the final color will be bold green.
-
-    Each color path can be associated with an instance of :class:`~yuio.color.Color`
-    or with another path.
-
-    If path is mapped to a :class:`~yuio.color.Color`, then the path is associated
-    with that particular color.
-
-    If path is mapped to another path, then the path is associated with
-    the color value for that other path (please don't create recursions here).
-
-    You can combine multiple paths within the same mapping by separating them with
-    whitespaces. In this case colors for those paths are combined.
+    Color text is color names and color codes (``#rrggbb`` for a foreground,
+    ``bg#rrggbb`` for a background), separated by spaces; each one is laid over
+    the ones before it. Every color name is also a scope name: a scope named
+    like a color takes that color.
 
     For example:
 
@@ -894,59 +2668,60 @@ class Theme(metaclass=_ThemeMeta):
         colors = {
             "heading_color": "bold",
             "error_color": "red",
-            "tb/heading": "heading_color error_color",
+            "error_heading_color": "heading_color error_color",
         }
 
-    Here, color of traceback's heading ``"tb/heading"`` will be bold and red.
+    Here, ``error_heading_color`` is bold and red.
 
-    When deriving from a theme, you can override this mapping. When looking up
-    colors via :meth:`~Theme.get_color`, base classes will be tried for color,
-    in order of method resolution.
+    A malformed name or value, or a table that is not a mapping, raises
+    :class:`ThemeError` when the class is created.
 
-    This mapping becomes immutable once a theme class is created. The only possible
-    way to modify it is by using :meth:`~Theme.set_color`
-    or :meth:`~Theme._set_color_if_not_overridden`.
-
-    A theme is not synchronized. Set its colors before passing it
-    to :func:`yuio.io.setup`: from then on the output layer reads it from
-    a background thread, and it must not change.
+    Read on a theme class, this is the table that class wrote, without the colors
+    of its bases; a color it writes replaces a base's color of the same name.
+    Read on a theme object, it is the table of the object's class. It is immutable;
+    use :meth:`~Theme.set_color` to set a color on a theme object.
 
     """
 
-    __expected_source: type[Theme] | None = None
+    rules: _t.Mapping[str, _RuleValue] = {}
     """
-    When running an ``__init__`` or a ``for_term`` function, this variable will be set
-    to the class that implemented it, regardless of type of `self`.
+    Rules of this theme class, each mapping a selector to what the scopes
+    it matches get: color text, a :class:`~yuio.color.Color`,
+    a :class:`SlotValue`, or a list of them.
 
-    That is, inside ``DefaultTheme.__init__``, ``__expected_source`` is set
-    to ``DefaultTheme``, in ``MyTheme.for_term`` it is ``MyTheme``, etc.
+    A malformed selector or value, or a table that is not a mapping, raises
+    :class:`ThemeError` when the class is created.
 
-    This is possible because ``_ThemeMeta`` wraps any implementation
-    of ``__init__`` and ``for_term`` into a wrapper that sets this variable.
+    Read on a theme class, this is the table that class wrote, without the rules
+    of its bases. Read on a theme object, it is the table of the object's class.
+    It is immutable; use :meth:`~Theme.add_rule` to add a rule to a theme object.
 
     """
 
-    def __init__(self):
-        self.__color_cache: dict[str, yuio.color.Color | None] = {}
+    # Colors and rules set on this object, under the class whose `__init__`
+    # or `for_term` set them, or under `None` when set from anywhere else.
+    __added: dict[type[Theme] | None, _Block] | None = None
+
+    __compiled: _CompiledTheme | None = None
 
     def __copy__(self) -> _t.Self:
         """
         Copy this theme, as :func:`copy.copy` does.
 
-        Color and decoration tables are copied, so changing them on the copy
-        leaves the original intact. Any other attribute is shared between
-        the two. Override this method to copy your own state.
+        Colors set with :meth:`~Theme.set_color` and rules added
+        with :meth:`~Theme.add_rule` are copied, so setting or adding more
+        on the copy leaves the original intact. Any other attribute is shared
+        between the two. Override this method to copy your own state.
 
         """
 
-        # The color cache and the color tree are shared: the tables are equal
-        # at this point, and every mutator replaces the cache instead of
-        # clearing it, so a mutation on either side leaves the other intact.
         theme = object.__new__(type(self))
-        namespace = vars(theme)
-        namespace.update(vars(self))
-        for attr in _ThemeMeta._managed_attrs:
-            namespace[f"_Theme__{attr}"] = getattr(self, attr).copy()
+        vars(theme).update(vars(self))
+        if self.__added is not None:
+            theme.__added = {
+                cls: _Block(dict(block.colors), list(block.rules))
+                for cls, block in self.__added.items()
+            }
         return theme
 
     def for_term(
@@ -978,8 +2753,9 @@ class Theme(metaclass=_ThemeMeta):
                     def for_term(self, term, palette, /):
                         theme = super().for_term(term, palette)
                         if palette is not None:
-                            theme._set_color_if_not_overridden(
-                                "accent", yuio.color.Color(fore=palette.magenta)
+                            theme.set_color(
+                                "accent_color",
+                                yuio.color.Color(fore=palette.magenta),
                             )
                         return theme
 
@@ -987,343 +2763,133 @@ class Theme(metaclass=_ThemeMeta):
 
         return copy.copy(self)
 
-    def _set_msg_decoration_unicode_if_not_overridden(
-        self,
-        name: str,
-        msg_decoration: str,
-        /,
-    ):
+    def set_color(self, name: str, color: str | yuio.color.Color, /) -> None:
         """
-        Set Unicode message decoration by name, but only if it wasn't overridden
-        in a subclass.
+        Set a color on this theme object, as if it were written
+        in :attr:`~Theme.colors`.
 
-        This method should be called from ``__init__`` or ``for_term``
-        implementations to dynamically set message decorations. It will only set
-        the decoration if it was not overridden by any child class.
+        A color set from ``__init__`` or ``for_term`` counts as written after
+        the table of the class whose method is running, so a derived class
+        that writes the same name replaces it. A color set from anywhere else
+        replaces the colors of every class.
 
-        """
-
-        proxy = _t.cast(_ImmutableDict[str, str], self.msg_decorations_unicode)
-        proxy._set_if_not_overridden(
-            name,
-            msg_decoration,
-            self.__expected_source,
-        )
-
-    def set_msg_decoration_unicode(
-        self,
-        name: str,
-        msg_decoration: str,
-        /,
-    ):
-        """
-        Set Unicode message decoration by name.
+        :param name:
+            color name.
+        :param color:
+            color text or a :class:`~yuio.color.Color`.
+        :raises ThemeError:
+            if the name or the color is malformed.
 
         """
-
-        proxy = _t.cast(_ImmutableDict[str, str], self.msg_decorations_unicode)
-        proxy._set(
-            name,
-            msg_decoration,
-            self.__expected_source or type(self),
-        )
-
-    def _set_msg_decoration_ascii_if_not_overridden(
-        self,
-        name: str,
-        msg_decoration: str,
-        /,
-    ):
-        """
-        Set ASCII message decoration by name, but only if it wasn't overridden
-        in a subclass.
-
-        This method should be called from ``__init__`` or ``for_term``
-        implementations to dynamically set message decorations. It will only set
-        the decoration if it was not overridden by any child class.
-
-        """
-
-        proxy = _t.cast(_ImmutableDict[str, str], self.msg_decorations_ascii)
-        proxy._set_if_not_overridden(
-            name,
-            msg_decoration,
-            self.__expected_source,
-        )
-
-    def set_msg_decoration_ascii(
-        self,
-        name: str,
-        msg_decoration: str,
-        /,
-    ):
-        """
-        Set ASCII message decoration by name.
-
-        """
-
-        proxy = _t.cast(_ImmutableDict[str, str], self.msg_decorations_ascii)
-        proxy._set(
-            name,
-            msg_decoration,
-            self.__expected_source or type(self),
-        )
-
-    def get_msg_decoration(self, key: str, /, *, is_unicode: bool) -> str:
-        """
-        Get message decoration by name.
-
-        """
-
-        msg_decorations = (
-            self.msg_decorations_unicode if is_unicode else self.msg_decorations_ascii
-        )
-        return msg_decorations.get(key, "")
-
-    def _set_color_if_not_overridden(
-        self,
-        path: str,
-        color: str | yuio.color.Color,
-        /,
-    ):
-        """
-        Set color by path, but only if the color was not overridden in a subclass.
-
-        This method should be called from ``__init__`` or ``for_term``
-        implementations to dynamically set colors. It will only set the color
-        if it was not overridden by any child class.
-
-        """
-
-        proxy = _t.cast(_ImmutableDict[str, str | yuio.color.Color], self.colors)
-        proxy._set_if_not_overridden(
-            path,
-            color,
-            self.__expected_source,
-        )
-        self.__color_cache = {}
-        self.__dict__.pop("_Theme__color_tree", None)  # type: ignore
-
-    def set_color(
-        self,
-        path: str,
-        color: str | yuio.color.Color,
-        /,
-    ):
-        """
-        Set color by path.
-
-        """
-
-        proxy = _t.cast(_ImmutableDict[str, str | yuio.color.Color], self.colors)
-        proxy._set(
-            path,
-            color,
-            self.__expected_source or type(self),
-        )
-        self.__color_cache = {}
-        self.__dict__.pop("_Theme__color_tree", None)  # type: ignore
-
-    @dataclass(kw_only=True, slots=True)
-    class __ColorTree:
-        """
-        Prefix-like tree that contains all of the theme's colors.
-
-        """
-
-        colors: str | yuio.color.Color = yuio.color.Color.NONE
-        """
-        Colors in this node.
-
-        """
-
-        loc: dict[str, Theme.__ColorTree] = dataclasses.field(default_factory=dict)
-        """
-        Location part of the tree.
-
-        """
-
-        ctx: dict[str, Theme.__ColorTree] = dataclasses.field(default_factory=dict)
-        """
-        Context part of the tree.
-
-        """
-
-    @functools.cached_property
-    def __color_tree(self) -> Theme.__ColorTree:
-        root = self.__ColorTree()
-
-        for path, colors in self.colors.items():
-            loc, ctx = self.__parse_path(path)
-
-            node = root
-
-            for part in loc:
-                if part not in node.loc:
-                    node.loc[part] = self.__ColorTree()
-                node = node.loc[part]
-
-            for part in ctx:
-                if part not in node.ctx:
-                    node.ctx[part] = self.__ColorTree()
-                node = node.ctx[part]
-
-            node.colors = colors
-
-        return root
-
-    @staticmethod
-    def __parse_path(path: str, /) -> tuple[list[str], list[str]]:
-        path_parts = path.split(":", maxsplit=1)
-        if len(path_parts) == 1:
-            loc, ctx = path_parts[0], ""
-        else:
-            loc, ctx = path_parts
-        return loc.split("/") if loc else [], ctx.split("/") if ctx else []
-
-    def get_color(self, paths: str, /) -> yuio.color.Color:
-        """
-        Lookup a color by path.
-
-        """
-
-        color = yuio.color.Color.NONE
-        for path in paths.split():
-            color |= self.__get_color(path)
-        return color
-
-    def __get_color(self, path: str, /) -> yuio.color.Color:
-        res: yuio.color.Color | None | yuio.Missing = self.__color_cache.get(
-            path, yuio.MISSING
-        )
-        if res is None:
-            warnings.warn(f"recursive color path {path!r}", RecursiveThemeWarning)
-            return yuio.color.Color.NONE
-        elif res is not yuio.MISSING:
-            return res
-
-        self.__color_cache[path] = None
-        if path.startswith("#") and len(path) == 7:
-            try:
-                res = yuio.color.Color.fore_from_hex(path)
-            except ValueError as e:
-                warnings.warn(f"invalid color code {path!r}: {e}", ThemeWarning)
-                res = yuio.color.Color.NONE
-        elif path[:3].lower() == "bg#" and len(path) == 9:
-            try:
-                res = yuio.color.Color.back_from_hex(path[2:])
-            except ValueError as e:
-                warnings.warn(f"invalid color code {path!r}: {e}", ThemeWarning)
-                res = yuio.color.Color.NONE
-        else:
-            loc, ctx = self.__parse_path(path)
-            res = self.__get_color_in_loc(self.__color_tree, loc, ctx)
-        self.__color_cache[path] = res
-        return res
-
-    def __get_color_in_loc(
-        self, node: Theme.__ColorTree, loc: list[str], ctx: list[str]
-    ):
-        color = yuio.color.Color.NONE
-
-        for part in loc:
-            if part not in node.loc:
-                break
-            color |= self.__get_color_in_ctx(node, ctx)
-            node = node.loc[part]
-
-        return color | self.__get_color_in_ctx(node, ctx)
-
-    def __get_color_in_ctx(self, node: Theme.__ColorTree, ctx: list[str]):
-        color = yuio.color.Color.NONE
-
-        for part in ctx:
-            if part not in node.ctx:
-                break
-            color |= self.__get_color_in_node(node)
-            node = node.ctx[part]
-
-        return color | self.__get_color_in_node(node)
-
-    def __get_color_in_node(self, node: Theme.__ColorTree) -> yuio.color.Color:
-        color = yuio.color.Color.NONE
-
-        if isinstance(node.colors, str):
-            color |= self.get_color(node.colors)
-        else:
-            color |= node.colors
-
-        return color
-
-    def to_color(
-        self, color_or_path: yuio.color.Color | str | None, /
-    ) -> yuio.color.Color:
-        """
-        Convert color or color path to color.
-
-        """
-
-        if color_or_path is None:
-            return yuio.color.Color.NONE
-        elif isinstance(color_or_path, yuio.color.Color):
-            return color_or_path
-        else:
-            return self.get_color(color_or_path)
-
-    def check(self):
-        """
-        Check theme for recursion.
-
-        This method is slow, and should be called from unit tests of your application.
-
-        """
-
-        if "" in self.colors:
-            warnings.warn("colors map contains an empty key", ThemeWarning)
-
-        for k, v in self.colors.items():
-            if not v:
-                warnings.warn(f"color value for path {k!r} is empty", ThemeWarning)
-
-        err_path = None
-        with warnings.catch_warnings():
-            warnings.simplefilter("error", category=RecursiveThemeWarning)
-            for k in self.colors:
-                try:
-                    self.get_color(k)
-                except RecursiveThemeWarning:
-                    err_path = k
-        if err_path is None:
-            return
-
-        self.__color_cache = {}
-        recursive_path = []
-        get_color_inner = self.__get_color
-
-        def get_color(path: str):
-            recursive_path.append(path)
-            return get_color_inner(path)
-
-        self.__get_color = get_color
 
         try:
-            with warnings.catch_warnings():
-                warnings.simplefilter("error", category=RecursiveThemeWarning)
-                self.get_color(err_path)
-        except RecursiveThemeWarning:
-            self.__get_color = get_color_inner
-        else:
-            assert False, (
-                "unreachable, please report hitting this assert "
-                "to https://github.com/taminomara/yuio/issues"
-            )
+            text = _parse_named_color(name, color)
+        except ThemeError as e:
+            raise ThemeError(f"set_color({name!r}): {e}") from None
+        self.__added_block().colors[name] = text
+        self.__compiled = None
 
-        raise RecursiveThemeWarning(
-            f"infinite recursion in color path {err_path!r}:\n  "
-            + "\n  ".join(
-                f"{path!r} -> {self.colors.get(path)!r}" for path in recursive_path[:-1]
-            )
-        )
+    def add_rule(self, selector: str, value: _RuleValue, /) -> None:
+        """
+        Add a rule to this theme object, as if it were written in :attr:`~Theme.rules`.
+
+        A rule added from ``__init__`` or ``for_term`` counts as written after
+        the table of the class whose method is running. A rule added from anywhere
+        else counts as written after the rules of every class.
+
+        :param selector:
+            selector of the scopes the rule applies to.
+        :param value:
+            color text, a :class:`~yuio.color.Color`, a :class:`SlotValue`,
+            or a list of them.
+        :raises ThemeError:
+            if the selector or the value is malformed.
+
+        """
+
+        where = f"add_rule({selector!r})"
+        try:
+            rule = _parse_rule(where, selector, value)
+        except ThemeError as e:
+            raise ThemeError(f"{where}: {e}") from None
+        self.__added_block().rules.append(rule)
+        self.__compiled = None
+
+    def resolve_color(self, color: str, /) -> yuio.color.Color:
+        """
+        Read a color by name.
+
+        If color names refer to each other in a loop, the name that closes
+        the loop adds nothing, and the theme warns about it
+        with ``RecursiveThemeWarning`` when it is first used.
+
+        :param color:
+            color names and color codes (``#rrggbb`` for a foreground,
+            ``bg#rrggbb`` for a background), separated by spaces. Each one
+            is laid over the ones before it. A name the theme doesn't define
+            adds nothing.
+        :returns:
+            the finished color.
+        :raises ThemeError:
+            if a word of `color` is neither a name nor a color code.
+
+        """
+
+        # A color doesn't depend on the terminal, so either resolver will do.
+        resolver, _ = self.__get_compiled().resolvers
+        return resolver.resolve_color(_parse_color_text(color))
+
+    def __added_block(self) -> _Block:
+        cls = _running_class.get()
+        if cls is not None and not isinstance(self, cls):
+            cls = None
+        if self.__added is None:
+            self.__added = {}
+        return self.__added.setdefault(cls, _Block())
+
+    def __blocks(self) -> list[_Block]:
+        # In compile order: for each theme class, base first, its table and then
+        # what its methods set on this object; last, what was set from elsewhere.
+        added = self.__added or {}
+        blocks: list[_Block | None] = []
+        for base in reversed(type(self).__mro__):
+            if issubclass(base, Theme):
+                blocks += [base.__dict__["_Theme__block"], added.get(base)]
+        blocks.append(added.get(None))
+        return [
+            block
+            for block in blocks
+            if block is not None and (block.colors or block.rules)
+        ]
+
+    def __get_compiled(self) -> _CompiledTheme:
+        if (compiled := self.__compiled) is None:
+            blocks = self.__blocks()
+            compiled = _CompiledTheme(blocks) if blocks else _EMPTY_THEME
+            # Stored first, so code that shows a warning can use this theme.
+            self.__compiled = compiled
+            for loop in compiled.loops:
+                warnings.warn(
+                    f"color names refer to each other in a loop: {loop}",
+                    RecursiveThemeWarning,
+                )
+        return compiled
+
+    def check(self) -> None:
+        """
+        Check that no color names of this theme refer to each other in a loop.
+
+        This method resolves every color of the theme, so call it from unit tests
+        of your application. It never warns and leaves the theme as it was.
+        To check the colors a ``for_term`` sets, check the theme it returns.
+
+        :raises ThemeError:
+            for the first loop, naming its colors in order,
+            such as ``a -> b -> c -> a``.
+
+        """
+
+        _CompiledTheme(self.__blocks(), strict=True)
 
 
 class BaseTheme(Theme):
@@ -1383,169 +2949,10 @@ class DefaultTheme(BaseTheme):
     if one can be detected.
 
     This theme defines :ref:`main colors <main-colors>`, which you can override
-    by subclassing. All other colors are expressed in terms of main colors,
-    so changing a main color will have an effect on the entire theme.
+    by subclassing. Its rules are written in terms of the main colors where
+    they can be, so overriding a main color restyles every scope that uses it.
 
     """
-
-    msg_decorations_ascii = {
-        "heading/section": "",
-        "heading/1": "# ",
-        "heading/2": "",
-        "heading/3": "",
-        "heading/4": "",
-        "heading/5": "",
-        "heading/6": "",
-        "question": "> ",
-        "task": "> ",
-        "task/log": " |  ",
-        "thematic_break": "-" * 8,
-        "list": "*   ",
-        "quote": ">   ",
-        "code": "    ",
-        "admonition/title": "",
-        "admonition/body": "    ",
-        "overflow": "~",
-        "progress_bar/start_symbol": "[",
-        "progress_bar/end_symbol": "]",
-        "progress_bar/done_symbol": "-",
-        "progress_bar/pending_symbol": " ",
-        "progress_bar/transition_pattern": ">",
-        "spinner/pattern": "|||/-\\",
-        "spinner/static_symbol": ">",
-        "menuselection_separator": "->",
-        "hr/1/left_start": "-",
-        "hr/1/left_middle": "-",
-        "hr/1/left_end": " ",
-        "hr/1/middle": "-",
-        "hr/1/right_start": " ",
-        "hr/1/right_middle": "-",
-        "hr/1/right_end": "-",
-        "hr/2/left_start": "=",
-        "hr/2/left_middle": "=",
-        "hr/2/left_end": " ",
-        "hr/2/middle": "=",
-        "hr/2/right_start": " ",
-        "hr/2/right_middle": "=",
-        "hr/2/right_end": "=",
-        "menu/choice/decoration/active_item": "> ",
-        "menu/choice/decoration/deselected_item": "- ",
-        "menu/choice/decoration/selected_item": "* ",
-        "menu/input/decoration_search": "/ ",
-        "menu/input/decoration": "> ",
-        "menu/question/decoration": "> ",
-        "menu/question/decoration_error": "! ",
-        "menu/help/key/alt": "M-",
-        "menu/help/key/ctrl": "C-",
-        "menu/help/key/shift": "S-",
-        "menu/help/key/enter": "ret",
-        "menu/help/key/escape": "esc",
-        "menu/help/key/insert": "ins",
-        "menu/help/key/delete": "del",
-        "menu/help/key/backspace": "bsp",
-        "menu/help/key/tab": "tab",
-        "menu/help/key/home": "home",
-        "menu/help/key/end": "end",
-        "menu/help/key/page_up": "pgup",
-        "menu/help/key/page_down": "pgdn",
-        "menu/help/key/arrow_up": "up",
-        "menu/help/key/arrow_down": "down",
-        "menu/help/key/arrow_left": "left",
-        "menu/help/key/arrow_right": "right",
-        "menu/help/key/space": "space",
-        "menu/help/key/f1": "f1",
-        "menu/help/key/f2": "f2",
-        "menu/help/key/f3": "f3",
-        "menu/help/key/f4": "f4",
-        "menu/help/key/f5": "f5",
-        "menu/help/key/f6": "f6",
-        "menu/help/key/f7": "f7",
-        "menu/help/key/f8": "f8",
-        "menu/help/key/f9": "f9",
-        "menu/help/key/f10": "f10",
-        "menu/help/key/f11": "f11",
-        "menu/help/key/f12": "f12",
-    }
-
-    msg_decorations_unicode = {
-        "heading/section": "",
-        "heading/1": "⣿ ",
-        "heading/2": "",
-        "heading/3": "",
-        "heading/4": "",
-        "heading/5": "",
-        "heading/6": "",
-        "question": "> ",
-        "task": "> ",
-        "task/log": " │  ",
-        "thematic_break": "╌╌╌╌╌╌╌╌",
-        "list": "•   ",
-        "quote": ">   ",
-        "code": "    ",
-        "admonition/title": "",
-        "admonition/body": "    ",
-        "overflow": "…",
-        "hr/1/left_start": "─",
-        "hr/1/left_middle": "─",
-        "hr/1/left_end": "╴",
-        "hr/1/middle": "─",
-        "hr/1/right_start": "╶",
-        "hr/1/right_middle": "─",
-        "hr/1/right_end": "─",
-        "hr/2/left_start": "━",
-        "hr/2/left_middle": "━",
-        "hr/2/left_end": "╸",
-        "hr/2/middle": "━",
-        "hr/2/right_start": "╺",
-        "hr/2/right_middle": "━",
-        "hr/2/right_end": "━",
-        "progress_bar/start_symbol": "",
-        "progress_bar/end_symbol": "",
-        "progress_bar/done_symbol": "■",  # "█",
-        "progress_bar/pending_symbol": "□",  # " ",
-        "progress_bar/transition_pattern": "",  # "█▉▊▋▌▍▎▏ ",
-        "spinner/pattern": "⣤⣤⣤⠶⠛⠛⠛⠶",
-        "spinner/static_symbol": "⣿",
-        "menuselection_separator": " → ",
-        "menu/input/decoration": "> ",
-        "menu/input/decoration_search": "/ ",
-        "menu/question/decoration": "> ",
-        "menu/question/decoration_error": "▲ ",
-        "menu/choice/decoration/active_item": "> ",
-        "menu/choice/decoration/selected_item": "◉ ",
-        "menu/choice/decoration/deselected_item": "○ ",
-        "menu/help/decoration": ":",
-        "menu/help/key/alt": "M-",
-        "menu/help/key/ctrl": "C-",
-        "menu/help/key/shift": "S-",
-        "menu/help/key/enter": "ret",
-        "menu/help/key/escape": "esc",
-        "menu/help/key/insert": "ins",
-        "menu/help/key/delete": "del",
-        "menu/help/key/backspace": "bsp",
-        "menu/help/key/tab": "tab",
-        "menu/help/key/home": "home",
-        "menu/help/key/end": "end",
-        "menu/help/key/page_up": "pgup",
-        "menu/help/key/page_down": "pgdn",
-        "menu/help/key/arrow_up": "↑",
-        "menu/help/key/arrow_down": "↓",
-        "menu/help/key/arrow_left": "←",
-        "menu/help/key/arrow_right": "→",
-        "menu/help/key/space": "␣",
-        "menu/help/key/f1": "f1",
-        "menu/help/key/f2": "f2",
-        "menu/help/key/f3": "f3",
-        "menu/help/key/f4": "f4",
-        "menu/help/key/f5": "f5",
-        "menu/help/key/f6": "f6",
-        "menu/help/key/f7": "f7",
-        "menu/help/key/f8": "f8",
-        "menu/help/key/f9": "f9",
-        "menu/help/key/f10": "f10",
-        "menu/help/key/f11": "f11",
-        "menu/help/key/f12": "f12",
-    }
 
     colors = {
         "note": "accent_color_2",
@@ -1566,261 +2973,398 @@ class DefaultTheme(BaseTheme):
         "low_priority_color_a": "muted",
         "low_priority_color_b": "muted",
         #
-        # IO messages and text
+        # Terminal palette
+        # ----------------
+        **{f"term_{name}": yuio.color.Color.NONE for name in _COLOR_NAMES},
+    }
+    """
+    The :ref:`main colors <main-colors>`, the :ref:`terminal colors <term-colors>`,
+    and ``note`` in the second accent color.
+
+    """
+
+    rules = {
+        #
+        # Highlighted code
+        # ----------------
+        "hl": "primary_color",
+        "kwd": "bold",
+        "str": "yellow",
+        "str esc": "accent_color",
+        "punct": "secondary_color",
+        "comment": "green",
+        "lit": "blue",
+        "type": "cyan",
+        "key": "bold",
+        "anchor": "accent_color",
+        "prog": "bold underline",
+        "meta": "accent_color",
+        "added": "green",
+        "removed": "red",
+        "error": "bold error_color",
+        "doctest_marker": "accent_color",
+        "doctest_marker continue": "secondary_color",
+        "hl[syntax=sh-usage] metavar": "bold",
+        "hl[syntax=sh-usage] value": "normal",
+        #
+        # Tracebacks
+        # ----------
+        "traceback heading": "bold error_color",
+        "traceback message": "bold error_color",
+        "frame[origin=lib]": "dim",
+        "frame > func": "accent_color",
+        "frame > lineno": "accent_color",
+        # Unlike elsewhere, `path` isn't underlined and `error` isn't bold in a frame.
+        "frame > path": ["accent_color", yuio.color.Color(underline=False)],
+        "frame > error": ["error_color", yuio.color.Color(bold=False)],
+        #
+        # Markers and headings
         # --------------------
-        "msg/decoration": "secondary_color",
-        "msg/decoration:heading": "heading_color accent_color",
-        "msg/decoration:thematic_break": "secondary_color",
-        "msg/text:code": "primary_color",
-        "msg/text:heading": "heading_color",
-        "msg/text:heading/1": "accent_color",
-        "msg/text:heading/section": "green",
-        "msg/text:heading/note": "green",
-        "msg/text:question": "heading_color",
-        "msg/text/details:question": "regular secondary_color",
-        "msg/text:error": "error_color",
-        "msg/text:error/note": "green",
-        "msg/text:warning": "warning_color",
-        "msg/text:success": "heading_color success_color",
-        "msg/text:failure": "heading_color error_color",
-        "msg/text:info": "primary_color",
-        "msg/text:thematic_break": "secondary_color",
-        "msg/text:help/tail": "dim",
-        "msg/text:admonition/title": "heading_color blue",
-        "msg/text:admonition/body": "blue",
-        "msg/text:admonition/title/attention": "warning_color",
-        "msg/text:admonition/body/attention": "warning_color",
-        "msg/text:admonition/title/caution": "warning_color",
-        "msg/text:admonition/body/caution": "warning_color",
-        "msg/text:admonition/title/danger": "error_color",
-        "msg/text:admonition/body/danger": "error_color",
-        "msg/text:admonition/title/error": "error_color",
-        "msg/text:admonition/body/error": "error_color",
-        "msg/text:admonition/title/hint": "success_color",
-        "msg/text:admonition/body/hint": "success_color",
-        "msg/text:admonition/title/important": "warning_color",
-        "msg/text:admonition/body/important": "warning_color",
-        "msg/text:admonition/title/seealso": "success_color",
-        "msg/text:admonition/body/seealso": "success_color",
-        "msg/text:admonition/title/tip": "success_color",
-        "msg/text:admonition/body/tip": "success_color",
-        "msg/text:admonition/title/warning": "warning_color",
-        "msg/text:admonition/body/warning": "warning_color",
-        "msg/text:admonition/title/versionadded": "success_color",
-        "msg/text:admonition/body/versionadded": "success_color",
-        "msg/text:admonition/title/versionchanged": "warning_color",
-        "msg/text:admonition/body/versionchanged": "warning_color",
-        "msg/text:admonition/title/deprecated": "error_color",
-        "msg/text:admonition/body/deprecated": "error_color",
-        "msg/text:admonition/title/definition": "primary_color",
-        "msg/text:admonition/body/definition": "primary_color",
-        "msg/text:admonition/title/field": "primary_color",
-        "msg/text:admonition/body/field": "primary_color",
-        "msg/text:admonition/title/unknown-dir": "primary_color",
-        "msg/text:admonition/body/unknown-dir": "primary_color",
+        "marker": "secondary_color",
+        "heading": "heading_color",
+        "heading[level=1]": ["accent_color", MARKER("⣿ ", ascii="# ")],
+        "heading > marker": "heading_color accent_color",
+        #
+        # Messages
+        # --------
+        "msg[tag=info]": "primary_color",
+        "msg[tag=warning]": "warning_color",
+        "msg[tag=error]": "error_color",
+        "msg[tag=success]": "heading_color success_color",
+        "msg[tag=failure]": "heading_color error_color",
+        # A message's marker isn't bold, but stays dim in a task's pane.
+        "msg[tag=success] > marker": yuio.color.Color(bold=False),
+        "msg[tag=failure] > marker": yuio.color.Color(bold=False),
         #
         # Log messages
         # ------------
-        "log/name": "dim accent_color_2",
-        "log/pathname": "dim",
-        "log/filename": "dim",
-        "log/module": "dim",
-        "log/lineno": "dim",
-        "log/funcName": "dim",
-        "log/created": "dim",
-        "log/asctime": "dim",
-        "log/msecs": "dim",
-        "log/relativeCreated": "dim",
-        "log/thread": "dim",
-        "log/threadName": "dim",
-        "log/taskName": "dim",
-        "log/process": "dim",
-        "log/processName": "dim",
-        "log/levelno": "log/levelname",
-        "log/levelno:critical": "log/levelname:critical",
-        "log/levelno:error": "log/levelname:error",
-        "log/levelno:warning": "log/levelname:warning",
-        "log/levelno:info": "log/levelname:info",
-        "log/levelno:debug": "log/levelname:debug",
-        "log/levelname": "heading_color",
-        "log/levelname:critical": "critical_color",
-        "log/levelname:error": "error_color",
-        "log/levelname:warning": "warning_color",
-        "log/levelname:info": "success_color",
-        "log/levelname:debug": "dim",
-        "log/message": "primary_color",
-        "log/message:critical": "bold error_color",
-        "log/message:debug": "dim",
-        "log/colMessage": "log/message",
-        "log/colMessage:critical": "log/message:critical",
-        "log/colMessage:error": "log/message:error",
-        "log/colMessage:warning": "log/message:warning",
-        "log/colMessage:info": "log/message:info",
-        "log/colMessage:debug": "log/message:debug",
+        "log field[name=name]": "dim accent_color_2",
+        **{
+            f"log field[name={f}]": "dim"
+            for f in (
+                "pathname",
+                "filename",
+                "module",
+                "lineno",
+                "funcName",
+                "created",
+                "asctime",
+                "msecs",
+                "relativeCreated",
+                "thread",
+                "threadName",
+                "taskName",
+                "process",
+                "processName",
+            )
+        },
+        **{f"log field[name={f}]": "heading_color" for f in ("levelname", "levelno")},
+        **{
+            f"log[level={level}] field[name={f}]": color
+            for f in ("levelname", "levelno")
+            for level, color in (
+                ("critical", "critical_color"),
+                ("error", "error_color"),
+                ("warning", "warning_color"),
+                ("info", "success_color"),
+                ("debug", "dim"),
+            )
+        },
+        **{f"log field[name={f}]": "primary_color" for f in ("message", "colMessage")},
+        **{
+            f"log[level={level}] field[name={f}]": color
+            for f in ("message", "colMessage")
+            for level, color in (("critical", "bold error_color"), ("debug", "dim"))
+        },
+        #
+        # Documents
+        # ---------
+        "break": ["secondary_color", BREAK("╌╌╌╌╌╌╌╌", ascii="--------")],
+        "list > item": MARKER("•   ", ascii="*   "),
+        "quote": MARKER(">   "),
+        "codeblock": MARKER("    "),
+        "admonition title": "heading_color blue",
+        "admonition > title > marker": yuio.color.Color(bold=False),
+        "admonition body": ["blue", MARKER("    ")],
+        "admonition[kind=attention] > title": "warning_color",
+        "admonition[kind=attention] > body": "warning_color",
+        "admonition[kind=caution] > title": "warning_color",
+        "admonition[kind=caution] > body": "warning_color",
+        "admonition[kind=danger] > title": "error_color",
+        "admonition[kind=danger] > body": "error_color",
+        "admonition[kind=error] > title": "error_color",
+        "admonition[kind=error] > body": "error_color",
+        "admonition[kind=hint] > title": "success_color",
+        "admonition[kind=hint] > body": "success_color",
+        "admonition[kind=important] > title": "warning_color",
+        "admonition[kind=important] > body": "warning_color",
+        "admonition[kind=seealso] > title": "success_color",
+        "admonition[kind=seealso] > body": "success_color",
+        "admonition[kind=tip] > title": "success_color",
+        "admonition[kind=tip] > body": "success_color",
+        "admonition[kind=warning] > title": "warning_color",
+        "admonition[kind=warning] > body": "warning_color",
+        "admonition[kind=versionadded] > title": "success_color",
+        "admonition[kind=versionadded] > body": "success_color",
+        "admonition[kind=versionchanged] > title": "warning_color",
+        "admonition[kind=versionchanged] > body": "warning_color",
+        "admonition[kind=deprecated] > title": "error_color",
+        "admonition[kind=deprecated] > body": "error_color",
+        "admonition[kind=definition] > title": "primary_color",
+        "admonition[kind=definition] > body": "primary_color",
+        "admonition[kind=field] > title": "primary_color",
+        "admonition[kind=field] > body": "primary_color",
+        "admonition[kind=unknown-dir] > title": "primary_color",
+        "admonition[kind=unknown-dir] > body": "primary_color",
+        #
+        # Document roles
+        # --------------
+        "role[name=footnote]": "secondary_color",
+        "role[name=flag]": "flag",
+        "role[name=code]": "code",
+        "role[name=literal]": "em",
+        "role[name=math]": "em",
+        "role[name=abbr]": "em",
+        "role[name=command]": "em",
+        "role[name=dfn]": "em",
+        "role[name=mailheader]": "em",
+        "role[name=makevar]": "em",
+        "role[name=mimetype]": "em",
+        "role[name=newsgroup]": "em",
+        "role[name=program]": "flag",
+        "role[name=regexp]": "code",
+        "role[name=cve]": "em",
+        "role[name=cwe]": "em",
+        "role[name=pep]": "em",
+        "role[name=rfc]": "em",
+        "role[name=manpage]": "em",
+        "role[name=any]": "em",
+        "role[name=doc]": "em",
+        "role[name=download]": "em",
+        "role[name=envvar]": "code",
+        "role[name=keyword]": "em",
+        "role[name=numref]": "em",
+        "role[name=option]": "flag",
+        "role[name=cmdoption]": "flag",
+        "role[name=ref]": "em",
+        "role[name=term]": "em",
+        "role[name=token]": "em",
+        "role[name=eq]": "em",
+        "role[name=kbd]": "kbd",
+        "role[name=guilabel]": "note",
+        "role[name=guilabel] > accelerator": "underline",
+        "role[name=menuselection]": ["note", SEPARATOR(" → ", ascii="->")],
+        "role[name=menuselection] > accelerator": "underline",
+        "role[name=file]": "path",
+        "role[name=file] > variable": "italic",
+        "role[name=samp]": "code",
+        "role[name=samp] > variable": "italic",
+        "role[name=cli:cfg]": "code",
+        "role[name=cli:field]": "code",
+        "role[name=cli:obj]": "code",
+        "role[name=cli:env]": "code",
+        "role[name=cli:any]": "code",
+        "role[name=cli:cmd]": "flag",
+        "role[name=cli:flag]": "flag",
+        "role[name=cli:arg]": "flag",
+        "role[name=cli:opt]": "flag",
+        "role[name=cli:cli]": "flag",
+        #
+        # Command line
+        # ------------
+        "cli-error help": "green",
+        # `heading` sets a foreground, which would hide the note's green.
+        "cli-error help heading": "green",
+        "cli-help heading": ["green", MARKER("")],
+        "cli-help tail": "dim",
+        "cli-help > doc > more": "secondary_color",
+        # A default value sets no foreground, so the note's green would reach it.
+        "cli-error help tail": "primary_color dim",
+        #
+        # Widgets
+        # -------
+        "widget": "primary_color",
+        "widget > marker": "accent_color",
+        #
+        # Questions
+        # ---------
+        "question": ["heading_color", MARKER("> ")],
+        # The question is bold; its marker, its error line and its details are not.
+        "question > marker": "regular secondary_color",
+        "question > msg[tag=error]": ["regular error_color", MARKER("▲ ", ascii="! ")],
+        "question > msg[tag=error] > marker": "secondary_color",
+        "question details": "regular secondary_color",
+        "question default": "code",
+        "question answer": "code",
+        #
+        # Inputs
+        # ------
+        "input": MARKER("> "),
+        "search input": MARKER("/ "),
+        "input > marker": "accent_color",
+        "input esc": "white",
+        "input error": "bold underline error_color",
+        "input placeholder": "secondary_color",
+        #
+        # Grids and options
+        # -----------------
+        # Kind, then tick, then cursor: rules with as many conditions apply in the order
+        # written, so the option under the cursor loses its kind color, and a ticked
+        # option shows the tick's. A kind's bold reaches neither the option under the
+        # cursor nor the marks and brackets.
+        "option[kind=dir]": "blue",
+        "option[kind=exec]": "red",
+        "option[kind=symlink]": "magenta",
+        "option[kind=socket]": "green",
+        "option[kind=pipe]": "yellow",
+        "option[kind=block_device]": "cyan bold",
+        "option[kind=char_device]": "yellow bold",
+        "option[selected=yes]": ["accent_color_2 bold", CHECK_MARK("◉ ", ascii="* ")],
+        "option[active=yes]": ["regular accent_color", MARKER("> ")],
+        "option[selected=no]": CHECK_MARK("○ ", ascii="- "),
+        "option[active=yes][selected=yes]": "bold",
+        "option marker": "regular primary_color",
+        "option[selected=yes] marker": "accent_color_2 bold",
+        "option[active=yes] marker": "accent_color",
+        "option[active=yes][selected=yes] marker": "bold",
+        "option prefix": "primary_color",
+        "option[selected=yes] prefix": "accent_color_2 bold",
+        "option[active=yes] prefix": "accent_color",
+        "option[active=yes][selected=yes] prefix": "bold",
+        "option suffix": "primary_color",
+        "option[selected=yes] suffix": "accent_color_2 bold",
+        "option[active=yes] suffix": "accent_color",
+        "option[active=yes][selected=yes] suffix": "bold",
+        "option aside": "accent_color_2",
+        "option[kind=original] aside": "success_color",
+        "option[kind=corrected] aside": "error_color",
+        "option[selected=yes] aside": "accent_color_2",
+        "option aside punct": "regular secondary_color",
+        "option[selected=yes] aside punct": "bold",
+        "grid > empty": "accent_color",
+        "grid status": "low_priority_color_b",
+        "grid status number": "low_priority_color_a",
+        #
+        # Widget help
+        # -----------
+        "help-bar > action": "low_priority_color_b",
+        "help-bar > hint": "low_priority_color_a",
+        # Mutes a description in the help bar: `hl` colors it with one condition, its
+        # tokens with up to three (`hl[syntax=sh-usage] metavar`).
+        "help-bar hint hl": "regular low_priority_color_a",
+        "widget help-bar hint hl *": "regular low_priority_color_a",
+        "help-bar > action > kbd": "low_priority_color_a",
+        "help-bar > sep": "low_priority_color_b",
+        "help-bar > action > sep": "low_priority_color_b",
+        "help-menu": MARKER(":", ascii=""),
+        "help-menu > marker": "accent_color",
+        "help-menu > empty": "accent_color",
+        "help-menu > heading": "heading_color",
+        "help-menu > action > sep": "secondary_color",
+        "kbd[key=alt]": KEY_LABEL("M-"),
+        "kbd[key=ctrl]": KEY_LABEL("C-"),
+        "kbd[key=shift]": KEY_LABEL("S-"),
+        "kbd[key=enter]": KEY_LABEL("ret"),
+        "kbd[key=escape]": KEY_LABEL("esc"),
+        "kbd[key=insert]": KEY_LABEL("ins"),
+        "kbd[key=delete]": KEY_LABEL("del"),
+        "kbd[key=backspace]": KEY_LABEL("bsp"),
+        "kbd[key=tab]": KEY_LABEL("tab"),
+        "kbd[key=home]": KEY_LABEL("home"),
+        "kbd[key=end]": KEY_LABEL("end"),
+        "kbd[key=page_up]": KEY_LABEL("pgup"),
+        "kbd[key=page_down]": KEY_LABEL("pgdn"),
+        "kbd[key=arrow_up]": KEY_LABEL("↑", ascii="up"),
+        "kbd[key=arrow_down]": KEY_LABEL("↓", ascii="down"),
+        "kbd[key=arrow_left]": KEY_LABEL("←", ascii="left"),
+        "kbd[key=arrow_right]": KEY_LABEL("→", ascii="right"),
+        "kbd[key=space]": KEY_LABEL("␣", ascii="space"),
+        "kbd[key=f1]": KEY_LABEL("f1"),
+        "kbd[key=f2]": KEY_LABEL("f2"),
+        "kbd[key=f3]": KEY_LABEL("f3"),
+        "kbd[key=f4]": KEY_LABEL("f4"),
+        "kbd[key=f5]": KEY_LABEL("f5"),
+        "kbd[key=f6]": KEY_LABEL("f6"),
+        "kbd[key=f7]": KEY_LABEL("f7"),
+        "kbd[key=f8]": KEY_LABEL("f8"),
+        "kbd[key=f9]": KEY_LABEL("f9"),
+        "kbd[key=f10]": KEY_LABEL("f10"),
+        "kbd[key=f11]": KEY_LABEL("f11"),
+        "kbd[key=f12]": KEY_LABEL("f12"),
         #
         # Tasks and progress bars
         # -----------------------
-        "task": "secondary_color",
-        "task/decoration": "msg/decoration:heading",
-        "task/decoration:running": "accent_color",
-        "task/decoration:done": "success_color",
-        "task/decoration:error": "error_color",
-        "task/progressbar/done": "accent_color",
-        "task/progressbar/done/start": "term/bright_blue",
-        "task/progressbar/done/end": "term/bright_magenta",
-        "task/progressbar/pending": "secondary_color",
-        "task/heading": "heading_color",
-        "task/progress": "secondary_color",
-        "task/comment": "primary_color",
-        "task/log": "dim",
+        "task": ["heading_color", MARKER("> "), SPINNER_STATIC("⣿", ascii=">")],
+        "task[status=running]": SPINNER("⣤⣤⣤⠶⠛⠛⠛⠶", ascii="|||/-\\"),
+        "task > marker": "heading_color accent_color",
+        "task[status=running] > marker": "accent_color",
+        "task[status=done] > marker": "success_color",
+        "task[status=error] > marker": "error_color",
+        # `task` is bold; its parts are not.
+        "task > sep": "regular secondary_color",
+        "task > progress": "regular secondary_color",
+        "task > aside": "regular primary_color",
+        "task > bar": [
+            "regular secondary_color",
+            BAR_START("", ascii="["),
+            BAR_END("", ascii="]"),
+            BAR_DONE("■", ascii="-"),
+            BAR_PENDING("□", ascii=" "),
+            BAR_TRANSITION("", ascii=">"),
+        ],
+        "task > bar > done": [
+            "accent_color",
+            GRADIENT("term_bright_blue", "term_bright_magenta"),
+        ],
+        "task > bar > pending": "secondary_color",
+        "task > pane": ["regular dim secondary_color", MARKER(" │  ", ascii=" |  ")],
+        "task > more": "regular secondary_color",
         #
-        # Syntax highlighting
+        # Rulers and cut text
         # -------------------
-        "hl/kwd": "bold",
-        "hl/str": "yellow",
-        "hl/str/esc": "accent_color",
-        "hl/punct": "secondary_color",
-        "hl/comment": "green",
-        "hl/lit": "blue",
-        "hl/type": "cyan",
-        "hl/key": "bold",
-        "hl/anchor": "accent_color",
-        "hl/prog": "bold underline",
-        "hl/flag": "flag",
-        "hl/meta": "accent_color",
-        "hl/added": "green",
-        "hl/removed": "red",
-        "hl/error": "bold error_color",
-        "hl/doctest_marker": "accent_color",
-        "hl/doctest_marker/continue": "secondary_color",
-        "hl/metavar:sh-usage": "bold",
-        "hl/value:sh-usage": "normal",
-        "tb/heading": "bold error_color",
-        "tb/message": "tb/heading",
-        "tb/frame/usr/file/module": "accent_color",
-        "tb/frame/usr/file/line": "accent_color",
-        "tb/frame/usr/file/path": "accent_color",
-        "tb/frame/usr/code": "primary_color",
-        "tb/frame/usr/highlight": "error_color",
-        "tb/frame/lib": "dim",
-        "tb/frame/lib/file/module": "tb/frame/usr/file/module",
-        "tb/frame/lib/file/line": "tb/frame/usr/file/line",
-        "tb/frame/lib/file/path": "tb/frame/usr/file/path",
-        "tb/frame/lib/code": "tb/frame/usr/code",
-        "tb/frame/lib/highlight": "tb/frame/usr/highlight",
-        #
-        # Menu and widgets
-        # ----------------
-        "menu/text": "primary_color",
-        "menu/text/heading": "menu/text heading_color",
-        "menu/text:question": "msg/text:question",
-        "menu/text/details:question": "regular secondary_color",
-        "menu/text:question/error": "regular msg/text:error",
-        "menu/text/help_info:help": "low_priority_color_a",
-        "menu/text/help_msg:help": "low_priority_color_b",
-        "menu/text/help_key:help": "low_priority_color_a",
-        "menu/text/help_sep:help": "low_priority_color_b",
-        "menu/text/help_key:help_menu": "kbd",
-        "menu/text/help_sep:help_menu": "secondary_color",
-        "menu/text/esc": "white on_magenta",
-        "menu/text/error": "bold underline error_color",
-        "menu/text/comment": "accent_color_2",
-        "menu/text:choice/active": "accent_color",
-        "menu/text:choice/active/selected": "bold",
-        "menu/text:choice/normal/selected": "accent_color_2 bold",
-        "menu/text:choice/normal/dir": "blue",
-        "menu/text:choice/normal/exec": "red",
-        "menu/text:choice/normal/symlink": "magenta",
-        "menu/text:choice/normal/socket": "green",
-        "menu/text:choice/normal/pipe": "yellow",
-        "menu/text:choice/normal/block_device": "cyan bold",
-        "menu/text:choice/normal/char_device": "yellow bold",
-        "menu/text/comment:choice/normal/original": "success_color",
-        "menu/text/comment:choice/active/original": "success_color",
-        "menu/text/comment:choice/normal/corrected": "error_color",
-        "menu/text/comment:choice/active/corrected": "error_color",
-        "menu/text/prefix:choice/normal": "primary_color",
-        "menu/text/prefix:choice/normal/selected": "accent_color_2 bold",
-        "menu/text/prefix:choice/active": "accent_color",
-        "menu/text/prefix:choice/active/selected": "bold",
-        "menu/text/suffix:choice/normal": "primary_color",
-        "menu/text/suffix:choice/normal/selected": "accent_color_2 bold",
-        "menu/text/suffix:choice/active": "accent_color",
-        "menu/text/suffix:choice/active/selected": "bold",
-        "menu/text:choice/status_line": "low_priority_color_b",
-        "menu/text:choice/status_line/number": "low_priority_color_a",
-        "menu/text/placeholder": "secondary_color",
-        "menu/decoration": "accent_color",
-        "menu/decoration/comment": "secondary_color",
-        "menu/decoration:question": "msg/decoration:question",
-        "menu/decoration:question/error": "msg/decoration:error",
-        "menu/decoration:choice/normal": "menu/text",
-        "menu/decoration:choice/normal/selected": "accent_color_2 bold",
-        "menu/decoration:choice/active/selected": "bold",
-        **{f"term/{name}": yuio.color.Color.NONE for name in _COLOR_NAMES},
-        #
-        # Documentation roles
-        # -------------------
-        "role/footnote": "secondary_color",
-        "role/flag": "flag",
-        "role/code": "code",
-        "role/literal": "em",
-        "role/math": "em",
-        "role/abbr": "em",
-        "role/command": "em",
-        "role/dfn": "em",
-        "role/mailheader": "em",
-        "role/makevar": "em",
-        "role/mimetype": "em",
-        "role/newsgroup": "em",
-        "role/program": "flag",
-        "role/regexp": "code",
-        "role/cve": "em",
-        "role/cwe": "em",
-        "role/pep": "em",
-        "role/rfc": "em",
-        "role/manpage": "em",
-        "role/any": "em",
-        "role/doc": "em",
-        "role/download": "em",
-        "role/envvar": "code",
-        "role/keyword": "em",
-        "role/numref": "em",
-        "role/option": "flag",
-        "role/cmdoption": "flag",
-        "role/ref": "em",
-        "role/term": "em",
-        "role/token": "em",
-        "role/eq": "em",
-        "role/kbd": "kbd",
-        "role/guilabel": "note",
-        "role/guilabel/accelerator": "underline",
-        "role/menuselection": "note",
-        # "role/menuselection/separator": "secondary_color",
-        "role/menuselection/accelerator": "underline",
-        "role/file": "path",
-        "role/file/variable": "italic",
-        "role/samp": "code",
-        "role/samp/variable": "italic",
-        "role/cli/cfg": "code",
-        "role/cli/field": "code",
-        "role/cli/obj": "code",
-        "role/cli/env": "code",
-        "role/cli/any": "code",
-        "role/cli/cmd": "flag",
-        "role/cli/flag": "flag",
-        "role/cli/arg": "flag",
-        "role/cli/opt": "flag",
-        "role/cli/cli": "flag",
-        "role/unknown": "code",
+        "*": OVERFLOW("…", ascii="~"),
+        "hr": "secondary_color",
+        "hr[weight=1]": RULER(
+            RulerParts(
+                left_start="─",
+                left_middle="─",
+                left_end="╴",
+                middle="─",
+                right_start="╶",
+                right_middle="─",
+                right_end="─",
+            ),
+            ascii=RulerParts(
+                left_start="-",
+                left_middle="-",
+                left_end=" ",
+                middle="-",
+                right_start=" ",
+                right_middle="-",
+                right_end="-",
+            ),
+        ),
+        "hr[weight=2]": RULER(
+            RulerParts(
+                left_start="━",
+                left_middle="━",
+                left_end="╸",
+                middle="━",
+                right_start="╺",
+                right_middle="━",
+                right_end="━",
+            ),
+            ascii=RulerParts(
+                left_start="=",
+                left_middle="=",
+                left_end=" ",
+                middle="=",
+                right_start=" ",
+                right_middle="=",
+                right_end="=",
+            ),
+        ),
     }
-    """
-    Colors for default theme are separated into several sections.
-
-    The main section (the first one) has common settings which are referenced
-    from all other sections. You'll probably want to override
-
-    """
 
     def for_term(
         self,
@@ -1836,8 +3380,8 @@ class DefaultTheme(BaseTheme):
         # Gradients look bad in other modes.
         if term.supports_colors_true:
             for name in _COLOR_NAMES:
-                theme._set_color_if_not_overridden(
-                    f"term/{name}", yuio.color.Color(fore=getattr(palette, name))
+                theme.set_color(
+                    f"term_{name}", yuio.color.Color(fore=getattr(palette, name))
                 )
 
         if palette.lightness == yuio.term.Lightness.UNKNOWN:
@@ -1847,26 +3391,26 @@ class DefaultTheme(BaseTheme):
         foreground = palette.foreground
 
         if palette.lightness is yuio.term.Lightness.DARK:
-            theme._set_color_if_not_overridden(
+            theme.set_color(
                 "low_priority_color_a",
                 yuio.color.Color(
                     fore=foreground.match_luminosity(background.lighten(0.30))
                 ),
             )
-            theme._set_color_if_not_overridden(
+            theme.set_color(
                 "low_priority_color_b",
                 yuio.color.Color(
                     fore=foreground.match_luminosity(background.lighten(0.25))
                 ),
             )
         else:
-            theme._set_color_if_not_overridden(
+            theme.set_color(
                 "low_priority_color_a",
                 yuio.color.Color(
                     fore=foreground.match_luminosity(background.darken(0.30))
                 ),
             )
-            theme._set_color_if_not_overridden(
+            theme.set_color(
                 "low_priority_color_b",
                 yuio.color.Color(
                     fore=foreground.match_luminosity(background.darken(0.25))
@@ -1880,6 +3424,12 @@ def load() -> Theme:
     """
     Load the base theme: a :class:`DefaultTheme`, or the theme described by
     the file at ``YUIO_THEME_PATH``.
+
+    The file's ``colors`` sets colors by name with :meth:`Theme.set_color`,
+    so they replace what the theme's classes and their ``for_term`` set.
+    Entries of the files listed in ``include`` come first, and the including
+    file's own entries replace them. An entry that is not a color name with
+    color text is skipped with a ``ThemeWarning``, and the rest still apply.
 
     """
 
@@ -1895,15 +3445,7 @@ def load() -> Theme:
         include: list[str] | str | None = None
         progress_bar_width: _t.Annotated[int, yuio.parse.Ge(0)] | None = None
         spinner_update_rate_ms: _t.Annotated[int, yuio.parse.Ge(0)] | None = None
-        msg_decorations_unicode: dict[str, str] = yuio.config.field(
-            default={},
-            merge=lambda l, r: {**l, **r},
-        )
-        msg_decorations_ascii: dict[str, str] = yuio.config.field(
-            default={},
-            merge=lambda l, r: {**l, **r},
-        )
-        colors: dict[str, str] = yuio.config.field(
+        colors: dict[str, yuio.parse.JsonValue] = yuio.config.field(
             default={},
             merge=lambda l, r: {**l, **r},
         )
@@ -1913,14 +3455,17 @@ def load() -> Theme:
     loaded_partials = []
     while stack:
         path = stack.pop()
-        if path in seen:
-            continue
         if not path.exists():
             warnings.warn(f"theme file {path} does not exist", ThemeWarning)
             continue
         if not path.is_file():
             warnings.warn(f"theme file {path} is not a file", ThemeWarning)
             continue
+        # Includes are read next to `path`: a file link counts apart from its target,
+        # a folder link doesn't.
+        if (key := path.parent.resolve() / path.name) in seen:
+            continue
+        seen.add(key)
         try:
             loaded = ThemeData.load_from_json_file(path, ignore_unknown_fields=True)
         except yuio.parse.ParsingError as e:
@@ -1944,12 +3489,11 @@ def load() -> Theme:
     if theme_data.spinner_update_rate_ms is not None:
         theme.spinner_update_rate_ms = theme_data.spinner_update_rate_ms
 
-    for k, v in theme_data.msg_decorations_ascii.items():
-        theme.set_msg_decoration_ascii(k, v)
-    for k, v in theme_data.msg_decorations_unicode.items():
-        theme.set_msg_decoration_unicode(k, v)
     for k, v in theme_data.colors.items():
-        theme.set_color(k, v)
+        try:
+            theme.set_color(k, v)  # type: ignore
+        except ThemeError as e:
+            warnings.warn(f"theme file entry colors[{k!r}]: {e}", ThemeWarning)
 
     return theme
 

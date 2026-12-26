@@ -8,9 +8,9 @@ Multiple [1]_ and [2]_ footnotes.
 (Document
   (Paragraph
     'Multiple '
-    NoWrapRegion(content=[HighlightedRegion(content=['[1]'], color='role/footnote')])
+    NoWrapRegion(content=[HighlightedRegion(content=['[1]'], color='', role='footnote')])
     ' and '
-    NoWrapRegion(content=[HighlightedRegion(content=['[2]'], color='role/footnote')])
+    NoWrapRegion(content=[HighlightedRegion(content=['[2]'], color='', role='footnote')])
     ' footnotes.')
   (FootnoteContainer
     (Footnote '1'

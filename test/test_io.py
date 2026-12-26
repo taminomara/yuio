@@ -23,6 +23,7 @@ import pytest
 
 import yuio.app
 import yuio.color
+import yuio.desc
 import yuio.io
 import yuio.parse
 import yuio.string
@@ -1643,8 +1644,12 @@ class TestStringConversion:
         monkeypatch.setattr("sys.stderr", io.StringIO())
         monkeypatch.setattr("sys.stdin", io.StringIO())
         dashes, equals = yuio.theme.Theme(), yuio.theme.Theme()
-        dashes.set_msg_decoration_unicode("hr/1/middle", "-")
-        equals.set_msg_decoration_unicode("hr/1/middle", "=")
+        dashes.add_rule(
+            "hr[weight=1]", yuio.theme.RULER(yuio.theme.RulerParts(middle="-"))
+        )
+        equals.add_rule(
+            "hr[weight=1]", yuio.theme.RULER(yuio.theme.RulerParts(middle="="))
+        )
 
         yuio.io.setup(theme=dashes, wrap_stdio=False)
         before = str(yuio.string.Hr())
@@ -3094,8 +3099,8 @@ class TestTheSkipReportIsPaintedAsAWarning(_SeparateDestinations):
         yuio.io.ask("Region?", parser=parser, default="us-east")
 
         report = default_ostream.getvalue()
-        assert report.startswith("\x1b[;33mNot asking ")  # `msg/text:warning`
-        assert "\x1b[;36m" not in report  # `msg/text:info`
+        assert report.startswith("\x1b[;33mNot asking ")  # `msg[tag=warning]`
+        assert "\x1b[;36m" not in report  # `msg[tag=info]`
 
 
 class TestWhichConditionTheReportNames(_SeparateDestinations):
@@ -3367,6 +3372,324 @@ class TestHeadings:
         assert ostream.getvalue() == (
             "\x1b[;35m⣿ \x1b[;1mFirst\x1b[m\n\x1b[;35m⣿ \x1b[;1mSecond\x1b[m\n"
         )
+
+    def test_an_unwrapped_heading_aligns_its_later_lines_under_the_marker(
+        self, ostream: io.StringIO
+    ):
+        yuio.io.heading("alpha\nbeta", wrap=False)
+
+        assert ostream.getvalue() == (
+            "\x1b[;35m⣿ \x1b[;1malpha\n\x1b[m  \x1b[;1mbeta\x1b[m\n"
+        )
+
+    def test_a_heading_with_tag_none_prints_as_plain_raw(self, ostream: io.StringIO):
+        yuio.io.heading("Title", tag=None)
+
+        assert ostream.getvalue() == "\x1b[mTitle\n"
+
+
+class TestMessageScopes:
+    @pytest.fixture
+    def theme(self) -> yuio.theme.Theme:
+        class Scoped(yuio.theme.Theme):
+            rules = {
+                "msg": yuio.color.Color.FORE_BLUE,
+                "msg[tag=info]": yuio.color.Color.FORE_GREEN,
+                "msg[tag=deploy]": [yuio.color.Color.FORE_RED, yuio.theme.MARKER("* ")],
+                "msg[tag=deploy] marker": yuio.color.Color.FORE_MAGENTA,
+                "heading[level=2]": [
+                    yuio.color.Color.STYLE_BOLD,
+                    yuio.theme.MARKER("## "),
+                ],
+            }
+
+        return Scoped()
+
+    def test_a_message_has_the_color_of_its_tag(self, ostream: io.StringIO):
+        yuio.io.info("hi")
+        assert ostream.getvalue() == "\x1b[;32mhi\x1b[m\n"
+
+    def test_a_marker_has_the_color_of_its_marker_leaf(self, ostream: io.StringIO):
+        yuio.io.raw("go", tag="deploy", add_newline=True)
+        assert ostream.getvalue() == "\x1b[;35m* \x1b[;31mgo\x1b[m\n"
+
+    def test_line_ends_and_the_continuation_indent_stay_plain(
+        self, ostream: io.StringIO
+    ):
+        yuio.io.raw(" ".join(["aaaa"] * 6), tag="deploy", wrap=True, add_newline=True)
+        assert ostream.getvalue() == (
+            "\x1b[;35m* \x1b[;31maaaa aaaa aaaa\x1b[m\n  \x1b[;31maaaa aaaa aaaa\x1b[m\n"
+        )
+
+    def test_a_tag_no_selector_can_test_still_opens_msg(self, ostream: io.StringIO):
+        yuio.io.raw("x", tag="info/extra", add_newline=True)
+        assert ostream.getvalue() == "\x1b[;34mx\x1b[m\n"
+
+    def test_a_heading_opens_heading_with_its_level(self, ostream: io.StringIO):
+        yuio.io.heading("Title", level=2)
+        assert ostream.getvalue() == "\x1b[;1m## Title\x1b[m\n"
+
+    def test_a_tag_given_to_heading_replaces_the_heading(self, ostream: io.StringIO):
+        yuio.io.heading("Title", level=2, tag="info")
+        assert ostream.getvalue() == "\x1b[;32mTitle\x1b[m\n"
+
+    def test_a_traceback_stays_outside_the_message_scope(self, ostream: io.StringIO):
+        try:
+            raise RuntimeError("boom")
+        except RuntimeError:
+            yuio.io.error_with_tb("failed")
+        first, _, rest = ostream.getvalue().partition("\n")
+        assert first == "\x1b[;34mfailed\x1b[m"
+        assert "boom" in rest
+        assert "\x1b[;34m" not in rest
+
+
+class TestQuestionScopes:
+    RULES = {
+        "question": yuio.color.Color.FORE_BLUE,
+        "question details": yuio.color.Color.FORE_RED,
+        "question hint": yuio.color.Color.FORE_CYAN,
+        "question default": yuio.color.Color.FORE_GREEN,
+    }
+
+    def render(self, block, width=None):
+        theme = type("Scoped", (yuio.theme.Theme,), {"rules": self.RULES})()
+        ctx = yuio.string.ReprContext.make_dummy(
+            theme=theme, color_support=yuio.term.ColorSupport.ANSI_TRUE
+        )
+        with ctx.scope("question"):
+            lines, _ = block.render(ctx, width, "", "")
+        return ["".join(line.as_code(ctx.term.color_support)) for line in lines]
+
+    def test_a_compact_block_draws_hint_and_default_in_their_leaves(self):
+        block = yuio.io._QuestionBlock(
+            "Where", (), True, None, yuio.desc.Desc.of("a region"), "us"
+        )
+        assert self.render(block) == [
+            "\x1b[;34mWhere (\x1b[;36ma region\x1b[;34m) [\x1b[;32mus\x1b[;34m]:\x1b[m"
+        ]
+
+    def test_details_draw_in_their_leaf(self):
+        block = yuio.io._QuestionBlock("Where", (), True, "Pick one.", None, None)
+        assert self.render(block) == [
+            "\x1b[;34mWhere\x1b[m",
+            "\x1b[;31mPick one.\x1b[m",
+        ]
+
+
+class TestPlainPromptScopes:
+    @pytest.fixture
+    def answers(self, term_device: int) -> io.StringIO:
+        return _MockedOStream(device=term_device)
+
+    @pytest.fixture
+    def istream(self, answers: io.StringIO) -> _t.TextIO:
+        return answers
+
+    @pytest.fixture
+    def term(self, ostream: io.StringIO, istream: _t.TextIO) -> yuio.term.Term:
+        # Colors, but the input is not the terminal: the plain prompt, colored.
+        return make_term(ostream, istream, istream_is_tty=False)
+
+    @pytest.fixture
+    def width(self) -> int:
+        return 40
+
+    def test_the_plain_prompt_draws_inside_question(
+        self, answers: io.StringIO, ostream: io.StringIO
+    ):
+        answers.write("\n")
+        answers.seek(0)
+        yuio.io.ask("Name", default="bob")
+        assert ostream.getvalue() == (
+            "\x1b[;35m> \x1b[;34mName [\x1b[;35mbob\x1b[;34m]:\x1b[m "
+        )
+
+    def test_wait_for_user_draws_inside_question(
+        self, answers: io.StringIO, ostream: io.StringIO
+    ):
+        answers.write("\n")
+        answers.seek(0)
+        yuio.io.wait_for_user()
+        assert ostream.getvalue() == (
+            "\x1b[;35m> \x1b[;34mPress \x1b[;36menter\x1b[;34m to continue \x1b[m"
+        )
+
+    @pytest.mark.parametrize(
+        "prompt",
+        [
+            lambda arg: yuio.io.ask("Name %s", arg, default="bob"),
+            lambda arg: yuio.io.wait_for_user("Press %s", arg),
+        ],
+        ids=["ask", "wait_for_user"],
+    )
+    def test_the_plain_prompt_formats_its_arguments_once(
+        self, prompt: _t.Callable[[object], object], answers: io.StringIO
+    ):
+        class Counter:
+            calls = 0
+
+            def __str__(self) -> str:
+                self.calls += 1
+                return str(self.calls)
+
+        counter = Counter()
+        answers.write("\n")
+        answers.seek(0)
+        prompt(counter)
+        assert counter.calls == 1
+
+    def test_an_expanded_prompt_draws_its_listing_in_the_question_color(
+        self, answers: io.StringIO, ostream: io.StringIO
+    ):
+        answers.write("b\n")
+        answers.seek(0)
+        yuio.io.ask("Where", parser=yuio.parse.Literal("a", "b"), details="More words.")
+        assert ostream.getvalue() == (
+            "\x1b[;35m> \x1b[;34mWhere\x1b[m\n"
+            "\x1b[m  \x1b[;2mMore words.\x1b[m\n"
+            "\x1b[m  \x1b[;34m- a\x1b[m\n"
+            "\x1b[m  \x1b[;34m- b\x1b[m\n"
+            "\x1b[;35m> \x1b[m"
+        )
+
+    def test_an_expanded_prompt_draws_its_hint_note_in_the_question_color(
+        self, answers: io.StringIO, ostream: io.StringIO
+    ):
+        class Hinted(yuio.parse.Str):
+            def describe(self):  # type: ignore[override]
+                return "a hint"
+
+        answers.write("x\n")
+        answers.seek(0)
+        yuio.io.ask("Where", parser=Hinted(), details="More words.")
+        assert ostream.getvalue() == (
+            "\x1b[;35m> \x1b[;34mWhere\x1b[m\n"
+            "\x1b[m  \x1b[;2mMore words.\x1b[m\n"
+            "\x1b[m  \x1b[;34m(a hint)\x1b[m\n"
+            "\x1b[;35m> \x1b[m"
+        )
+
+
+class TestAnsweredQuestionScope:
+    @pytest.fixture
+    def theme(self, theme: yuio.theme.Theme) -> yuio.theme.Theme:
+        theme.add_rule("question", yuio.theme.MARKER("? "))
+        return theme
+
+    def test_the_record_of_an_answer_opens_question(
+        self, io_mocker: IOMocker, ostream: io.StringIO
+    ):
+        io_mocker.text("yes")
+        io_mocker.key(yuio.widget.Key.ENTER)
+        with io_mocker.mock():
+            yuio.io.ask("Hello?")
+        assert "\x1b[;35m? \x1b[;34mHello? \x1b[;35myes\x1b[m\n" in ostream.getvalue()
+
+    def test_the_answer_has_the_color_of_its_leaf(
+        self, theme: yuio.theme.Theme, io_mocker: IOMocker, ostream: io.StringIO
+    ):
+        theme.add_rule("question answer", yuio.color.Color.FORE_GREEN)
+        io_mocker.text("yes")
+        io_mocker.key(yuio.widget.Key.ENTER)
+        with io_mocker.mock():
+            yuio.io.ask("Hello?")
+        assert "\x1b[;35m? \x1b[;34mHello? \x1b[;32myes\x1b[m\n" in ostream.getvalue()
+
+    def test_the_record_keeps_the_colon_and_wraps(
+        self, io_mocker: IOMocker, ostream: io.StringIO
+    ):
+        io_mocker.text("us-east-1")
+        io_mocker.key(yuio.widget.Key.ENTER)
+        with io_mocker.mock():
+            yuio.io.ask("Which deployment region")
+        assert ostream.getvalue().endswith(
+            "\x1b[;35m? \x1b[;34mWhich deployment\x1b[m\n"
+            "  \x1b[;34mregion: \x1b[;35mus-east-1\x1b[m\n"
+        )
+
+    def test_a_question_rule_reaches_a_tag_in_the_record(
+        self, theme: yuio.theme.Theme, io_mocker: IOMocker, ostream: io.StringIO
+    ):
+        theme.add_rule("question note", yuio.color.Color.FORE_GREEN)
+        io_mocker.text("yes")
+        io_mocker.key(yuio.widget.Key.ENTER)
+        with io_mocker.mock():
+            yuio.io.ask("Deploy <c note>prod</c>?")
+        assert ostream.getvalue().endswith(
+            "\x1b[;35m? \x1b[;34mDeploy \x1b[;32mprod\x1b[;34m? \x1b[;35myes\x1b[m\n"
+        )
+
+
+class TestQuestionRuleReachesBothForms:
+    @pytest.fixture
+    def theme(self, theme: yuio.theme.Theme) -> yuio.theme.Theme:
+        theme.add_rule("question", yuio.color.Color.FORE_GREEN)
+        return theme
+
+    def test_the_widget_question_and_its_record_take_the_question_rule(
+        self, io_mocker: IOMocker, ostream: io.StringIO
+    ):
+        io_mocker.text("yes")
+        io_mocker.key(yuio.widget.Key.ENTER)
+        with io_mocker.mock():
+            yuio.io.ask("Hello?")
+        out = ostream.getvalue()
+        assert "\x1b[;35m> \x1b[;32mHello?\n" in out
+        assert "\x1b[;35m> \x1b[;32mHello? \x1b[;35myes\x1b[m\n" in out
+
+
+class TestWidgetQuestionFormat:
+    def test_a_bad_format_raises_before_ask_draws(
+        self, io_mocker: IOMocker, ostream: io.StringIO
+    ):
+        with io_mocker.mock():
+            with pytest.raises(TypeError):
+                yuio.io.ask("Count %d?", "x")
+        assert ostream.getvalue() == ""
+
+    def test_a_bad_format_raises_before_wait_for_user_draws(
+        self, io_mocker: IOMocker, ostream: io.StringIO
+    ):
+        with io_mocker.mock():
+            with pytest.raises(TypeError):
+                yuio.io.wait_for_user("Press %d", "x")
+        assert ostream.getvalue() == ""
+
+    def test_the_record_repeats_the_question_shown_before_the_answer(
+        self, io_mocker: IOMocker, ostream: io.StringIO
+    ):
+        class Pending:
+            count = 3
+
+            def __str__(self):
+                return str(self.count)
+
+        pending = Pending()
+
+        def change_while_shown():
+            pending.count = 7
+            return True
+
+        io_mocker.expect_screen(
+            ["> Drop 3 files?     ", ">                   ", "f1 help             "]
+        )
+        io_mocker.expect(change_while_shown)
+        io_mocker.text("yes")
+        io_mocker.key(yuio.widget.Key.ENTER)
+        with io_mocker.mock():
+            yuio.io.ask("Drop %s files?", pending)
+        assert ostream.getvalue().endswith("Drop 3 files? \x1b[;35myes\x1b[m\n")
+
+    def test_a_widget_question_rule_colors_the_widget_question(
+        self, theme: yuio.theme.Theme, io_mocker: IOMocker, ostream: io.StringIO
+    ):
+        theme.add_rule("widget question", yuio.color.Color.FORE_GREEN)
+        io_mocker.text("yes")
+        io_mocker.key(yuio.widget.Key.ENTER)
+        with io_mocker.mock():
+            yuio.io.ask("Hello?")
+        assert "\x1b[;35m> \x1b[;32mHello?\n" in ostream.getvalue()
 
 
 def _run_with_merged_streams(snippet: str, tmp_path: pathlib.Path) -> str:
@@ -3686,7 +4009,8 @@ class TestColorOnDestinations:
         assert isinstance(theme, yuio.theme.DefaultTheme)
         # A probed terminal palette derives this colour from the terminal's colours.
         assert (
-            theme.get_color("low_priority_color_a") == yuio.color.Color.FORE_NORMAL_DIM
+            theme.resolve_color("low_priority_color_a")
+            == yuio.color.Color.FORE_NORMAL_DIM
         )
 
     def test_decorations_follow_each_destinations_unicode_support(
@@ -5484,9 +5808,7 @@ class TestPlainPromptChoices:
     ):
         answers.write("\n")
         answers.seek(0)
-        theme = yuio.io.get_theme()
-        theme.set_msg_decoration_unicode("question", "| ")
-        theme.set_msg_decoration_ascii("question", "| ")
+        yuio.io.get_theme().add_rule("question", yuio.theme.MARKER("| "))
 
         yuio.io.ask(
             "Regions",
@@ -5800,6 +6122,29 @@ class TestWidgetPromptChoices:
                 "> N:".ljust(40),
                 "> x".ljust(40),
                 "▲ Can't parse 'x' as int".ljust(40),
+                "f1 help".ljust(40),
+                " " * 40,
+            ],
+        )
+        io_mocker.key(yuio.widget.Key.BACKSPACE)
+        io_mocker.text("1")
+        io_mocker.key(yuio.widget.Key.ENTER)
+
+        with io_mocker.mock():
+            assert yuio.io.ask("N", parser=yuio.parse.Int()) == 1
+
+    def test_the_error_line_opens_msg_error_inside_question(
+        self, io_mocker: IOMocker, theme
+    ):
+        theme.add_rule("widget question", yuio.theme.MARKER("Q "))
+        theme.add_rule("question > msg[tag=error]", yuio.theme.MARKER("E "))
+        io_mocker.text("x")
+        io_mocker.key(yuio.widget.Key.ENTER)
+        io_mocker.expect_screen(
+            [
+                "Q N:".ljust(40),
+                "> x".ljust(40),
+                "E Can't parse 'x' as int".ljust(40),
                 "f1 help".ljust(40),
                 " " * 40,
             ],
@@ -6264,6 +6609,16 @@ class TestBackgroundedPromptOnASeparateDestination(_BackgroundedPrompt):
         assert len(pauses) == 1
         assert "to resume" in default_ostream.getvalue()
         assert "to resume" not in tty_ostream.getvalue()
+
+
+class TestABackgroundedQuestionWithABadFormat(_BackgroundedPrompt):
+    def test_the_format_error_raises_before_the_program_stops(
+        self, pauses: list[tuple[str, str]], default_ostream: io.StringIO
+    ):
+        with pytest.raises(TypeError):
+            yuio.io.ask("Count %d?", "x")
+        assert pauses == []
+        assert "to resume" not in default_ostream.getvalue()
 
 
 @pytest.mark.parametrize("prompt", _BACKGROUNDED_PROMPTS)
@@ -7669,7 +8024,7 @@ class TestTask:
         self, ostream: io.StringIO, theme: yuio.theme.Theme, width: int
     ):
         other_theme = type(theme)()
-        other_theme.set_msg_decoration_unicode("spinner/pattern", "@")
+        other_theme.add_rule("task[status=running]", yuio.theme.SPINNER("@"))
 
         with yuio.io.Task("task"):
             yuio.io.setup(theme=other_theme, wrap_stdio=False)
@@ -8663,11 +9018,16 @@ class TestTask:
             yuio.io.info("bar")
 
     def test_progressbar_decoration(self, theme: yuio.theme.Theme, io_mocker: IOMocker):
-        theme.set_msg_decoration_unicode("progress_bar/start_symbol", "[")
-        theme.set_msg_decoration_unicode("progress_bar/end_symbol", "]")
-        theme.set_msg_decoration_unicode("progress_bar/done_symbol", ">")
-        theme.set_msg_decoration_unicode("progress_bar/pending_symbol", ".")
-        theme.set_msg_decoration_unicode("progress_bar/transition_pattern", "")
+        theme.add_rule(
+            "task > bar",
+            [
+                yuio.theme.BAR_START("["),
+                yuio.theme.BAR_END("]"),
+                yuio.theme.BAR_DONE(">"),
+                yuio.theme.BAR_PENDING("."),
+                yuio.theme.BAR_TRANSITION(""),
+            ],
+        )
         theme.progress_bar_width = 17
 
         io_mocker.expect_screen(
@@ -8709,12 +9069,15 @@ class TestTask:
     def test_progressbar_decoration_transition(
         self, theme: yuio.theme.Theme, io_mocker: IOMocker
     ):
-        theme.set_msg_decoration_unicode("progress_bar/start_symbol", "[")
-        theme.set_msg_decoration_unicode("progress_bar/end_symbol", "]")
-        theme.set_msg_decoration_unicode("progress_bar/done_symbol", ">")
-        theme.set_msg_decoration_unicode("progress_bar/pending_symbol", ".")
-        theme.set_msg_decoration_unicode(
-            "progress_bar/transition_pattern", "9876543210"
+        theme.add_rule(
+            "task > bar",
+            [
+                yuio.theme.BAR_START("["),
+                yuio.theme.BAR_END("]"),
+                yuio.theme.BAR_DONE(">"),
+                yuio.theme.BAR_PENDING("."),
+                yuio.theme.BAR_TRANSITION("9876543210"),
+            ],
         )
         theme.progress_bar_width = 17
 
@@ -9488,25 +9851,25 @@ class TestMessageChannel:
         assert "hello world" in captured[0]
 
     def test_get_indent_hook_can_add_prefix(self, io_mocker: IOMocker):
-        """A subclass can prepend a prefix via _get_indent."""
+        """A prefix from _get_indent comes before the message's marker."""
 
         captured: list[str] = []
 
         class PrefixingChannel(yuio.io.MessageChannel):
-            def _get_indent(self, tag, ctx):
-                indent, cont = super()._get_indent(tag, ctx)
+            def _get_indent(self, ctx):
                 prefix = yuio.string.ColorizedString(["[X] "])
-                return prefix + indent, prefix + cont
+                return prefix, prefix
 
             def _print(self, msg, ctx):
                 captured.append("".join(msg.as_code(ctx.term.color_support)))
 
         with io_mocker.mock():
             ch = PrefixingChannel(yuio.io.stderr.term)
-            ch.info("hi")
+            ch.heading("alpha beta gamma")
 
-        assert len(captured) == 1
-        assert "[X] " in captured[0]
+        assert captured == [
+            "\x1b[m[X] \x1b[;35m⣿ \x1b[;1malpha beta\x1b[m\n[X]   \x1b[;1mgamma\x1b[m\n"
+        ]
 
     def test_make_repr_context_override_can_narrow_width(self, io_mocker: IOMocker):
         captured_widths: list[int | None] = []
@@ -9534,7 +9897,7 @@ class TestMessageChannel:
 
     def test_channel_theme_colors_its_messages(self, io_mocker: IOMocker):
         class MagentaTheme(yuio.theme.Theme):
-            colors = {"msg/text:info": yuio.color.Color.FORE_MAGENTA}
+            rules = {"msg[tag=info]": yuio.color.Color.FORE_MAGENTA}
 
         captured: list[tuple[str, yuio.term.ColorSupport]] = []
 
@@ -10392,12 +10755,12 @@ class TestLog:
                 },
             )
         )
-        theme.set_color("log", "yellow")
-        theme.set_color("log:info", "cyan")
-        theme.set_color("log/add_data:info", "red")
-        theme.set_color("log/name:info", "green")
-        theme.set_color("log/levelname:info", "blue")
-        theme.set_color("log/colMessage:info", "magenta")
+        theme.add_rule("log", "yellow")
+        theme.add_rule("log[level=info]", "cyan")
+        theme.add_rule("log[level=info] field[name=add_data]", "red")
+        theme.add_rule("log[level=info] field[name=name]", "green")
+        theme.add_rule("log[level=info] field[name=levelname]", "blue")
+        theme.add_rule("log[level=info] field[name=colMessage]", "magenta")
 
         io_mocker.expect_screen(
             [
@@ -10419,6 +10782,32 @@ class TestLog:
             self.logger.error(
                 "m2 `%s`", yuio.io.WithBaseColor("arg", base_color="bold")
             )
+
+    def test_a_level_no_selector_can_test_takes_the_level_less_rules(
+        self, theme: yuio.theme.Theme, ostream: io.StringIO
+    ):
+        theme.add_rule("log field[name=levelname]", "red")
+        theme.add_rule("log[level=info] field[name=levelname]", "green")
+        self.logger.log(15, "custom")  # named "Level 15"
+        assert "\x1b[;31mLevel 15" in ostream.getvalue()
+
+    def test_a_number_field_takes_its_field_color(
+        self, theme: yuio.theme.Theme, ostream: io.StringIO
+    ):
+        self.logger.handlers[0].setFormatter(
+            yuio.io.Formatter("%(lineno)d %(colMessage)s")
+        )
+        theme.add_rule("log field[name=lineno]", "yellow")
+        self.logger.info("x")
+        assert re.search(r"\x1b\[;33m\d+", ostream.getvalue())
+
+    def test_the_arguments_of_col_message_render_inside_its_field(
+        self, theme: yuio.theme.Theme, ostream: io.StringIO
+    ):
+        self.logger.handlers[0].setFormatter(yuio.io.Formatter("%(colMessage)s"))
+        theme.add_rule("field[name=colMessage] doc", "red")
+        self.logger.info("a %s", yuio.string.Md("e"))
+        assert "a \x1b[;31me\x1b[m" in ostream.getvalue()
 
     def test_a_record_on_a_file_stderr_is_not_held_by_a_pause(
         self, install_output: InstallOutput
@@ -10449,11 +10838,11 @@ class TestLog:
         seen: list[object] = []
 
         class Marking(yuio.theme.Theme):
-            colors = {"log:info": yuio.color.Color.FORE_RED}
+            rules = {"log[level=info]": yuio.color.Color.FORE_RED}
 
             def for_term(self, term, palette, /):
                 theme = super().for_term(term, palette)
-                theme.set_color("log:info", yuio.color.Color.FORE_GREEN)
+                theme.add_rule("log[level=info]", yuio.color.Color.FORE_GREEN)
                 seen.append(theme)
                 return theme
 
@@ -10589,7 +10978,8 @@ class TestLogTask:
             [
                 "⣿ Outer                                 ",
                 "  ⣿ Inner                               ",
-                "   │  step                              ",
+                "   │  aaaa bbbb cccc dddd eeee ffff     ",
+                "   │  ggggg                             ",
             ]
         )
         io_mocker.expect_mark()
@@ -10598,7 +10988,8 @@ class TestLogTask:
         with io_mocker.mock():
             with yuio.io.Task("Outer") as outer:
                 with yuio.io.LogTask("Inner", parent=outer) as inner:
-                    inner.channel.info("step")
+                    # Fits the terminal's width but not the pane's.
+                    inner.channel.info("aaaa bbbb cccc dddd eeee ffff ggggg")
                     io_mocker.mark()
 
     def test_info_lands_in_pane(self, io_mocker: IOMocker):
@@ -10611,7 +11002,7 @@ class TestLogTask:
                 assert len(t._widget._log_lines) == 2
 
     def test_warning_uses_warning_tag(self, io_mocker: IOMocker):
-        """channel.warning() applies the warning tag's color path; line is rendered."""
+        """channel.warning() opens the warning tag's scope; line is rendered."""
         with io_mocker.mock():
             with yuio.io.LogTask("Working") as t:
                 t.channel.warning("uh oh")
@@ -10709,6 +11100,113 @@ class TestLogTask:
         t.channel.info("hello-from-plain-mode")
 
         assert held == [False]
+
+
+class TestTaskScopes:
+    @pytest.fixture
+    def width(self) -> int:
+        return 40
+
+    @pytest.fixture
+    def theme(self, theme: yuio.theme.Theme) -> yuio.theme.Theme:
+        theme.add_rule(
+            "task > pane", [yuio.color.Color.FORE_GREEN, yuio.theme.MARKER("| ")]
+        )
+        theme.add_rule("task > pane > marker", yuio.color.Color.FORE_BLUE)
+        theme.add_rule("task > more", yuio.color.Color.FORE_RED)
+        return theme
+
+    def test_a_pane_line_has_the_pane_marker_and_color(self, io_mocker: IOMocker):
+        io_mocker.expect_screen(
+            ["⣿ Working" + " " * 31, "| step" + " " * 34],
+            [" " * 40, "bbcccc" + " " * 34],
+        )
+        io_mocker.expect_mark()
+        with io_mocker.mock():
+            with yuio.io.LogTask("Working") as t:
+                t.channel.info("step")
+                io_mocker.mark()
+
+    @pytest.mark.parametrize("height", [1])
+    def test_the_hidden_tasks_row_has_the_color_of_task_more(self, io_mocker: IOMocker):
+        io_mocker.expect_screen(["+3 more" + " " * 33], ["rrrrrrr" + " " * 33])
+        io_mocker.expect_mark()
+        with io_mocker.mock():
+            for msg in ("T1", "T2", "T3"):
+                yuio.io.Task(msg, parent=None)
+            io_mocker.mark()
+
+    @pytest.mark.parametrize("height", [2])
+    def test_a_hidden_tasks_row_above_a_shown_task_has_the_color_of_task_more(
+        self, io_mocker: IOMocker
+    ):
+        io_mocker.expect_screen(
+            ["+2 more" + " " * 33, "⣿ T3" + " " * 36],
+            ["rrrrrrr" + " " * 33, " " * 40],
+        )
+        io_mocker.expect_mark()
+        with io_mocker.mock():
+            for msg in ("T1", "T2", "T3"):
+                yuio.io.Task(msg, parent=None)
+            io_mocker.mark()
+
+    @pytest.mark.parametrize("height", [2])
+    def test_two_hidden_tasks_rows_in_a_row_have_the_color_of_task_more(
+        self, io_mocker: IOMocker
+    ):
+        # `Ac` hides first and `A` joins it; `B` can't join a deeper hole.
+        io_mocker.expect_screen(
+            ["+2 more" + " " * 33, "+2 more" + " " * 33],
+            ["rrrrrrr" + " " * 33, "rrrrrrr" + " " * 33],
+        )
+        io_mocker.expect_mark()
+        with io_mocker.mock():
+            a = yuio.io.Task("A", parent=None)
+            yuio.io.Task("Ac", parent=a)
+            yuio.io.Task("B", parent=None)
+            yuio.io.Task("C", parent=None)
+            io_mocker.mark()
+
+    def test_a_pane_out_of_view_colors_the_newline_and_the_traceback(
+        self, monkeypatch: pytest.MonkeyPatch, ostream: io.StringIO
+    ):
+        monkeypatch.setattr(
+            yuio.io.TaskBase, "_widgets_are_displayed", lambda self: False
+        )
+        t = yuio.io.LogTask("Working", persistent=True)
+        try:
+            raise RuntimeError("boom")
+        except RuntimeError:
+            t.channel.error_with_tb("failed")
+        out = ostream.getvalue()
+        msg = out[out.index("\x1b[;34m| ") :]
+        assert msg.startswith(
+            "\x1b[;34m| \x1b[;31mfailed\x1b[;32m\n"
+            "  Traceback (most recent call last):\n"
+        )
+        before_last_line = msg[: msg.index("RuntimeError: boom")]
+        last_color = before_last_line[before_last_line.rindex("\x1b[") :]
+        assert last_color.startswith("\x1b[;32m")
+
+    @pytest.mark.parametrize(
+        ("tag", "bold"), [("info", False), ("success", True), ("failure", True)]
+    )
+    def test_markers_inside_the_pane_keep_their_own_color(self, tag: str, bold: bool):
+        ctx = yuio.string.ReprContext.make_dummy(theme=yuio.theme.DefaultTheme())
+        with contextlib.ExitStack() as stack:
+            for name, attrs in [
+                ("task", {}),
+                ("pane", {}),
+                ("msg", {"tag": tag}),
+                ("doc", {}),
+                ("list", {}),
+                ("item", {}),
+            ]:
+                stack.enter_context(ctx.scope(name, **attrs))
+            color = ctx.get_color("marker")
+        assert color.fore == yuio.color.Color.FORE_NORMAL_DIM.fore
+        assert color.dim
+        assert bool(color.bold) is bold
 
 
 class TestCurrentTask:

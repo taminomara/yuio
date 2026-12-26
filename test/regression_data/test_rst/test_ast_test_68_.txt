@@ -5,5 +5,5 @@ Use ``code`` for literals
 (Document
   (Paragraph
     'Use '
-    NoWrapRegion(content=[HighlightedRegion(content=['code'], color='role/code')])
+    NoWrapRegion(content=[HighlightedRegion(content=['code'], color='', role='code')])
     ' for literals'))

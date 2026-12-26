@@ -57,9 +57,7 @@ class ExampleWidget(yuio.widget.Widget[None]):
 
     def draw(self, rc: yuio.widget.RenderContext):
         rc.write("You've pressed ")
-        rc.set_color_path("code")
-        rc.write(self._last_action)
-        rc.reset_color()
+        rc.write(self._last_action, color="code")
         rc.write(".")
 
     # Let's further customize our help.

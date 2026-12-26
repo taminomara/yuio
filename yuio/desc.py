@@ -48,10 +48,12 @@ from __future__ import annotations
 import abc
 import dataclasses
 import re
-from collections.abc import Iterable
+from collections.abc import Hashable, Iterable
 from dataclasses import dataclass
 
+import yuio.color
 import yuio.string
+import yuio.theme
 
 __all__ = [
     "Choice",
@@ -70,27 +72,13 @@ _METAVAR_RE = re.compile(r"<[^<>]+>")
 _width = yuio.string.line_width
 
 
-def _append_punct(
-    res: yuio.string.ColorizedString, ctx: yuio.string.ReprContext, s: str
-):
-    res.append_color(ctx.get_color("hl/punct:sh-usage"))
+def _append(res: yuio.string.ColorizedString, color: yuio.color.Color, s: str):
+    res.append_color(color)
     res.append_str(s)
 
 
-def _append_value(
-    res: yuio.string.ColorizedString, ctx: yuio.string.ReprContext, s: str
-):
-    res.append_color(ctx.get_color("hl/value:sh-usage"))
-    res.append_str(s)
-
-
-def _append_token(
-    res: yuio.string.ColorizedString,
-    ctx: yuio.string.ReprContext,
-    s: str,
-    color: str,
-):
-    res.append_color(ctx.get_color(color))
+def _append_token(res: yuio.string.ColorizedString, color: yuio.color.Color, s: str):
+    res.append_color(color)
     res.start_no_wrap()
     res.append_str(s)
     res.end_no_wrap()
@@ -124,7 +112,7 @@ class Desc(yuio.string._StrBase):
 
     """
 
-    # Cached width and the context it was measured in.
+    # Cached width and the key of the context it was measured in.
     __slots__ = ("__width",)
 
     def is_discardable(self) -> bool:
@@ -142,12 +130,13 @@ class Desc(yuio.string._StrBase):
 
         """
 
-        cached: tuple[yuio.string.ReprContext, int] | None
+        key = ctx.cache_key
+        cached: tuple[Hashable, int] | None
         cached = getattr(self, "_Desc__width", None)
-        if cached is not None and cached[0] is ctx:
+        if cached is not None and cached[0] == key:
             return cached[1]
         width = _width(str(ctx.str(self)))
-        object.__setattr__(self, "_Desc__width", (ctx, width))
+        object.__setattr__(self, "_Desc__width", (key, width))
         return width
 
     def element(self) -> Desc | tuple[Desc, ...]:
@@ -258,8 +247,9 @@ class Metavar(Desc):
     def __colorized_str__(
         self, ctx: yuio.string.ReprContext
     ) -> yuio.string.ColorizedString:
+        metavar = ctx.scope("hl", syntax="sh-usage").get_color("metavar")
         res = yuio.string.ColorizedString()
-        _append_token(res, ctx, self.name, "hl/metavar:sh-usage")
+        _append_token(res, metavar, self.name)
         return res
 
     def is_discardable(self) -> bool:
@@ -285,8 +275,9 @@ class Text(Desc):
     def __colorized_str__(
         self, ctx: yuio.string.ReprContext
     ) -> yuio.string.ColorizedString:
+        value = ctx.scope("hl", syntax="sh-usage").get_color("value")
         res = yuio.string.ColorizedString()
-        _append_token(res, ctx, self.text, "hl/value:sh-usage")
+        _append_token(res, value, self.text)
         return res
 
     def truncate(self, ctx: yuio.string.ReprContext, width: int, /) -> Desc:
@@ -330,15 +321,16 @@ class Choice(Desc):
     def _render(
         self, ctx: yuio.string.ReprContext, *, braces: bool
     ) -> yuio.string.ColorizedString:
+        punct = ctx.scope("hl", syntax="sh-usage").get_color("punct")
         res = yuio.string.ColorizedString()
         if braces:
-            _append_punct(res, ctx, "{")
+            _append(res, punct, "{")
         for i, item in enumerate(self.items):
             if i > 0:
-                _append_punct(res, ctx, "|")
+                _append(res, punct, "|")
             res.append_colorized_str(ctx.str(item))
         if braces:
-            _append_punct(res, ctx, "}")
+            _append(res, punct, "}")
         return res
 
     def is_discardable(self) -> bool:
@@ -396,11 +388,13 @@ class List(Desc):
     def __colorized_str__(
         self, ctx: yuio.string.ReprContext
     ) -> yuio.string.ColorizedString:
+        usage = ctx.scope("hl", syntax="sh-usage")
+        punct, value = usage.get_color("punct"), usage.get_color("value")
         res = yuio.string.ColorizedString()
         res.append_colorized_str(ctx.str(self.item))
-        _append_punct(res, ctx, "[")
-        _append_value(res, ctx, self.delimiter if self.delimiter is not None else " ")
-        _append_punct(res, ctx, "...]")
+        _append(res, punct, "[")
+        _append(res, value, self.delimiter if self.delimiter is not None else " ")
+        _append(res, punct, "...]")
         return res
 
     def element(self) -> Desc | tuple[Desc, ...]:
@@ -454,10 +448,11 @@ class Tuple(Desc):
     def __colorized_str__(
         self, ctx: yuio.string.ReprContext
     ) -> yuio.string.ColorizedString:
+        value = ctx.scope("hl", syntax="sh-usage").get_color("value")
         res = yuio.string.ColorizedString()
         for i, item in enumerate(self.items):
             if i > 0:
-                _append_value(res, ctx, self.delimiter)
+                _append(res, value, self.delimiter)
             res.append_colorized_str(ctx.str(item))
         return res
 
@@ -537,10 +532,11 @@ class Optional(Desc):
     def __colorized_str__(
         self, ctx: yuio.string.ReprContext
     ) -> yuio.string.ColorizedString:
+        punct = ctx.scope("hl", syntax="sh-usage").get_color("punct")
         res = yuio.string.ColorizedString()
-        _append_punct(res, ctx, "[")
+        _append(res, punct, "[")
         res.append_colorized_str(self.item.grouped(ctx))
-        _append_punct(res, ctx, "]")
+        _append(res, punct, "]")
         return res
 
     def is_discardable(self) -> bool:
@@ -561,16 +557,19 @@ class Optional(Desc):
 @dataclass(frozen=True, slots=True)
 class Ellipsis(Desc):
     """
-    Marks values dropped by :meth:`Desc.truncate`, rendered as the theme's
-    ``overflow`` decoration, or ``…`` when the theme has none.
+    Marks values dropped by :meth:`Desc.truncate`, rendered as
+    :data:`yuio.theme.OVERFLOW`, or ``…`` when the theme sets none.
 
     """
 
     def __colorized_str__(
         self, ctx: yuio.string.ReprContext
     ) -> yuio.string.ColorizedString:
+        usage = ctx.scope("hl", syntax="sh-usage")
+        punct = usage.get_color("punct")
+        mark = usage.get(yuio.theme.OVERFLOW) or "…"
         res = yuio.string.ColorizedString()
-        _append_punct(res, ctx, ctx.get_msg_decoration("overflow") or "…")
+        _append(res, punct, mark)
         return res
 
     def is_ellipsis(self) -> bool:

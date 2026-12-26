@@ -6,4 +6,4 @@
 (Document
   (Paragraph
     HighlightedRegion(content=['a '], color='em')
-    HighlightedRegion(content=[NoWrapRegion(content=[HighlightedRegion(content=['*'], color='role/code')])], color='em')))
+    HighlightedRegion(content=[NoWrapRegion(content=[HighlightedRegion(content=['*'], color='', role='code')])], color='em')))

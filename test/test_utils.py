@@ -2,6 +2,7 @@ import pytest
 
 import yuio
 import yuio.color
+import yuio.string
 import yuio.util
 
 
@@ -154,6 +155,12 @@ def test_find_docs(obj, expected):
 )
 def test_dedent(doc, expected):
     assert yuio.util.dedent(doc) == expected
+
+
+def test_line_width_lives_in_util_and_string_reexports_it():
+    assert yuio.string.line_width is yuio.util.line_width
+    assert yuio.util.line_width("abc") == 3
+    assert yuio.util.line_width("🌍") == 2
 
 
 def test_pretty_exception(ctx):

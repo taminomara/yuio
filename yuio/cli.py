@@ -195,12 +195,14 @@ import warnings
 from dataclasses import dataclass
 
 import yuio
+import yuio.color
 import yuio.complete
 import yuio.desc
 import yuio.doc
 import yuio.hl
 import yuio.parse
 import yuio.string
+import yuio.theme
 from yuio.string import ColorizedString as _ColorizedString
 from yuio.util import _UNPRINTABLE_TRANS
 from yuio.util import commonprefix as _commonprefix
@@ -349,9 +351,7 @@ class Argument:
         return str(self.metavar)
 
     def __colorized_str__(self, ctx: yuio.string.ReprContext) -> _ColorizedString:
-        return _format_metavar(self.metavar, ctx).with_base_color(
-            ctx.get_color("msg/text:code/sh-usage")
-        )
+        return _format_metavar(self.metavar, ctx)
 
 
 @dataclass(frozen=True, slots=True)
@@ -375,10 +375,8 @@ class Flag:
         return self.value
 
     def __colorized_str__(self, ctx: yuio.string.ReprContext) -> _ColorizedString:
-        return _ColorizedString(
-            ctx.get_color("msg/text:code/sh-usage hl/flag:sh-usage"),
-            self.value,
-        )
+        flag_color = ctx.scope("hl", syntax="sh-usage").get_color("flag")
+        return _ColorizedString(flag_color, self.value)
 
 
 class ArgumentError(yuio.PrettyException, ValueError):
@@ -516,19 +514,14 @@ class ArgumentError(yuio.PrettyException, ValueError):
         )
 
     def to_colorable(self) -> yuio.string.Colorable:
-        colorable = yuio.string.WithBaseColor(
-            super().to_colorable(),
-            base_color="msg/text:error",
-        )
+        colorable = _as_message(super().to_colorable(), "error")
 
-        msg = []
+        places: list[_t.LiteralString] = []
         args: list[object] = []
-        sep = False
 
         if self.flag and self.flag.value:
-            msg.append("in flag <c msg/text:code/sh-usage hl/flag:sh-usage>%s</c>")
+            places.append("in flag <c flag>%s</c>")
             args.append(self.flag.value)
-            sep = True
 
         argument = None
         if isinstance(self.arguments, list):
@@ -538,33 +531,23 @@ class ArgumentError(yuio.PrettyException, ValueError):
             argument = self.arguments
 
         if argument and str(argument.metavar):
-            if sep:
-                msg.append(", ")
-            msg.append("in <c msg/text:code/sh-usage>%s</c>")
+            places.append("in %s")
             args.append(argument.metavar)
 
         if self.path:
-            if sep:
-                msg.append(", ")
-            msg.append("in <c msg/text:code/sh-usage hl/flag:sh-usage>%s</c>")
+            places.append("in <c flag>%s</c>")
             args.append(yuio.parse._PathRenderer(self.path))
 
-        if sep:
-            msg.insert(0, "Error ")
-            msg.append(":")
-
+        if places:
             colorable = yuio.string.Stack(
-                yuio.string.WithBaseColor(
-                    yuio.string.Format("".join(msg), *args),  # pyrefly: ignore[no-matching-overload]  # ty: ignore[no-matching-overload]
-                    base_color="msg/text:failure",
+                _as_message(
+                    yuio.string.Format(f"Error {', '.join(places)}:", *args),
+                    "failure",
                 ),
                 yuio.string.Indent(colorable),
             )
         else:
-            colorable = yuio.string.WithBaseColor(
-                colorable,
-                base_color="msg/text:failure",
-            )
+            colorable = _as_message(colorable, "failure")
 
         if commandline := self._make_commandline():
             colorable = yuio.string.Stack(
@@ -578,7 +561,7 @@ class ArgumentError(yuio.PrettyException, ValueError):
                 usage,
             )
 
-        return colorable
+        return yuio.string.InScope(colorable, "cli-error")
 
     def _make_commandline(self):
         if not self.prog or not self.commandline:
@@ -1012,7 +995,7 @@ class Option(abc.ABC, _t.Generic[T_co]):
                 flag = self.primary_long_flags[0]
             else:
                 flag = self.flags[0]
-            res.append_color(ctx.get_color("hl/flag:sh-usage"))
+            res.append_color(ctx.scope("hl", syntax="sh-usage").get_color("flag"))
             res.append_str(flag)
         if metavar := self.format_metavar(ctx):
             res.append_colorized_str(metavar)
@@ -1040,7 +1023,7 @@ class Option(abc.ABC, _t.Generic[T_co]):
         if not self.nargs:
             return res
 
-        res.append_color(ctx.get_color("hl/punct:sh-usage"))
+        res.append_color(ctx.scope("hl", syntax="sh-usage").get_color("punct"))
         if self.flags:
             res.append_str(" ")
 
@@ -1084,27 +1067,28 @@ class Option(abc.ABC, _t.Generic[T_co]):
 
         """
 
-        base_color = ctx.get_color("msg/text:help/tail msg/text:code/sh-usage")
+        with ctx.scope("tail"):
+            base_color = ctx.scope("hl", syntax="sh-usage").get(yuio.theme.COLOR)
 
-        res = _ColorizedString(base_color)
+            res = _ColorizedString(base_color)
 
-        if alias_flags := self.format_alias_flags(ctx, all=all):
-            es = "" if len(alias_flags) == 1 else "es"
-            res.append_str(f"Alias{es}: ")
-            sep = False
-            for alias_flag in alias_flags:
-                if isinstance(alias_flag, tuple):
-                    alias_flag = alias_flag[0]
-                if sep:
-                    res.append_str(", ")
-                res.append_colorized_str(alias_flag.with_base_color(base_color))
-                sep = True
+            if alias_flags := self.format_alias_flags(ctx, all=all):
+                es = "" if len(alias_flags) == 1 else "es"
+                res.append_str(f"Alias{es}: ")
+                sep = False
+                for alias_flag in alias_flags:
+                    if isinstance(alias_flag, tuple):
+                        alias_flag = alias_flag[0]
+                    if sep:
+                        res.append_str(", ")
+                    res.append_colorized_str(alias_flag.with_base_color(base_color))
+                    sep = True
 
-        if default := self.format_default(ctx, all=all):
-            if res:
-                res.append_str("; ")
-            res.append_str("Default: ")
-            res.append_colorized_str(default.with_base_color(base_color))
+            if default := self.format_default(ctx, all=all):
+                if res:
+                    res.append_str("; ")
+                res.append_str("Default: ")
+                res.append_colorized_str(default.with_base_color(base_color))
 
         if res:
             res.append_str(".")
@@ -1133,9 +1117,10 @@ class Option(abc.ABC, _t.Generic[T_co]):
         if self.primary_short_flag:
             primary_flags.add(self.primary_short_flag)
         aliases: list[_ColorizedString | tuple[_ColorizedString, str]] = []
-        flag_color = ctx.get_color("hl/flag:sh-usage")
-        for flag in self.flags:
-            if flag not in primary_flags:
+        alias_flags = [flag for flag in self.flags if flag not in primary_flags]
+        if alias_flags:
+            flag_color = ctx.scope("hl", syntax="sh-usage").get_color("flag")
+            for flag in alias_flags:
                 res = _ColorizedString()
                 res.start_no_wrap()
                 res.append_color(flag_color)
@@ -1160,7 +1145,8 @@ class Option(abc.ABC, _t.Generic[T_co]):
         """
 
         if self.default_desc is not None:
-            return ctx.hl(self.default_desc).with_base_color(ctx.get_color("code"))
+            with ctx.scope("code"):
+                return ctx.hl(self.default_desc)
 
         return None
 
@@ -1239,15 +1225,15 @@ class ParserOption(ValueOption[T], _t.Generic[T]):
         self, ctx: yuio.string.ReprContext, /, *, all: bool = False
     ) -> _ColorizedString | None:
         if self.default_desc is not None:
-            return ctx.hl(self.default_desc).with_base_color(ctx.get_color("code"))
+            with ctx.scope("code"):
+                return ctx.hl(self.default_desc)
 
         if self.default is yuio.MISSING or self.default is None:
             return None
 
         try:
-            return ctx.hl(self.parser.describe_value(self.default)).with_base_color(
-                ctx.get_color("code")
-            )
+            with ctx.scope("code"):
+                return ctx.hl(self.parser.describe_value(self.default))
         except TypeError:
             return ctx.repr(self.default)
 
@@ -1408,7 +1394,6 @@ class BoolOption(ParserOption[bool]):
             primary_flags.add(self.primary_short_flag)
 
         aliases: list[_ColorizedString | tuple[_ColorizedString, str]] = []
-        flag_color = ctx.get_color("hl/flag:sh-usage")
         if all:
             alias_candidates = self.pos_flags + self.neg_flags
         else:
@@ -1417,6 +1402,8 @@ class BoolOption(ParserOption[bool]):
                 alias_candidates += self.pos_flags
             if self.default is not False:
                 alias_candidates += self.neg_flags
+        usage = ctx.scope("hl", syntax="sh-usage")
+        flag_color = usage.get_color("flag")
         for flag in alias_candidates:
             if flag not in primary_flags:
                 res = _ColorizedString()
@@ -1436,7 +1423,7 @@ class BoolOption(ParserOption[bool]):
             res.append_color(flag_color)
             res.append_str(primary_pos_flag)
             res.end_no_wrap()
-            res.append_color(ctx.get_color("hl/punct:sh-usage"))
+            res.append_color(usage.get_color("punct"))
             res.append_str("=")
             res.append_colorized_str(ctx.str(yuio.desc.Choice(("true", "false"))))
             aliases.append(res)
@@ -1446,7 +1433,8 @@ class BoolOption(ParserOption[bool]):
         self, ctx: yuio.string.ReprContext, /, *, all: bool = False
     ) -> _ColorizedString | None:
         if self.default_desc is not None:
-            return ctx.hl(self.default_desc).with_base_color(ctx.get_color("code"))
+            with ctx.scope("code"):
+                return ctx.hl(self.default_desc)
 
         return None
 
@@ -1615,18 +1603,19 @@ class ParseManyOption(ParserOption[T], _t.Generic[T]):
                 flag = self.flags[0]
             if flag:
                 res = _ColorizedString()
+                usage = ctx.scope("hl", syntax="sh-usage")
                 res.start_no_wrap()
-                res.append_color(ctx.get_color("hl/flag:sh-usage"))
+                res.append_color(usage.get_color("flag"))
                 res.append_str(flag)
                 res.end_no_wrap()
-                res.append_color(ctx.get_color("hl/punct:sh-usage"))
+                res.append_color(usage.get_color("punct"))
                 res.append_str("=")
-                res.append_color(ctx.get_color("hl/str:sh-usage"))
+                res.append_color(usage.get_color("str"))
                 res.append_str("'")
                 res.append_colorized_str(
                     _format_metavar(yuio.desc.Desc.of(self.parser.describe()), ctx)
                 )
-                res.append_color(ctx.get_color("hl/str:sh-usage"))
+                res.append_color(usage.get_color("str"))
                 res.append_str("'")
                 comment = (
                     "can be given as a single argument with delimiter-separated list."
@@ -1824,7 +1813,8 @@ class CountOption(StoreConstOption[int]):
         )
 
     def format_metavar(self, ctx: yuio.string.ReprContext) -> _ColorizedString:
-        return _ColorizedString((ctx.get_color("hl/flag:sh-usage"), "..."))
+        flag_color = ctx.scope("hl", syntax="sh-usage").get_color("flag")
+        return _ColorizedString((flag_color, "..."))
 
 
 @dataclass(eq=False, kw_only=True)
@@ -2250,11 +2240,9 @@ class HelpOption(Option[_t.Never]):
 
         if argument not in ("all", ""):
             raise ArgumentError(
-                "Unknown help scope <c msg/text:code/sh-usage hl/flag:sh-usage>%s</c>, should be %s",
+                "Unknown help scope <c flag>%s</c>, should be %s",
                 argument,
-                yuio.string.Or(
-                    ["all"], color="msg/text:code/sh-usage hl/flag:sh-usage"
-                ),
+                yuio.string.Or(["all"], color="flag"),
                 flag=flag,
                 arguments=arguments,
                 n_arg=0,
@@ -2466,7 +2454,7 @@ class _SubCommandOption(ValueOption[str]):
         subcommand = self.command.subcommands.get(arguments[0].value)
         if subcommand is None:
             raise ArgumentError(
-                "Unknown subcommand <c msg/text:code/sh-usage hl/flag:sh-usage>%s</c>, can be %s",
+                "Unknown subcommand <c flag>%s</c>, can be %s",
                 arguments[0].value,
                 yuio.string.Or(
                     (
@@ -2474,9 +2462,11 @@ class _SubCommandOption(ValueOption[str]):
                         for name, subcommand in self.command.subcommands.items()
                         if subcommand.help != yuio.DISABLED
                     ),
-                    color="msg/text:code/sh-usage hl/flag:sh-usage",
+                    color="flag",
                 ),
+                flag=flag,
                 arguments=arguments,
+                n_arg=0,
             )
         subcommand = subcommand.load()
         ns[self.dest] = subcommand.name
@@ -2716,7 +2706,7 @@ class CliParser(_t.Generic[NamespaceT]):
                     "Either" if len(options) > 1 else "Flag",
                     yuio.string.Or(
                         (option.flags[0] for option in options if option.flags),
-                        color="msg/text:code/sh-usage hl/flag:sh-usage",
+                        color="flag",
                     ),
                 )
         for option, (arguments, flags) in self._post_process.items():
@@ -2743,7 +2733,7 @@ class CliParser(_t.Generic[NamespaceT]):
     def _finalize_unused_flag(self, flag: str, option: _BoundOption):
         if option.required and not option.seen:
             raise ArgumentError(
-                "Missing required flag <c msg/text:code/sh-usage hl/flag:sh-usage>%s</c>",
+                "Missing required flag <c flag>%s</c>",
                 flag,
             )
 
@@ -2786,7 +2776,7 @@ class CliParser(_t.Generic[NamespaceT]):
                 opt = self._known_long_flags[candidate]
                 if not opt.allow_abbrev:
                     raise ArgumentError(
-                        "Unknown flag <c msg/text:code/sh-usage hl/flag:sh-usage>%s</c>, did you mean %s?",
+                        "Unknown flag <c flag>%s</c>, did you mean %s?",
                         flag,
                         candidate,
                         flag=self._make_flag(""),
@@ -2800,16 +2790,14 @@ class CliParser(_t.Generic[NamespaceT]):
 
         if candidates:
             raise ArgumentError(
-                "Unknown flag <c msg/text:code/sh-usage hl/flag:sh-usage>%s</c>, can be %s",
+                "Unknown flag <c flag>%s</c>, can be %s",
                 flag,
-                yuio.string.Or(
-                    candidates, color="msg/text:code/sh-usage hl/flag:sh-usage"
-                ),
+                yuio.string.Or(candidates, color="flag"),
                 flag=self._make_flag(""),
             )
         else:
             raise ArgumentError(
-                "Unknown flag <c msg/text:code/sh-usage hl/flag:sh-usage>%s</c>",
+                "Unknown flag <c flag>%s</c>",
                 flag,
                 flag=self._make_flag(""),
             )
@@ -2857,14 +2845,14 @@ class CliParser(_t.Generic[NamespaceT]):
 
         if unknown_ch and len(arg) > 2:
             raise ArgumentError(
-                "Unknown flag <c msg/text:code/sh-usage hl/flag:sh-usage>-%s</c> in argument <c msg/text:code/sh-usage hl/flag:sh-usage>%s</c>",
+                "Unknown flag <c flag>-%s</c> in argument <c flag>%s</c>",
                 unknown_ch,
                 arg,
                 flag=self._make_flag(""),
             )
         else:
             raise ArgumentError(
-                "Unknown flag <c msg/text:code/sh-usage hl/flag:sh-usage>%s</c>",
+                "Unknown flag <c flag>%s</c>",
                 arg,
                 flag=self._make_flag(""),
             )
@@ -2903,7 +2891,7 @@ class CliParser(_t.Generic[NamespaceT]):
             # This is an argument for a positional option.
             if self._current_positional >= len(self._positionals):
                 raise ArgumentError(
-                    "Unexpected positional argument <c msg/text:code/sh-usage hl/flag:sh-usage>%r</c>",
+                    "Unexpected positional argument <c flag>%r</c>",
                     arg,
                     arguments=Argument(
                         arg,
@@ -2990,7 +2978,7 @@ class CliParser(_t.Generic[NamespaceT]):
         if opt.mutex_group is not None:
             if seen := self._seen_mutex_groups.get(opt.mutex_group):
                 raise ArgumentError(
-                    "Flag <c msg/text:code/sh-usage hl/flag:sh-usage>%s</c> can't be given together with flag <c msg/text:code/sh-usage hl/flag:sh-usage>%s</c>",
+                    "Flag <c flag>%s</c> can't be given together with flag <c flag>%s</c>",
                     flag or self._make_flag(str(opt.nth_metavar(0))),
                     seen[1],
                 )
@@ -3060,7 +3048,7 @@ def _check_nargs(opt: _BoundOption, flag: Flag | None, args: list[Argument]):
             if not args:
                 if opt.flags is yuio.POSITIONAL:
                     raise ArgumentError(
-                        "Missing required positional <c msg/text:code/sh-usage>%s</c>",
+                        "Missing required positional %s",
                         _CappedMetavar(opt.nth_metavar(0)),
                         flag=flag,
                         option=opt.wrapped,
@@ -3082,7 +3070,7 @@ def _check_nargs(opt: _BoundOption, flag: Flag | None, args: list[Argument]):
                             _CappedMetavar(opt.nth_metavar(i))
                             for i in range(len(args), n)
                         ],
-                        color="msg/text:code/sh-usage",
+                        color=None,
                     ),
                     flag=flag,
                     option=opt.wrapped,
@@ -3150,9 +3138,10 @@ class _HelpFormatter:
 
     def format(self, ctx: yuio.string.ReprContext):
         res = _ColorizedString()
-        lines = _CliFormatter(self.parser, ctx, all=self.all).format(
-            yuio.doc.Document(items=self.nodes)
-        )
+        with ctx.scope("cli-help"):
+            lines = _CliFormatter(self.parser, ctx, all=self.all).format(
+                yuio.doc.Document(items=self.nodes)
+            )
         sep = False
         for line in lines:
             if sep:
@@ -3316,6 +3305,26 @@ class _CappedMetavar:
         return _format_metavar(self.node, ctx)
 
 
+def _as_message(msg: yuio.string.Colorable, tag: str, /) -> yuio.string.Colorable:
+    return yuio.string.InScope(msg, "msg", tag=tag)
+
+
+@dataclass(frozen=True, slots=True)
+class _UsageColors:
+    base: yuio.color.Color
+    punct: yuio.color.Color
+    flag: yuio.color.Color
+
+    @classmethod
+    def read(cls, ctx: yuio.string.ReprContext, /) -> _UsageColors:
+        usage = ctx.scope("hl", syntax="sh-usage")
+        return cls(
+            usage.get(yuio.theme.COLOR),
+            usage.get_color("punct"),
+            usage.get_color("flag"),
+        )
+
+
 def _element_metavar(
     desc: yuio.desc.Desc, nargs: str | int
 ) -> yuio.desc.Desc | tuple[yuio.desc.Desc, ...]:
@@ -3351,15 +3360,9 @@ class _CliFormatter(yuio.doc.Formatter):  # type: ignore
 
         super().__init__(ctx, allow_headings=True)
 
-        self.base_color = self.ctx.get_color("msg/text:code/sh-usage")
-        self.prog_color = self.base_color | self.ctx.get_color("hl/prog:sh-usage")
-        self.punct_color = self.base_color | self.ctx.get_color("hl/punct:sh-usage")
-        self.metavar_color = self.base_color | self.ctx.get_color("hl/metavar:sh-usage")
-        self.flag_color = self.base_color | self.ctx.get_color("hl/flag:sh-usage")
-
     def _format_Heading(self, node: yuio.doc.Heading):
         if not self._allow_headings:
-            with self._with_color("msg/text:paragraph"):
+            with self.ctx.scope("paragraph"):
                 self._format_Text(node)
             return
 
@@ -3370,10 +3373,9 @@ class _CliFormatter(yuio.doc.Formatter):  # type: ignore
             if raw_heading and raw_heading[-1].isalnum():
                 node.items.append(":")
 
-        decoration = self.ctx.get_msg_decoration("heading/section")
         with (
-            self._with_indent("msg/decoration:heading/section", decoration),
-            self._with_color("msg/text:heading/section"),
+            self.ctx.scope("heading"),
+            self._with_indent("marker", self.ctx.get(yuio.theme.MARKER)),
         ):
             self._format_Text(node)
 
@@ -3391,29 +3393,30 @@ class _CliFormatter(yuio.doc.Formatter):  # type: ignore
             self._heading_indent.enter_context(self._with_indent(None, node.indent))
 
     def _format_Usage(self, node: _Usage):
-        if node.prefix:
-            prefix = _ColorizedString(
-                self.ctx.get_color("msg/text:heading/section"),
-                node.prefix,
-                self.base_color,
-                " ",
-            )
-        else:
-            prefix = _ColorizedString()
+        with self.ctx.scope("usage"):
+            colors = _UsageColors.read(self.ctx)
 
-        usage = _ColorizedString()
-        if node.cmd.usage:
-            sh_usage_highlighter, sh_usage_syntax_name = yuio.hl.get_highlighter(
-                "sh-usage"
-            )
+            if node.prefix:
+                prefix = _ColorizedString(
+                    self.ctx.get_color("heading"),
+                    node.prefix,
+                    colors.base,
+                    " ",
+                )
+            else:
+                prefix = _ColorizedString()
 
-            usage = sh_usage_highlighter.highlight(
-                node.cmd.usage.rstrip(),
-                theme=self.ctx.theme,
-                syntax=sh_usage_syntax_name,
-            ).percent_format({"prog": node.prog}, self.ctx)
-        else:
-            usage = self._build_usage(node)
+            usage = _ColorizedString()
+            if node.cmd.usage:
+                sh_usage_highlighter, sh_usage_syntax_name = yuio.hl.get_highlighter(
+                    "sh-usage"
+                )
+
+                usage = sh_usage_highlighter.highlight(
+                    node.cmd.usage.rstrip(), self.ctx, syntax=sh_usage_syntax_name
+                ).percent_format({"prog": node.prog}, self.ctx)
+            else:
+                usage = self._build_usage(node, colors)
 
         with self._with_indent(None, prefix):
             self._line(
@@ -3423,7 +3426,7 @@ class _CliFormatter(yuio.doc.Formatter):  # type: ignore
                 )
             )
 
-    def _build_usage(self, node: _Usage):
+    def _build_usage(self, node: _Usage, colors: _UsageColors):
         flags_and_groups: list[
             Option[_t.Any] | tuple[MutuallyExclusiveGroup, list[Option[_t.Any]]]
         ] = []
@@ -3458,32 +3461,36 @@ class _CliFormatter(yuio.doc.Formatter):  # type: ignore
             else:
                 flags_and_groups.append(opt)
 
+        usage = self.ctx.scope("hl", syntax="sh-usage")
+        prog_color = usage.get_color("prog")
+        metavar_color = usage.get_color("metavar")
+
         res = _ColorizedString()
-        res.append_color(self.prog_color)
+        res.append_color(prog_color)
         res.append_str(node.prog)
 
         if has_grouped_flags:
-            res.append_color(self.base_color)
+            res.append_color(colors.base)
             res.append_str(" ")
-            res.append_color(self.flag_color)
+            res.append_color(colors.flag)
             res.append_str("<options>")
 
-        res.append_color(self.base_color)
+        res.append_color(colors.base)
 
         in_opt_short_group = False
         for flag_or_group in flags_and_groups:
             if isinstance(flag_or_group, tuple):
                 group, flags = flag_or_group
-                res.append_color(self.base_color)
+                res.append_color(colors.base)
                 res.append_str(" ")
-                res.append_color(self.punct_color)
+                res.append_color(colors.punct)
                 res.append_str("(" if group.required else "[")
                 sep = False
                 for flag in flags:
                     if sep:
                         res.append_str("|")
                     usage, _ = flag.format_usage(self.ctx)
-                    res.append_colorized_str(usage.with_base_color(self.base_color))
+                    res.append_colorized_str(usage.with_base_color(colors.base))
                     sep = True
                 res.append_str(")" if group.required else "]")
             else:
@@ -3494,11 +3501,11 @@ class _CliFormatter(yuio.doc.Formatter):  # type: ignore
 
                 if can_group:
                     if not in_opt_short_group:
-                        res.append_color(self.base_color)
+                        res.append_color(colors.base)
                         res.append_str(" ")
-                        res.append_color(self.punct_color)
+                        res.append_color(colors.punct)
                         res.append_str("[")
-                        res.append_color(self.flag_color)
+                        res.append_color(colors.flag)
                         res.append_str("-")
                         in_opt_short_group = True
                     letter = (flag.primary_short_flag or "")[1:]
@@ -3506,168 +3513,183 @@ class _CliFormatter(yuio.doc.Formatter):  # type: ignore
                     continue
 
                 if in_opt_short_group:
-                    res.append_color(self.punct_color)
+                    res.append_color(colors.punct)
                     res.append_str("]")
                     in_opt_short_group = False
 
-                res.append_color(self.base_color)
+                res.append_color(colors.base)
                 res.append_str(" ")
 
                 if not flag.required:
-                    res.append_color(self.punct_color)
+                    res.append_color(colors.punct)
                     res.append_str("[")
-                res.append_colorized_str(usage.with_base_color(self.base_color))
+                res.append_colorized_str(usage.with_base_color(colors.base))
                 if not flag.required:
-                    res.append_color(self.punct_color)
+                    res.append_color(colors.punct)
                     res.append_str("]")
 
         if in_opt_short_group:
-            res.append_color(self.punct_color)
+            res.append_color(colors.punct)
             res.append_str("]")
             in_opt_short_group = False
 
         for positional in positionals:
-            res.append_color(self.base_color)
+            res.append_color(colors.base)
             res.append_str(" ")
             res.append_colorized_str(
-                positional.format_usage(self.ctx)[0].with_base_color(self.base_color)
+                positional.format_usage(self.ctx)[0].with_base_color(colors.base)
             )
 
         if node.cmd.subcommands:
             res.append_str(" ")
             if not node.cmd.subcommand_required:
-                res.append_color(self.punct_color)
+                res.append_color(colors.punct)
                 res.append_str("[")
             res.append_colorized_str(
-                _format_metavar(
-                    yuio.desc.Desc.of(node.cmd.metavar), self.ctx
-                ).with_base_color(self.base_color)
+                _format_metavar(yuio.desc.Desc.of(node.cmd.metavar), self.ctx)
             )
-            res.append_color(self.base_color)
+            res.append_color(colors.base)
             res.append_str(" ")
-            res.append_color(self.metavar_color)
+            res.append_color(metavar_color)
             res.append_str("...")
             if not node.cmd.subcommand_required:
-                res.append_color(self.punct_color)
+                res.append_color(colors.punct)
                 res.append_str("]")
 
         return res
 
     def _format_HelpOpt(self, node: _HelpOpt):
-        lead = _ColorizedString()
-        if node.arg.primary_short_flag:
-            lead.append_color(self.flag_color)
-            lead.append_str(node.arg.primary_short_flag)
-            sep = True
-        else:
-            lead.append_color(self.base_color)
-            lead.append_str("    ")
-            sep = False
-        for flag in node.arg.primary_long_flags or []:
-            if sep:
-                lead.append_color(self.punct_color)
-                lead.append_str(", ")
-            lead.append_color(self.flag_color)
-            lead.append_str(flag)
-            sep = True
+        with self.ctx.scope("row"):
+            colors = _UsageColors.read(self.ctx)
 
-        lead.append_colorized_str(
-            node.arg.format_metavar(self.ctx).with_base_color(self.base_color)
-        )
+            lead = _ColorizedString()
+            if node.arg.primary_short_flag:
+                lead.append_color(colors.flag)
+                lead.append_str(node.arg.primary_short_flag)
+                sep = True
+            else:
+                lead.append_color(colors.base)
+                lead.append_str("    ")
+                sep = False
+            for flag in node.arg.primary_long_flags or []:
+                if sep:
+                    lead.append_color(colors.punct)
+                    lead.append_str(", ")
+                lead.append_color(colors.flag)
+                lead.append_str(flag)
+                sep = True
 
-        help = _parse_option_help(node.arg, self.parser, self.ctx, all=self.all)
+            lead.append_colorized_str(
+                node.arg.format_metavar(self.ctx).with_base_color(colors.base)
+            )
 
-        if help is None:
-            self._line(self._indent + lead)
-            return
+            help = _parse_option_help(node.arg, self.parser, self.ctx, all=self.all)
 
-        if lead.width + 2 > self._args_column_width:
-            self._line(self._indent + lead)
-            indent_ctx = self._with_indent(None, " " * self._args_column_width)
-        else:
-            indent_ctx = self._with_indent(None, self._make_lead_padding(lead))
+            if help is None:
+                self._line(self._indent + lead)
+                return
 
-        with indent_ctx:
-            self._format(help)
+            if lead.width + 2 > self._args_column_width:
+                self._line(self._indent + lead)
+                indent_ctx = self._with_indent(None, " " * self._args_column_width)
+            else:
+                indent_ctx = self._with_indent(
+                    None, self._make_lead_padding(lead, colors.base)
+                )
+
+            with indent_ctx:
+                self._format(help)
 
     def _format_HelpArg(self, node: _HelpArg):
-        lead = _format_metavar(node.arg.nth_metavar(0), self.ctx).with_base_color(
-            self.base_color
-        )
+        with self.ctx.scope("row"):
+            base = self.ctx.scope("hl", syntax="sh-usage").get(yuio.theme.COLOR)
+            lead = _format_metavar(node.arg.nth_metavar(0), self.ctx)
 
-        help = _parse_option_help(node.arg, self.parser, self.ctx, all=self.all)
+            help = _parse_option_help(node.arg, self.parser, self.ctx, all=self.all)
 
-        if help is None:
-            self._line(self._indent + lead)
-            return
+            if help is None:
+                self._line(self._indent + lead)
+                return
 
-        if lead.width + 2 > self._args_column_width:
-            self._line(self._indent + lead)
-            indent_ctx = self._with_indent(None, " " * self._args_column_width)
-        else:
-            indent_ctx = self._with_indent(None, self._make_lead_padding(lead))
+            if lead.width + 2 > self._args_column_width:
+                self._line(self._indent + lead)
+                indent_ctx = self._with_indent(None, " " * self._args_column_width)
+            else:
+                indent_ctx = self._with_indent(
+                    None, self._make_lead_padding(lead, base)
+                )
 
-        with indent_ctx:
-            self._format(help)
+            with indent_ctx:
+                self._format(help)
 
     def _format_HelpSubCommand(self, node: _HelpSubCommand):
-        lead = _ColorizedString()
-        sep = False
-        for name in node.names:
-            if sep:
-                lead.append_color(self.punct_color)
-                lead.append_str(", ")
-            lead.append_color(self.flag_color)
-            lead.append_str(name)
-            sep = True
+        with self.ctx.scope("row"):
+            colors = _UsageColors.read(self.ctx)
 
-        help = node.help
+            lead = _ColorizedString()
+            sep = False
+            for name in node.names:
+                if sep:
+                    lead.append_color(colors.punct)
+                    lead.append_str(", ")
+                lead.append_color(colors.flag)
+                lead.append_str(name)
+                sep = True
 
-        if not help:
-            self._line(self._indent + lead)
-            return
+            help = node.help
 
-        if lead.width + 2 > self._args_column_width:
-            self._line(self._indent + lead)
-            indent_ctx = self._with_indent(None, " " * self._args_column_width)
-        else:
-            indent_ctx = self._with_indent(None, self._make_lead_padding(lead))
+            if not help:
+                self._line(self._indent + lead)
+                return
 
-        with indent_ctx:
-            self._format(self.parser.parse(help))
+            if lead.width + 2 > self._args_column_width:
+                self._line(self._indent + lead)
+                indent_ctx = self._with_indent(None, " " * self._args_column_width)
+            else:
+                indent_ctx = self._with_indent(
+                    None, self._make_lead_padding(lead, colors.base)
+                )
+
+            with indent_ctx:
+                self._format(self.parser.parse(help))
 
     def _format_CollapsedOpt(self, node: _CollapsedOpt):
         if not node.flags:
             self._format_Container(node)
             return
 
-        lead = _ColorizedString()
-        sep = False
-        for flag in node.flags:
-            if sep:
-                lead.append_color(self.punct_color)
-                lead.append_str(", ")
-            lead.append_color(self.flag_color)
-            lead.append_str(flag)
-            sep = True
+        with self.ctx.scope("row"):
+            colors = _UsageColors.read(self.ctx)
 
-        if lead.width + 2 > self._args_column_width:
-            self._line(self._indent + lead)
-            indent_ctx = self._with_indent(None, " " * self._args_column_width)
-        else:
-            indent_ctx = self._with_indent(None, self._make_lead_padding(lead))
+            lead = _ColorizedString()
+            sep = False
+            for flag in node.flags:
+                if sep:
+                    lead.append_color(colors.punct)
+                    lead.append_str(", ")
+                lead.append_color(colors.flag)
+                lead.append_str(flag)
+                sep = True
 
-        with indent_ctx:
-            self._separate_paragraphs = False
-            self._allow_headings = False
-            self._format_Container(node)
-            self._separate_paragraphs = True
-            self._allow_headings = True
+            if lead.width + 2 > self._args_column_width:
+                self._line(self._indent + lead)
+                indent_ctx = self._with_indent(None, " " * self._args_column_width)
+            else:
+                indent_ctx = self._with_indent(
+                    None, self._make_lead_padding(lead, colors.base)
+                )
+
+            with indent_ctx:
+                self._separate_paragraphs = False
+                self._allow_headings = False
+                self._format_Container(node)
+                self._separate_paragraphs = True
+                self._allow_headings = True
 
     def _format_InheritedOpts(self, node: _InheritedOpts):
         raw = _ColorizedString()
         s = "" if node.n_inherited == 1 else "s"
-        raw.append_color(self.ctx.get_color("secondary_color"))
+        raw.append_color(self.ctx.get_color("more"))
         raw.append_str(f"  +{node.n_inherited} global option{s}, --help=all to show")
         self._line(raw)
 
@@ -3678,9 +3700,8 @@ class _CliFormatter(yuio.doc.Formatter):  # type: ignore
         self._separate_paragraphs = True
         self._allow_headings = True
 
-    def _make_lead_padding(self, lead: _ColorizedString):
-        color = self.base_color
-        return lead + color + " " * (self._args_column_width - lead.width)
+    def _make_lead_padding(self, lead: _ColorizedString, base: yuio.color.Color):
+        return lead + base + " " * (self._args_column_width - lead.width)
 
 
 @dataclass(eq=False, match_args=False, slots=True)
@@ -3739,49 +3760,52 @@ class _ShortUsageFormatter:
         self.option = option
 
     def __colorized_str__(self, ctx: yuio.string.ReprContext) -> _ColorizedString:
-        note_color = ctx.get_color("msg/text:error/note")
-        heading_color = ctx.get_color("msg/text:heading/note")
-        code_color = ctx.get_color("msg/text:code/sh-usage")
-        punct_color = code_color | ctx.get_color("hl/punct:sh-usage")
-        flag_color = code_color | ctx.get_color("hl/flag:sh-usage")
+        with ctx.scope("help"):
+            help = _parse_option_help(self.option, self.parser, ctx)
 
-        res = _ColorizedString()
-        res.append_color(heading_color)
-        res.append_str("Help: ")
+            note_color = ctx.get(yuio.theme.COLOR)
+            heading_color = ctx.get_color("heading")
+            colors = _UsageColors.read(ctx)
 
-        if self.option.flags is not yuio.POSITIONAL:
-            sep = False
-            if self.option.primary_short_flag:
-                res.append_color(flag_color)
-                res.append_str(self.option.primary_short_flag)
-                sep = True
-            for flag in self.option.primary_long_flags or []:
-                if sep:
-                    res.append_color(punct_color)
-                    res.append_str(", ")
-                res.append_color(flag_color)
-                res.append_str(flag)
-                sep = True
+            res = _ColorizedString()
+            res.append_color(heading_color)
+            res.append_str("Help: ")
 
-        res.append_colorized_str(
-            self.option.format_metavar(ctx).with_base_color(code_color)
-        )
-
-        res.append_color(heading_color)
-        res.append_str("\n")
-        res.append_color(note_color)
-
-        if help := _parse_option_help(self.option, self.parser, ctx):
-            with ctx.with_settings(width=None if ctx.width is None else ctx.width - 2):
-                formatter = _CliFormatter(self.parser, ctx)
+            if self.option.flags is not yuio.POSITIONAL:
                 sep = False
-                for line in formatter.format(
-                    _HelpArgGroup(items=[_SetIndentation("  "), help])
-                ):
-                    if sep:
-                        res.append_str("\n")
-                    res.append_colorized_str(line.with_base_color(note_color))
+                if self.option.primary_short_flag:
+                    res.append_color(colors.flag)
+                    res.append_str(self.option.primary_short_flag)
                     sep = True
+                for flag in self.option.primary_long_flags or []:
+                    if sep:
+                        res.append_color(colors.punct)
+                        res.append_str(", ")
+                    res.append_color(colors.flag)
+                    res.append_str(flag)
+                    sep = True
+
+            res.append_colorized_str(
+                self.option.format_metavar(ctx).with_base_color(colors.base)
+            )
+
+            res.append_color(heading_color)
+            res.append_str("\n")
+            res.append_color(note_color)
+
+            if help:
+                with ctx.with_settings(
+                    width=None if ctx.width is None else ctx.width - 2
+                ):
+                    formatter = _CliFormatter(self.parser, ctx)
+                    sep = False
+                    for line in formatter.format(
+                        _HelpArgGroup(items=[_SetIndentation("  "), help])
+                    ):
+                        if sep:
+                            res.append_str("\n")
+                        res.append_colorized_str(line.with_base_color(note_color))
+                        sep = True
 
         return res
 

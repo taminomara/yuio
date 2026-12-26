@@ -3,13 +3,9 @@ import yuio.theme
 import yuio.app
 
 class Theme(yuio.theme.DefaultTheme):
-    msg_decorations_unicode = {
-        "heading/1": "=> ",
-        "info": "-> ",
-    }
-    msg_decorations_ascii = {
-        "heading/1": "=> ",
-        "info": "-> ",
+    rules = {
+        "heading[level=1]": yuio.theme.MARKER("=> "),
+        "msg[tag=info]": yuio.theme.MARKER("-> "),
     }
 
 @yuio.app.app

@@ -7,5 +7,5 @@
   (Paragraph
     '['
     'not a '
-    NoWrapRegion(content=[HighlightedRegion(content=['link](/foo'], color='role/code')])
+    NoWrapRegion(content=[HighlightedRegion(content=['link](/foo'], color='', role='code')])
     ')'))

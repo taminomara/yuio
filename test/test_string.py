@@ -1,18 +1,31 @@
 import collections
 import dataclasses
+import enum
+import io
 import json
 import logging
 from dataclasses import dataclass
 
 import pytest
 
+import yuio.desc
+import yuio.hl
 import yuio.string
 import yuio.term
 import yuio.theme
 from yuio.color import Color
 from yuio.string import NO_WRAP_END, NO_WRAP_START, Esc, LinkMarker, ReprContext
+from yuio.theme import COLOR, MARKER, OVERFLOW, RULER, RulerParts
 
-from .conftest import run_isolated_snippet
+from .conftest import (
+    BAD_SCOPES,
+    color_at,
+    colored_ctx,
+    make_palette,
+    make_term,
+    run_isolated_snippet,
+)
+from .conftest import TestTheme as _TestTheme
 
 from typing import TYPE_CHECKING
 
@@ -37,14 +50,17 @@ def _touch_width(s: yuio.string.ColorizedString):
 
 @pytest.fixture(autouse=True)
 def setup_repr_hl(theme):
-    theme.set_color("hl/kwd:repr", Color.FORE_RED)
-    theme.set_color("hl/str:repr", Color.FORE_GREEN)
-    theme.set_color("hl/str/esc:repr", Color.FORE_BLUE)
-    theme.set_color("hl/punct:repr", Color.FORE_CYAN)
-    theme.set_color("hl/comment:repr", Color.FORE_MAGENTA)
-    theme.set_color("hl/lit:repr", Color.FORE_YELLOW)
-    theme.set_color("hl/type:repr", Color.FORE_BLACK)
-    theme.set_color("hl/more:repr", Color.FORE_WHITE)
+    for names, color in [
+        ("kwd", Color.FORE_RED),
+        ("str", Color.FORE_GREEN),
+        ("str esc", Color.FORE_BLUE),
+        ("punct", Color.FORE_CYAN),
+        ("comment", Color.FORE_MAGENTA),
+        ("lit", Color.FORE_YELLOW),
+        ("type", Color.FORE_BLACK),
+        ("more", Color.FORE_WHITE),
+    ]:
+        theme.add_rule(f"hl[syntax=repr] {names}", color)
 
 
 @pytest.mark.parametrize(
@@ -595,6 +611,12 @@ def test_wrap_without_width_keeps_indent_and_newline_settings():
                 "def ghi zxy",
             ],
             id="color-tags-unbalanced",
+        ),
+        pytest.param(
+            "a</c>b",
+            {"default_color": Color.FORE_RED},
+            [Color.FORE_RED, "a", "b"],
+            id="color-tags-extra-close",
         ),
     ],
 )
@@ -3357,10 +3379,10 @@ class ColorfulObjectBroken:
 
 class ColorfulObjectTheme:
     def __colorized_str__(self, ctx):
-        return _s(ctx.theme.get_color("red") | Color.BACK_WHITE, "boop")
+        return _s(ctx.theme.resolve_color("red") | Color.BACK_WHITE, "boop")
 
     def __colorized_repr__(self, ctx):
-        return _s(ctx.theme.get_color("red") | Color.BACK_WHITE, "repr")
+        return _s(ctx.theme.resolve_color("red") | Color.BACK_WHITE, "repr")
 
 
 class ColorfulObjectError:
@@ -6009,7 +6031,7 @@ class TestMd:
             {},
             [
                 NO_WRAP_START,
-                Color.FORE_MAGENTA,
+                Color(fore=Color.FORE_MAGENTA.fore, bold=False),
                 "⣿ ",
                 Color.STYLE_BOLD,
                 "Hello, world!",
@@ -6125,7 +6147,7 @@ class TestRst:
             {},
             [
                 NO_WRAP_START,
-                Color.FORE_MAGENTA,
+                Color(fore=Color.FORE_MAGENTA.fore, bold=False),
                 "⣿ ",
                 Color.STYLE_BOLD,
                 "Hello, world!",
@@ -6531,6 +6553,69 @@ class TestWithBaseColor:
             assert _join_consecutive_strings(ctx.str(r)) == _join_consecutive_strings(
                 expected
             )
+
+
+class _BoxTheme(yuio.theme.Theme):
+    rules = {"box[kind=a]": Color.FORE_BLUE, "box[kind=a] note": Color.FORE_RED}
+
+
+def _drawn(color: Color) -> str:
+    return color.as_code(yuio.term.ColorSupport.ANSI_TRUE)
+
+
+class TestInScope:
+    def test_renders_its_message_inside_the_scope(self):
+        ctx = colored_ctx(_BoxTheme())
+        node = ctx._scope
+        msg = yuio.string.Format("y <c note>x</c>")
+        text = ctx.str(yuio.string.InScope(msg, "box", kind="a"))
+        assert color_at(text, "y") == _drawn(Color.FORE_BLUE)
+        assert color_at(text, "x") == _drawn(Color.FORE_RED)
+        assert ctx._scope is node
+
+    def test_an_attribute_no_rule_tests_matches_nothing(self):
+        text = colored_ctx(_BoxTheme()).str(yuio.string.InScope("y", "box", kind="b"))
+        assert color_at(text, "y") == _drawn(Color.NONE)
+
+    def test_a_number_format_applies_to_the_wrapped_number(self):
+        value = yuio.string.InScope(yuio.string.Printable(2.55), "box", kind="a")
+        text = colored_ctx(_BoxTheme()).str(yuio.string.Format("%6.1f", value))
+        assert str(text) == "   2.5"
+        assert color_at(text, "2.5") == _drawn(Color.FORE_BLUE)
+
+    def test_str_is_the_plain_message(self):
+        assert str(yuio.string.InScope("text", "box", kind="a")) == "text"
+
+    def test_a_chain_of_scopes(self):
+        class Theme(yuio.theme.Theme):
+            rules = {
+                "box[kind=a] > row[n=1]": Color.FORE_RED,
+                "row[n=1]": Color.FORE_BLUE,
+            }
+
+        ctx = colored_ctx(Theme())
+        for msg in [
+            yuio.string.InScope("y", ("box", {"kind": "a"}), ("row", {"n": 1})),
+            yuio.string.InScope(yuio.string.InScope("y", "row", n=1), "box", kind="a"),
+        ]:
+            assert color_at(ctx.str(msg), "y") == _drawn(Color.FORE_RED)
+        text = ctx.str(yuio.string.InScope("y", "box", "row", n=1))
+        assert color_at(text, "y") == _drawn(Color.FORE_BLUE)
+
+    def test_repr_shows_the_arguments(self):
+        assert (
+            repr(yuio.string.InScope("y", ("box", {"kind": "a"}), "row"))
+            == "InScope('y', ('box', {'kind': 'a'}), 'row')"
+        )
+        assert (
+            repr(yuio.string.InScope("y", "box", "row", n=1))
+            == "InScope('y', 'box', 'row', n=1)"
+        )
+
+    @pytest.mark.parametrize(("scopes", "attrs", "error"), BAD_SCOPES)
+    def test_a_bad_scope_raises_when_the_wrapper_is_made(self, scopes, attrs, error):
+        with pytest.raises(error):
+            yuio.string.InScope("text", *scopes, **attrs)
 
 
 class TestHr:
@@ -7177,3 +7262,716 @@ class TestStrWithoutTheOutputLayer:
 
     def test_installs_no_signal_handler(self, isolated: dict[str, _t.Any]):
         assert isolated["sigcont_after"] == isolated["sigcont_before"]
+
+
+RED, GREEN, BLUE = Color.FORE_RED, Color.FORE_GREEN, Color.FORE_BLUE
+BOLD, DIM = Color.STYLE_BOLD, Color.STYLE_DIM
+PALETTE = {"red": RED, "green": GREEN, "blue": BLUE, "bold": BOLD, "dim": DIM}
+
+
+def make_ctx(rules, /, *, colors=PALETTE, is_unicode=True):
+    theme = type("Themed", (yuio.theme.Theme,), {"rules": rules, "colors": colors})()
+    term = make_term(io.StringIO(), io.StringIO(), is_unicode=is_unicode)
+    return yuio.string.ReprContext(term=term, theme=theme, width=80)
+
+
+class TestScopes:
+    def test_a_scope_opens_and_closes(self):
+        ctx = make_ctx({"msg[tag=info]": "red"})
+        assert ctx.get(COLOR) == Color.NONE
+        with ctx.scope("msg", tag="info"):
+            assert ctx.get(COLOR) == RED
+        assert ctx.get(COLOR) == Color.NONE
+
+    @pytest.mark.parametrize("name", ["term", "theme"])
+    def test_a_context_keeps_its_terminal_and_theme(self, name):
+        ctx = make_ctx({})
+        with pytest.raises(AttributeError):
+            setattr(ctx, name, getattr(make_ctx({}), name))
+
+    def test_an_exception_closes_the_scope(self):
+        ctx = make_ctx({"a": "red"})
+        with pytest.raises(RuntimeError):
+            with ctx.scope("a"):
+                raise RuntimeError
+        assert ctx.get(COLOR) == Color.NONE
+
+    def test_an_integer_attribute_matches_its_text(self):
+        ctx = make_ctx({"heading[level=1]": "red"})
+        with ctx.scope("heading", level=1):
+            assert ctx.get(COLOR) == RED
+
+    def test_none_leaves_an_attribute_out(self):
+        ctx = make_ctx({"option": "bold", "option[selected=no]": "red"})
+        with ctx.scope("option"):
+            bare = ctx._scope
+        with ctx.scope("option", selected=None):
+            assert ctx._scope is bare
+            assert ctx.get(COLOR) == BOLD
+        with ctx.scope("option", selected="no"):
+            assert ctx.get(COLOR) == BOLD | RED
+
+    def test_name_can_be_an_attribute(self):
+        ctx = make_ctx({"role[name=kbd]": "red"})
+        with ctx.scope("role", name="kbd"):
+            assert ctx.get(COLOR) == RED
+
+    @pytest.mark.parametrize("name", ["msg/text", "a B", "A"])
+    def test_a_scope_name_must_be_a_name(self, name):
+        ctx = make_ctx({})
+        for _ in range(2):
+            with pytest.raises(ValueError):
+                with ctx.scope(name):
+                    pass
+
+    @pytest.mark.parametrize("attr", ["Tag", "a-b", "_x", "1a"])
+    def test_an_attribute_name_must_be_an_attribute_name(self, attr):
+        ctx = make_ctx({})
+        with ctx.scope("msg"):
+            outer = ctx._scope
+            for _ in range(2):
+                with pytest.raises(ValueError, match="attribute name"):
+                    with ctx.scope("note", **{attr: "x"}):
+                        pass
+                assert ctx._scope is outer
+
+    def test_an_odd_attribute_value_opens_a_scope_no_test_matches(self):
+        ctx = make_ctx({"msg": "bold", "msg[tag=x]": "red"})
+        with ctx.scope("msg", tag="a b]"):
+            assert ctx.get(COLOR) == BOLD
+
+    @pytest.mark.parametrize(
+        ("scopes", "attrs", "one_by_one"),
+        [
+            ([], {}, []),
+            (["a", "b"], {}, [("a", {}), ("b", {})]),
+            (["a", "b"], {"x": 1}, [("a", {}), ("b", {"x": 1})]),
+            (
+                [("a", {"x": 1, "y": None}), RED, "b"],
+                {},
+                [("a", {"x": "1"}), (RED, {}), ("b", {})],
+            ),
+        ],
+    )
+    def test_each_scope_opens_inside_the_one_before(self, scopes, attrs, one_by_one):
+        ctx = make_ctx({})
+        for outer in [ctx, ctx.scope("z")]:
+            nested = outer
+            for scope, its_attrs in one_by_one:
+                nested = nested.scope(scope, **its_attrs)
+            assert outer.scope(*scopes, **attrs)._scope == nested._scope
+
+    @pytest.mark.parametrize(("scopes", "attrs", "error"), BAD_SCOPES)
+    def test_a_bad_scope_raises(self, scopes, attrs, error):
+        ctx = make_ctx({})
+        with pytest.raises(error):
+            ctx.scope(*scopes, **attrs)
+
+    @pytest.mark.parametrize("text", ["a b", "a  b"])
+    def test_color_text_opens_each_name_inside_the_one_before(self, text):
+        ctx = make_ctx({"a": "bold", "a > b": "red"})
+        assert ctx.get_color(text) == BOLD | RED
+        for msg in [
+            yuio.string.WithBaseColor("x", base_color=text),
+            yuio.string.JoinStr(["x"], color=text),
+            yuio.string.Format(f"<c {text}>x</c>"),
+        ]:
+            assert color_at(ctx.str(msg), "x") == _drawn(BOLD | RED)
+        res = yuio.string.colorize("x", ctx=ctx, default_color=text)
+        assert color_at(res, "x") == _drawn(BOLD | RED)
+
+    def test_a_color_is_laid_over_the_chain_and_selectors_do_not_see_it(self):
+        ctx = make_ctx({"a": "bold", "a > b": "dim"})
+        with ctx.scope("a").scope(RED):
+            assert ctx.get(COLOR) == BOLD | RED
+            with ctx.scope("b"):
+                assert ctx.get(COLOR) == BOLD | RED | DIM
+
+    def test_an_enum_member_is_tested_as_its_value(self):
+        class Level(enum.IntEnum):
+            ONE = 1
+
+        ctx = make_ctx({"heading[level=1]": "red"})
+        with ctx.scope("heading", level=Level.ONE):
+            assert ctx.get(COLOR) == RED
+
+    def test_get_color_reads_a_leaf_without_opening_it(self):
+        ctx = make_ctx({"task marker": "red", "task": "bold"})
+        with ctx.scope("task"):
+            assert ctx.get_color("marker") == BOLD | RED
+            assert ctx.get(COLOR) == BOLD
+            assert ctx.get_color(GREEN) == BOLD | GREEN
+
+    def test_a_scope_reads_slots_without_opening(self):
+        rules = {
+            "hl[syntax=x] flag": ["red", MARKER("▲ ", ascii="! ")],
+            "hl": ["bold", MARKER("# ")],
+        }
+        for is_unicode, marker in [(True, "▲ "), (False, "! ")]:
+            ctx = make_ctx(rules, is_unicode=is_unicode)
+            key = ctx.cache_key
+            hl = ctx.scope("hl", syntax="x")
+            assert (hl.get(COLOR), hl.get(MARKER)) == (BOLD, "# ")
+            assert hl.get_color("flag") == BOLD | RED
+            assert hl.scope("flag").get(COLOR) == BOLD | RED
+            assert hl.scope("flag").get(MARKER) == marker
+            assert ctx.cache_key == key
+
+    def test_a_scope_opens_and_reads_where_it_was_made(self):
+        ctx = make_ctx({"a": "bold", "b": "red", "b a": "dim"})
+        root = ctx.cache_key
+        a = ctx.scope("a")
+        with ctx.scope("b"):
+            b = ctx.cache_key
+            with a:
+                assert ctx.get(COLOR) == a.get(COLOR) == BOLD
+            assert ctx.cache_key == b
+        assert ctx.cache_key == root
+
+    def test_a_scope_opened_twice_closes_twice(self):
+        ctx = make_ctx({"a": "bold"})
+        root = ctx.cache_key
+        a = ctx.scope("a")
+        with a:
+            with a:
+                assert ctx.get(COLOR) == BOLD
+            assert ctx.get(COLOR) == BOLD
+        assert ctx.cache_key == root
+
+    def test_get_reads_a_slot_in_the_terminals_form(self):
+        rules = {"q": MARKER("▲ ", ascii="! ")}
+        for is_unicode, expected in [(True, "▲ "), (False, "! ")]:
+            ctx = make_ctx(rules, is_unicode=is_unicode)
+            assert ctx.get(MARKER) == ""
+            with ctx.scope("q"):
+                assert ctx.get(MARKER) == expected
+
+    @pytest.mark.parametrize(
+        "spec", ["msg/text:info", "task/log", "log:info", "#ff8800", "bg#202020"]
+    )
+    def test_a_path_or_a_color_code_is_not_a_name(self, spec):
+        ctx = make_ctx({})
+        with pytest.raises(ValueError):
+            ctx.get_color(spec)
+        with pytest.raises(ValueError):
+            with ctx.scope(spec):
+                pass
+
+    @pytest.mark.parametrize(
+        "body",
+        [
+            "msg/text:info",
+            "hl/flag:sh-usage",
+            "1x",
+            "Foo",
+            "",
+            "bold msg/text:info",
+            "bold 1x",
+            "bold Foo",
+        ],
+    )
+    def test_a_tag_that_is_not_a_list_of_names_prints_as_written(self, body):
+        ctx = make_ctx({})
+        assert str(yuio.string.colorize(f"<c {body}>x</c>", ctx=ctx)) == f"<c {body}>x"
+        assert yuio.string.strip_color_tags(f"<c {body}>x</c>") == f"<c {body}>x"
+
+    def test_text_starting_with_c_after_an_angle_bracket_prints_as_written(self):
+        ctx = make_ctx({})
+        assert str(yuio.string.colorize("a <config> b</c>", ctx=ctx)) == "a <config> b"
+        assert yuio.string.strip_color_tags("a <config> b</c>") == "a <config> b"
+
+    @pytest.mark.parametrize("spec", ["#ff8800", "msg/text:info"])
+    def test_a_color_code_or_path_where_a_color_is_named_raises(self, spec):
+        ctx = make_ctx({})
+        with pytest.raises(ValueError):
+            yuio.string.colorize("x", ctx=ctx, default_color=spec)
+        # `ctx.str` would render the error in place of the text.
+        with pytest.raises(ValueError):
+            yuio.string.WithBaseColor("x", base_color=spec).__colorized_str__(ctx)
+        with pytest.raises(ValueError):
+            yuio.string.JoinStr(["x"], color=spec).__colorized_str__(ctx)
+
+    def test_loose_spacing_in_a_color_string_does_not_matter(self):
+        ctx = make_ctx({})
+        assert ctx.get_color(" bold  red ") == BOLD | RED
+        assert ctx.get_color("bold\tred") == BOLD | RED
+        assert ctx.get_color("") == Color.NONE
+        assert ctx.get_color("  ") == Color.NONE
+        assert str(yuio.string.colorize("<c  bold >x</c><c red>y</c>", ctx=ctx)) == "xy"
+        assert str(yuio.string.colorize("<c bold  dim  red>z</c>", ctx=ctx)) == "z"
+
+    def test_the_key_follows_the_chain_and_the_width(self):
+        ctx = make_ctx({})
+        root = ctx.cache_key
+        hash(root)
+        with ctx.scope("task", status="running"):
+            running = ctx.cache_key
+            assert running != root
+        with ctx.scope("task", status="running"):
+            assert ctx.cache_key == running
+        with ctx.scope("task", status="done"):
+            assert ctx.cache_key != running
+        with ctx.with_settings(width=40):
+            assert ctx.cache_key != root
+        assert ctx.cache_key == root
+
+    @pytest.mark.parametrize(
+        "settings", [{"multiline": True}, {"highlighted": True}, {"max_depth": 1}]
+    )
+    def test_the_key_follows_the_repr_settings(self, settings):
+        ctx = make_ctx({"num": "red"})
+        value = [[1, 2], [3, 4]]
+        key, text = ctx.cache_key, ctx.repr(value)
+        with ctx.with_settings(**settings):
+            assert ctx.repr(value) != text
+            assert ctx.cache_key != key
+        assert ctx.cache_key == key
+
+    def test_the_key_follows_color_support(self, monkeypatch):
+        monkeypatch.setattr(yuio.term, "detect_ci", lambda: False)
+        plain, colored, same = (
+            ReprContext.make_dummy(color_support=support)
+            for support in (
+                yuio.term.ColorSupport.NONE,
+                yuio.term.ColorSupport.ANSI,
+                yuio.term.ColorSupport.ANSI,
+            )
+        )
+        link = yuio.string.Link("x", url="http://x.y")
+        assert str(plain.str(link)) != str(colored.str(link))
+        assert plain.cache_key != colored.cache_key
+        assert colored.cache_key == same.cache_key
+
+    def test_the_key_follows_unicode_support(self):
+        first, second = ReprContext.make_dummy(), ReprContext.make_dummy()
+        plain = ReprContext.make_dummy(is_unicode=False)
+        with first.scope("q"), second.scope("q"), plain.scope("q"):
+            assert first.cache_key == second.cache_key
+            assert first.cache_key != plain.cache_key
+
+
+class TestPlacement:
+    @pytest.mark.parametrize("theme_type", [yuio.theme.DefaultTheme, _TestTheme])
+    def test_at_the_root_the_place_adds_nothing(self, theme_type):
+        ctx = ReprContext.make_dummy(theme=theme_type())
+        assert ctx.get(COLOR) == Color.NONE
+        assert list(ctx.str("x")) == [Color.NONE, "x"]
+
+    def test_what_the_context_returns_is_laid_over_the_open_scope(self):
+        ctx = make_ctx({"a": "bold"})
+        with ctx.scope("a"):
+            assert list(ctx.str(_s(RED, "r", Color.NONE, "n"))) == [
+                BOLD | RED,
+                "r",
+                BOLD,
+                "n",
+            ]
+            assert list(ctx.str(_s(RED, "r", GREEN, "g"))) == [
+                BOLD | RED,
+                "r",
+                BOLD | GREEN,
+                "g",
+            ]
+            kept, other = BOLD | RED, BOLD | GREEN
+            parts = list(ctx.str(_s(kept, "a", other, "b", kept, "c", Color.NONE, "d")))
+            assert parts == [kept, "a", other, "b", kept, "c", BOLD, "d"]
+            assert list(ctx.repr("x")) == [BOLD, "'x'"]
+            assert _join_consecutive_strings(ctx.convert("x", "s", "<3")) == [
+                BOLD,
+                "x  ",
+            ]
+            assert list(ctx.hl("x")) == [BOLD, "x"]
+        with ctx.scope(GREEN):
+            assert list(ctx.str("x")) == [GREEN, "x"]
+
+    def test_helper_colors_open_names_or_take_a_color(self):
+        ctx = make_ctx(
+            {"a": "bold", "a red": "dim", "a code": "dim"},
+            colors={**PALETTE, "code": GREEN},
+        )
+
+        def based(color):
+            return list(ctx.str(yuio.string.WithBaseColor("x", base_color=color)))
+
+        with ctx.scope("a"):
+            assert based("red") == [BOLD | RED | DIM, "x"]
+            assert based(GREEN) == [BOLD | GREEN, "x"]
+            assert based(None) == [BOLD, "x"]
+            joined = list(ctx.str(yuio.string.JoinStr(["a", "b"])))
+        assert joined == [BOLD | GREEN | DIM, "a", BOLD, ", ", BOLD | GREEN | DIM, "b"]
+        arg = yuio.string.WithBaseColor(yuio.string.Printable(10), base_color="red")
+        assert list(_s("%d").percent_format(arg, ctx)) == [RED, "10"]
+
+    def test_an_argument_renders_with_the_color_of_its_position(self):
+        ctx = make_ctx({}, colors={**PALETTE, "note": GREEN, "code": BOLD})
+        joined = yuio.string.Format("<c note>%s</c>", yuio.string.Or(["a", "b"]))
+        number = yuio.string.Format(
+            "<c note>%d</c>",
+            yuio.string.WithBaseColor(yuio.string.Printable(1), base_color="bold"),
+        )
+        with ctx.scope(RED):
+            assert list(ctx.str(joined)) == [
+                GREEN | BOLD,
+                "a",
+                GREEN,
+                " or ",
+                GREEN | BOLD,
+                "b",
+            ]
+            assert list(ctx.str(number)) == [GREEN | BOLD, "1"]
+
+    def test_an_argument_renders_over_the_color_of_its_part(self):
+        ctx = make_ctx({"a": "blue"}, colors={**PALETTE, "code": BOLD})
+        number = yuio.string.WithBaseColor(yuio.string.Printable(3), base_color="bold")
+        with ctx.scope("a"):
+            joined = _s(RED, "%s").percent_format((yuio.string.Or(["x", "y"]),), ctx)
+            numbered = _s(RED, "%d").percent_format((number,), ctx)
+        assert list(joined) == [RED | BOLD, "x", RED, " or ", RED | BOLD, "y"]
+        assert list(numbered) == [RED | BOLD, "3"]
+
+    def test_a_scope_opened_inside_a_helper_color_sits_in_its_chain(self):
+        ctx = make_ctx({"note z": "dim"}, colors={**PALETTE, "note": GREEN})
+
+        class Child:
+            def __colorized_str__(self, ctx):
+                with ctx.scope("z"):
+                    return _s(ctx.get(COLOR), "z")
+
+        based = yuio.string.WithBaseColor(Child(), base_color="note")
+        assert list(ctx.str(based)) == [GREEN | DIM, "z"]
+        joined = yuio.string.JoinStr([Child()], color="note")
+        assert list(ctx.str(joined)) == [GREEN | DIM, "z"]
+
+    def test_text_appended_to_the_result_takes_the_color_of_the_place(self):
+        ctx = make_ctx({"a": "bold"})
+        with ctx.scope("a"):
+            res = ctx.str(yuio.string.Format("<c red>x</c>"))
+        res.append_str("y")
+        assert list(res) == [BOLD | RED, "x", BOLD, "y"]
+
+    def test_text_appended_after_a_link_is_outside_it(self):
+        ctx = make_ctx({"a": "bold"})
+        link = yuio.string.Link("l", url="https://a.com")
+        with ctx.scope("a"):
+            alone = ctx.str(link)
+            joined = ctx.str(yuio.string.JoinStr(["x", link], color=None))
+        for res in (alone, joined):
+            res.append_str("y")
+            assert list(res)[-2:] == [LinkMarker(None), "y"]
+
+    def test_a_line_broken_before_a_link_ends_with_no_space(self):
+        ctx = make_ctx({"a": "bold"})
+        link = yuio.string.Link(yuio.string.Format("`code_span`"), url="https://a.com")
+        wrap = yuio.string.Wrap(yuio.string.Format("aaaa bbbb %s", link), width=14)
+        with ctx.scope("a"):
+            lines = str(ctx.str(wrap)).split("\n")
+        assert lines == ["aaaa bbbb", "code_span"]
+
+
+class TestColorizeScopes:
+    def test_a_tag_renders_its_arguments_with_its_scopes_open(self):
+        rules = {"msg[tag=info]": "bold", "msg[tag=info] note": "dim"}
+        ctx = make_ctx(rules, colors={**PALETTE, "note": GREEN})
+        seen = []
+
+        class Obj:
+            def __colorized_str__(self, ctx):
+                seen.append(ctx.get(COLOR))
+                return _s(RED, "r", Color.NONE, "n")
+
+        with ctx.scope("msg", tag="info"):
+            note = ctx.get_color("note")
+            parts = list(yuio.string.colorize("<c note>got %s</c>", Obj(), ctx=ctx))
+        assert note == BOLD | GREEN | DIM
+        assert seen == [note]
+        assert parts == [note, "got ", note | RED, "r", note, "n"]
+
+    def test_tags_open_scopes(self):
+        ctx = make_ctx(
+            {"msg[tag=info]": "blue", "msg note": "bold"},
+            colors={**PALETTE, "note": GREEN},
+        )
+
+        def drawn(text, *args):
+            return list(yuio.string.colorize(text, *args, ctx=ctx))
+
+        assert drawn("<c note>n</c>") == [GREEN, "n"]
+        with ctx.scope("msg", tag="info"):
+            assert drawn("<c note>n</c>") == [GREEN | BOLD, "n"]
+            assert drawn("a <c red>%s</c>", "x") == [BLUE, "a ", RED, "x"]
+
+    def test_spans_arguments_and_failures(self):
+        ctx = make_ctx({}, colors={**PALETTE, "code": GREEN})
+        root, seen = ctx._scope, []
+
+        class Obj:
+            def __colorized_str__(self, ctx):
+                seen.append(ctx.get(COLOR))
+                return _s("o")
+
+        yuio.string.colorize("`%s`", Obj(), ctx=ctx)
+        assert seen == [GREEN]
+        assert (
+            str(yuio.string.colorize("<c red>%s</c> `%s` %s", 1, 2, 3, ctx=ctx))
+            == "1 2 3"
+        )
+        assert str(yuio.string.colorize("100%%", ctx=ctx)) == "100%%"
+        assert str(yuio.string.colorize(r"100\% of %s", "x", ctx=ctx)) == "100% of x"
+        with pytest.raises(TypeError, match="not all arguments converted"):
+            yuio.string.colorize("<c red>%s</c>", 1, 2, ctx=ctx)
+        with pytest.raises(TypeError):
+            yuio.string.colorize("<c red>%d</c>", "x", ctx=ctx)
+        yuio.string.colorize("<c red><c bold>x", ctx=ctx, default_color="dim")
+        assert ctx._scope is root
+        assert list(yuio.string.colorize("x", ctx=ctx, default_color="red")) == [
+            RED,
+            "x",
+        ]
+        assert list(yuio.string.colorize("x", ctx=ctx, default_color=GREEN)) == [
+            GREEN,
+            "x",
+        ]
+
+    def test_a_scope_opened_inside_a_tag_sits_in_the_tags_chain(self):
+        ctx = make_ctx(
+            {"note z": "dim", "code z": "bold"},
+            colors={**PALETTE, "note": GREEN, "code": BLUE},
+        )
+
+        class Child:
+            def __colorized_str__(self, ctx):
+                with ctx.scope("z"):
+                    return _s(ctx.get(COLOR), "z")
+
+        def drawn(text, *args, **kwargs):
+            return list(yuio.string.colorize(text, *args, ctx=ctx, **kwargs))
+
+        assert drawn("<c note>%s</c>", Child()) == [GREEN | DIM, "z"]
+        assert drawn("`%s`", Child()) == [NO_WRAP_START, BLUE | BOLD, "z", NO_WRAP_END]
+        assert drawn("%s", Child(), default_color="note") == [GREEN | DIM, "z"]
+        assert drawn("<c note><c z>x</c></c>") == [GREEN | DIM, "x"]
+
+    def test_a_tag_with_thousands_of_names_prints_its_text(self):
+        ctx = make_ctx({"q": "bold"})
+        text = "<c " + "red " * 5000 + ">x</c>y"
+        with ctx.scope("q"):
+            assert list(yuio.string.colorize(text, ctx=ctx)) == [
+                BOLD | RED,
+                "x",
+                BOLD,
+                "y",
+            ]
+
+    @pytest.mark.parametrize("tag", ["<c red>", "<c red bold dim>"])
+    def test_unclosed_tags_open_a_limited_number_of_scopes(self, tag):
+        ctx = make_ctx({})
+
+        def depth(n_tags):
+            seen = []
+
+            class Obj:
+                def __colorized_str__(self, ctx):
+                    seen.append(len(ctx._scope.path))
+                    return _s("x")
+
+            res = yuio.string.colorize(tag * n_tags + "%s", Obj(), ctx=ctx)
+            assert str(res) == "x"
+            return seen[0]
+
+        assert depth(200) == depth(400)
+
+    def test_tags_past_the_scope_limit_still_pair_with_closing_tags(self):
+        ctx = make_ctx({})
+        text = "<c red>" * 200 + "a" + "</c>" * 199 + "b</c>c"
+        res = yuio.string.colorize(text, ctx=ctx)
+        assert list(res) == [RED, "a", "b", Color.NONE, "c"]
+
+    def test_the_scope_limit_leaves_room_for_tags_inside_open_scopes(self):
+        ctx = make_ctx({})
+        with ctx.scope(*["q"] * 200):
+            assert list(yuio.string.colorize("<c red>x</c>", ctx=ctx)) == [RED, "x"]
+
+
+@dataclass
+class _Point:
+    x: int
+
+
+class TestReprScopes:
+    RULES = {
+        "hl": "bold",
+        "hl[syntax=repr] punct": "red",
+        "hl[syntax=repr] type": "blue",
+        "hl[syntax=repr] param": "green",
+    }
+
+    def test_repr_tokens_are_leaves_of_hl_syntax_repr(self):
+        assert list(make_ctx(self.RULES).repr(_Point(1), highlighted=True)) == [
+            BOLD | BLUE,
+            "_Point",
+            BOLD | RED,
+            "(",
+            BOLD | GREEN,
+            "x",
+            BOLD | RED,
+            "=",
+            BOLD,
+            "1",
+            BOLD | RED,
+            ")",
+        ]
+        parts = yuio.string.colorize(
+            "<c red>%#r</c>", [], ctx=make_ctx({"hl[syntax=repr] punct": "bold"})
+        )
+        assert _join_consecutive_strings(parts) == [RED | BOLD, "[]"]
+
+    def test_a_string_the_highlighter_keeps_is_not_changed(self):
+        # Every part has the scope's bold, so only the color after them could change.
+        kept = _s([RED | BOLD, "x", GREEN])
+
+        class Keeping(yuio.hl.SyntaxHighlighter):
+            def _highlight_code(self, code, ctx, /, *, syntax):
+                return kept
+
+        ctx = make_ctx({"a": "bold"})
+        ctx._hl = Keeping()
+        with ctx.scope("a"):
+            assert list(ctx.hl("x", highlighted=True)) == [RED | BOLD, "x"]
+        assert list(kept + "y") == [RED | BOLD, "x", GREEN, "y"]
+
+    def test_a_nested_colorized_object_is_drawn_in_the_place(self):
+        ctx, seen = make_ctx(self.RULES), []
+
+        class Probe:
+            def __colorized_repr__(self, ctx):
+                seen.append(ctx.get(COLOR))
+                return _s("p")
+
+        assert list(ctx.repr([Probe()], highlighted=True)) == [
+            BOLD | RED,
+            "[",
+            Color.NONE,
+            "p",
+            BOLD | RED,
+            "]",
+        ]
+        assert seen == [Color.NONE]
+
+    def test_a_multiline_line_break_takes_the_hl_color(self):
+        parts = list(make_ctx({"hl": "bold"}).repr([1], multiline=True))
+        assert parts == [Color.NONE, "[", BOLD, "\n", "  ", "1", "\n", "]"]
+
+
+class TestRulerAndOverflow:
+    PARTS = RulerParts(
+        left_start="<",
+        left_middle="-",
+        left_end="[",
+        middle="=",
+        right_start="]",
+        right_middle="~",
+        right_end=">",
+    )
+
+    def test_a_ruler_reads_its_parts_and_color_under_hr_weight(self):
+        ctx = make_ctx({"hr": "red", "hr[weight=3]": RULER(self.PARTS), "q": "bold"})
+
+        def drawn(*args, **kwargs):
+            return list(ctx.str(yuio.string.Hr(*args, **kwargs)))
+
+        assert drawn(weight=3, width=6) == [NO_WRAP_START, RED, "<====>", NO_WRAP_END]
+        assert drawn(weight=3, width=6, middle="*") == [
+            NO_WRAP_START,
+            RED,
+            "<****>",
+            NO_WRAP_END,
+        ]
+        assert drawn(weight=9, width=3) == [NO_WRAP_START, RED, "   ", NO_WRAP_END]
+        with ctx.scope("q"):
+            assert drawn("ab", weight=3, width=10) == [
+                NO_WRAP_START,
+                BOLD | RED,
+                "<--[",
+                BOLD,
+                "ab",
+                BOLD | RED,
+                "]~~>",
+                NO_WRAP_END,
+            ]
+        rule = RULER(RulerParts(middle="━"), ascii=RulerParts(middle="="))
+        ascii_ctx = make_ctx({"hr[weight=3]": rule}, is_unicode=False)
+        assert str(ascii_ctx.str(yuio.string.Hr(weight=3, width=4))) == "===="
+
+    def test_a_bool_or_enum_weight_names_a_ruler_like_any_other(self):
+        class Weight(enum.IntEnum):
+            HEAVY = 3
+
+        ctx = make_ctx({"hr[weight=3]": RULER(self.PARTS)})
+        assert str(ctx.str(yuio.string.Hr("T", weight=True, width=5))) == "  T  "
+        assert str(ctx.str(yuio.string.Hr(weight=Weight.HEAVY, width=6))) == "<====>"
+
+    @pytest.mark.parametrize(("is_unicode", "mark"), [(True, "…"), (False, "~")])
+    def test_wrap_hr_and_an_ellipsis_read_overflow(self, is_unicode, mark):
+        ctx = make_ctx({"*": OVERFLOW("…", ascii="~")}, is_unicode=is_unicode)
+        wrap = yuio.string.Wrap(
+            "foo_bar_baz", overflow=True, break_long_words=False, width=5
+        )
+        assert str(ctx.str(wrap)) == "foo_" + mark
+        assert str(ctx.str(yuio.string.Hr("foo_bar_baz", width=5))) == "foo_" + mark
+        assert str(ctx.str(yuio.desc.Ellipsis())) == mark
+
+
+class TestMakeDummy:
+    def test_with_no_theme_everything_is_unset(self):
+        ctx = yuio.string.ReprContext.make_dummy()
+        assert type(ctx.theme) is yuio.theme.Theme
+        assert ctx.get_color("note") == Color.NONE
+        assert ctx.get(MARKER) == ""
+        assert ctx.width is None
+
+    def test_a_theme_is_adapted_for_the_described_terminal(self):
+        theme = yuio.theme.DefaultTheme()
+        ctx = yuio.string.ReprContext.make_dummy(
+            theme=theme,
+            color_support=yuio.term.ColorSupport.ANSI_TRUE,
+            palette=make_palette(),
+        )
+        assert ctx.theme is not theme
+        assert ctx.term.color_support is yuio.term.ColorSupport.ANSI_TRUE
+        assert ctx.theme.resolve_color("low_priority_color_a") == Color.fore_from_hex(
+            "#655151"
+        )
+        assert theme.resolve_color("low_priority_color_a") == Color.FORE_NORMAL_DIM
+
+    def test_an_ascii_terminal_reads_ascii_forms(self):
+        theme = type(
+            "Themed", (yuio.theme.Theme,), {"rules": {"q": MARKER("▲ ", ascii="! ")}}
+        )()
+        ctx = yuio.string.ReprContext.make_dummy(theme=theme, is_unicode=False)
+        with ctx.scope("q"):
+            assert ctx.get(MARKER) == "! "
+
+    def test_a_color_set_on_one_dummys_theme_stays_there(self):
+        ctx_a = yuio.string.ReprContext.make_dummy()
+        ctx_b = yuio.string.ReprContext.make_dummy()
+        assert ctx_a.theme is not ctx_b.theme
+        ctx_a.theme.set_color("note", Color.FORE_RED)
+        assert ctx_a.theme.resolve_color("note") == Color.FORE_RED
+        for ctx in [ctx_b, yuio.string.ReprContext.make_dummy()]:
+            assert ctx.theme.resolve_color("note") == Color.NONE
+            assert ctx.get_color("note") == Color.NONE
+
+    def test_a_rule_added_to_one_dummys_theme_stays_there(self):
+        ctx_a = yuio.string.ReprContext.make_dummy()
+        ctx_b = yuio.string.ReprContext.make_dummy()
+        assert ctx_a.theme is not ctx_b.theme
+        ctx_a.theme.add_rule("note", Color.FORE_RED)
+        on_a = yuio.string.ReprContext(term=ctx_a.term, theme=ctx_a.theme)
+        assert on_a.get_color("note") == Color.FORE_RED
+        for ctx in [ctx_b, yuio.string.ReprContext.make_dummy()]:
+            assert ctx.get_color("note") == Color.NONE
+
+    def test_an_invalid_color_code_raises_on_each_dummys_theme(self):
+        for ctx in [ReprContext.make_dummy(), ReprContext.make_dummy()]:
+            with pytest.raises(yuio.theme.ThemeError, match="#zzzzzz"):
+                ctx.theme.resolve_color("#zzzzzz")

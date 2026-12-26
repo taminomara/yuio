@@ -1,3 +1,6 @@
+import pathlib
+import re
+
 import pytest
 
 import yuio
@@ -8,6 +11,11 @@ import yuio.desc
 import yuio.parse
 import yuio.rst
 import yuio.string
+import yuio.term
+import yuio.theme
+
+from .conftest import TestTheme as _TestTheme
+from .conftest import color_at, colored_ctx, terminal_kinds
 
 from typing import TYPE_CHECKING
 
@@ -1737,12 +1745,12 @@ class TestMetavarNodes:
 
     @pytest.fixture
     def ctx(self) -> yuio.string.ReprContext:
-        ctx = yuio.string.ReprContext.make_dummy()
-        ctx.theme.set_color("hl/metavar:sh-usage", self.METAVAR_C)
-        ctx.theme.set_color("hl/punct:sh-usage", self.PUNCT_C)
-        ctx.theme.set_color("hl/str:sh-usage", self.STR_C)
-        ctx.theme.set_color("hl/value:sh-usage", self.VALUE_C)
-        return ctx
+        theme = yuio.theme.Theme()
+        theme.add_rule("hl[syntax=sh-usage] metavar", self.METAVAR_C)
+        theme.add_rule("hl[syntax=sh-usage] punct", self.PUNCT_C)
+        theme.add_rule("hl[syntax=sh-usage] str", self.STR_C)
+        theme.add_rule("hl[syntax=sh-usage] value", self.VALUE_C)
+        return yuio.string.ReprContext.make_dummy(theme=theme)
 
     def test_a_string_description_from_an_old_parser_still_renders(self, ctx):
         class OldStr(yuio.parse.Str):
@@ -1857,3 +1865,649 @@ class TestMetavarNodes:
     def test_collect_option_stores_one_element(self, parser, expected):
         opt = yuio.cli.CollectOption(flags=["--f"], dest="f", parser=parser)
         assert opt.nth_metavar(0) == expected
+
+
+def _color_before(parts, needle):
+    return next(
+        p
+        for p in reversed(parts[: parts.index(needle)])
+        if isinstance(p, yuio.color.Color)
+    )
+
+
+class TestErrorTags:
+    @pytest.mark.parametrize("kind", list(terminal_kinds()))
+    def test_a_flag_in_an_error_keeps_its_color(self, kind):
+        support, palette = terminal_kinds()[kind]
+        theme = yuio.theme.DefaultTheme()
+        ctx = yuio.string.ReprContext.make_dummy(
+            theme=theme, color_support=support, palette=palette
+        )
+        error = yuio.cli.ArgumentError("Unknown flag <c flag>%s</c>", "--x")
+        drawn = _color_before(list(ctx.str(error.to_colorable())), "--x")
+        # The message's failure and error colors, then the flag.
+        assert drawn == ctx.theme.resolve_color("heading_color error_color flag")
+
+    @pytest.mark.parametrize(
+        ("options", "args", "flag"),
+        [
+            pytest.param(
+                [int_option(["--num"], "num")], ["--num", "x"], "--num", id="bad-value"
+            ),
+            pytest.param(
+                [str_option(["--req"], "req", required=True)], [], "--req", id="missing"
+            ),
+        ],
+    )
+    def test_a_parsing_error_names_its_flag_in_the_flag_color(
+        self, options, args, flag
+    ):
+        ctx = yuio.string.ReprContext.make_dummy(
+            theme=yuio.theme.DefaultTheme(),
+            color_support=yuio.term.ColorSupport.ANSI_TRUE,
+        )
+        with pytest.raises(yuio.cli.ArgumentError) as error:
+            parse_args(options, args)
+        parts = list(ctx.str(error.value.to_colorable()))
+        # The message names the flag after the echoed command line does.
+        last = len(parts) - 1 - parts[::-1].index(flag)
+        assert parts[last - 1] == ctx.theme.resolve_color(
+            "heading_color error_color flag"
+        )
+
+    @pytest.mark.parametrize(
+        ("theme_type", "names"),
+        [
+            (yuio.theme.DefaultTheme, "heading_color error_color primary_color bold"),
+            (_TestTheme, "bold red"),
+        ],
+    )
+    def test_a_metavar_in_an_error_keeps_its_color_with_no_tag(self, theme_type, names):
+        ctx = yuio.string.ReprContext.make_dummy(theme=theme_type())
+        node = yuio.cli._CappedMetavar(yuio.desc.Metavar("<int>"))
+        error = yuio.cli.ArgumentError("Missing required positional %s", node)
+        assert _color_before(
+            list(ctx.str(error.to_colorable())), "<int>"
+        ) == ctx.theme.resolve_color(names)
+
+    def test_listed_missing_positionals_are_not_drawn_as_code(self):
+        ctx = yuio.string.ReprContext.make_dummy(theme=_TestTheme())
+        pair = yuio.cli.ParseManyOption(
+            flags=yuio.POSITIONAL,
+            dest="pair",
+            parser=yuio.parse.Tuple(
+                yuio.parse.Int(), yuio.parse.Str(), yuio.parse.Int()
+            ),
+        )
+        with pytest.raises(yuio.cli.ArgumentError) as error:
+            parse_args([pair], ["1"])
+        parts = list(ctx.str(error.value.to_colorable()))
+        assert _color_before(parts, "<str>") == ctx.theme.resolve_color("bold red")
+
+    def test_no_tag_in_the_package_names_a_color_path(self):
+        root = pathlib.Path(yuio.__file__).parent
+        pattern = re.compile(r"<c [^>]*[/:@][^>]*>")
+        hits = [
+            f"{path.relative_to(root)}: {tag}"
+            for path in root.rglob("*.py")
+            if "_dist" not in path.parts
+            for tag in pattern.findall(path.read_text(encoding="utf-8"))
+        ]
+        assert hits == []
+
+    @pytest.mark.parametrize(
+        ("theme_type", "words", "note"),
+        [
+            (yuio.theme.DefaultTheme, ["Count", "one"], yuio.color.Color.FORE_GREEN),
+            # Under the test theme, the note and the help tail have no color
+            # of their own.
+            (_TestTheme, ["Count", "one", "Default:"], yuio.color.Color.NONE),
+        ],
+    )
+    def test_the_help_note_keeps_its_color_in_a_colored_message(
+        self, theme_type, words, note
+    ):
+        ctx = yuio.string.ReprContext.make_dummy(
+            theme=theme_type(), color_support=yuio.term.ColorSupport.ANSI_TRUE
+        )
+        option = int_option(help="Count of things.\n\n-   one", default=1)
+        usage = yuio.cli._ShortUsageFormatter(yuio.rst.RstParser(), None, option)
+        tint = yuio.color.Color.FORE_CYAN
+        with ctx.scope(tint):
+            parts = list(ctx.str(yuio.string.InScope(usage, "cli-error")))
+        for word in words:
+            assert _color_before(parts, word) == tint | note, word
+
+
+_C = yuio.color.Color
+_N, _MUTED, _NONE = _C.FORE_NORMAL, _C.FORE_NORMAL_DIM, _C.NONE
+_GREEN, _CYAN, _RED = _C.FORE_GREEN, _C.FORE_CYAN, _C.FORE_RED
+_B, _D, _U = _C.STYLE_BOLD, _C.STYLE_DIM, _C.STYLE_UNDERLINE
+
+
+def _code(color: yuio.color.Color) -> str:
+    return color.as_code(yuio.color.ColorSupport.ANSI_TRUE)
+
+
+def _sample_command():
+    count = int_option(["-c", "--count", "--number"], default=5, help="How many.")
+    file = str_option(yuio.POSITIONAL, dest="file", help="Input file.")
+    return make_command(
+        "prog", options=[count, file], subcommands={"sub": make_command("sub")}
+    )
+
+
+def _help_screen(ctx):
+    formatter = yuio.cli._HelpFormatter(yuio.rst.RstParser())
+    formatter.add_command("prog", _sample_command(), [])
+    return ctx.str(formatter)
+
+
+def _help_screen_with_hidden_options(ctx):
+    formatter = yuio.cli._HelpFormatter(yuio.rst.RstParser())
+    formatter.add_command("prog", _sample_command(), [str_option(["--global"])])
+    return ctx.str(formatter)
+
+
+def _argument_error(ctx, command, args, *, allow_abbrev=False):
+    parser = yuio.cli.CliParser(
+        command, allow_abbrev=allow_abbrev, help_parser=yuio.rst.RstParser()
+    )
+    with pytest.raises(yuio.cli.ArgumentError) as excinfo:
+        parser.parse(args)
+    return ctx.str(excinfo.value)
+
+
+def _mutex_command(*, required):
+    group = yuio.cli.MutuallyExclusiveGroup(required=required)
+    return make_command(
+        "prog",
+        options=[
+            str_option(["--alpha"], dest="a", mutex_group=group),
+            str_option(["--beta"], dest="b", mutex_group=group),
+        ],
+    )
+
+
+class TestDefaultColors:
+    @pytest.mark.parametrize(
+        ("needle", "nth", "color"),
+        [
+            ("Usage:", 0, _GREEN | _B),
+            ("prog", 0, _N | _B | _U),
+            ("[", 0, _MUTED),
+            ("-c", 0, _CYAN),
+            ("<int>", 0, _N | _B),
+            ("<subcommand>", 0, _N | _B),
+            ("...", 0, _N | _B),
+            ("Arguments:", 0, _GREEN | _B),
+            ("<str>", 1, _N | _B),
+            ("Input file.", 0, _NONE),
+            ("sub\n", 0, _CYAN),
+            ("Options:", 0, _GREEN | _B),
+            ("-c", 1, _CYAN),
+            (", ", 0, _MUTED),
+            ("<int>", 1, _N | _B),
+            ("Alias: ", 0, _N | _D),
+            ("--number", 0, _CYAN | _D),
+            ("Default: ", 0, _N | _D),
+            ("5.", 0, _N | _B | _D),
+        ],
+    )
+    def test_help_screen(self, needle, nth, color):
+        assert color_at(_help_screen(colored_ctx()), needle, nth) == _code(color)
+
+    @pytest.mark.parametrize(
+        ("needle", "nth", "color"),
+        [
+            ("$ ", 0, _MUTED),
+            ("--count", 0, _CYAN),
+            ("x f", 0, _RED | _B),
+            ("~", 0, _RED | _B),
+            ("Error in flag", 0, _RED | _B),
+            ("--count", 1, _CYAN | _B),
+            ("<int>", 0, _N | _B),
+            ("Can't parse", 0, _RED),
+            ("'x'", 0, _RED | _B),
+            ("Help: ", 0, _GREEN | _B),
+            ("--count", 2, _CYAN),
+            (", ", 1, _MUTED),
+            ("<int>", 1, _N | _B),
+            ("How many.", 0, _GREEN),
+            ("Alias: ", 0, _N | _D),
+            ("--number", 0, _CYAN | _D),
+            ("5.", 0, _N | _B | _D),
+        ],
+    )
+    def test_argument_error(self, needle, nth, color):
+        text = _argument_error(colored_ctx(), _sample_command(), ["--count", "x", "f"])
+        assert color_at(text, needle, nth) == _code(color)
+
+    def test_the_note_on_hidden_global_options_is_muted(self):
+        text = _help_screen_with_hidden_options(colored_ctx())
+        assert color_at(text, "+1 global option,") == _code(_MUTED)
+
+    def test_candidates_look_like_the_unknown_flag(self):
+        command = make_command(
+            "prog",
+            options=[
+                int_option(["--count"], dest="a"),
+                int_option(["--counter"], dest="b"),
+            ],
+        )
+        text = _argument_error(colored_ctx(), command, ["--cou"], allow_abbrev=True)
+        assert color_at(text, "--cou", 1) == _code(_CYAN | _B)
+        assert color_at(text, "--counter") == _code(_CYAN | _B)
+        assert color_at(text, " or ") == _code(_RED | _B)
+
+    def test_missing_positionals_look_like_metavars(self):
+        pair = yuio.cli.ParseManyOption(
+            flags=yuio.POSITIONAL,
+            dest="pair",
+            parser=yuio.parse.Tuple(
+                yuio.parse.Int(), yuio.parse.Str(), yuio.parse.Int()
+            ),
+        )
+        text = _argument_error(
+            colored_ctx(), make_command("prog", options=[pair]), ["1"]
+        )
+        assert color_at(text, "Missing") == _code(_RED | _B)
+        assert color_at(text, "<str>") == _code(_N | _B)
+
+    @pytest.mark.parametrize(
+        "make_option",
+        [
+            lambda: int_option(["--level"], dest="level", default_desc="three"),
+            lambda: bool_option(default_desc="three"),
+            lambda: yuio.cli.CountOption(
+                flags=["-q"], dest="quiet", default_desc="three"
+            ),
+        ],
+        ids=["parser", "bool", "count"],
+    )
+    def test_a_described_default_is_drawn_as_code(self, make_option):
+        formatter = yuio.cli._HelpFormatter(yuio.rst.RstParser())
+        formatter.add_command("prog", make_command("prog", options=[make_option()]), [])
+        assert color_at(colored_ctx().str(formatter), "three.") == _code(_N | _B | _D)
+
+    @pytest.mark.parametrize(
+        ("make_command_", "args", "needle", "nth", "color"),
+        [
+            (
+                lambda: make_command("prog", options=[yuio.cli.HelpOption()]),
+                ["--help=foo"],
+                "all",
+                0,
+                _CYAN,
+            ),
+            (
+                lambda: make_command("prog", subcommands={"sub": make_command("sub")}),
+                ["zzz"],
+                "sub",
+                2,
+                _CYAN,
+            ),
+            (lambda: _mutex_command(required=True), [], "--alpha", 0, _CYAN | _B),
+        ],
+        ids=["help-scope", "subcommand", "mutex"],
+    )
+    def test_listed_values_look_like_flags(
+        self, make_command_, args, needle, nth, color
+    ):
+        text = _argument_error(colored_ctx(), make_command_(), args)
+        assert color_at(text, needle, nth) == _code(color)
+
+
+class _ErrorTheme(yuio.theme.Theme):
+    rules = {
+        "cli-error msg[tag=failure]": yuio.color.Color.FORE_YELLOW
+        | yuio.color.Color.STYLE_BOLD,
+        "cli-error msg[tag=error]": yuio.color.Color.FORE_RED,
+        "cli-error echo > marker": yuio.color.Color.FORE_BLUE,
+        "cli-error help": yuio.color.Color.FORE_GREEN,
+        "cli-error help heading": yuio.color.Color.FORE_MAGENTA,
+        "cli-error help hl flag": yuio.color.Color.FORE_CYAN,
+    }
+
+
+class TestErrorScopes:
+    def test_an_error_with_a_location_opens_its_parts(self):
+        text = _argument_error(
+            colored_ctx(_ErrorTheme()), _sample_command(), ["--count", "x", "f"]
+        )
+        assert color_at(text, "$ ") == _code(_C.FORE_BLUE)
+        assert color_at(text, "Error in flag") == _code(_C.FORE_YELLOW | _B)
+        assert color_at(text, "Can't parse") == _code(_C.FORE_RED)
+        assert color_at(text, "Help: ") == _code(_C.FORE_MAGENTA)
+        assert color_at(text, "--count", 2) == _code(_C.FORE_CYAN)
+        assert color_at(text, "How many.") == _code(_C.FORE_GREEN)
+
+    def test_a_message_without_a_location_sits_inside_failure(self):
+        command = make_command("prog", options=[int_option(["--count"])])
+        text = _argument_error(colored_ctx(_ErrorTheme()), command, ["--x"])
+        assert color_at(text, "Unknown flag") == _code(_C.FORE_RED | _B)
+
+    def test_an_error_in_a_positional_names_it(self):
+        command = make_command(
+            "prog",
+            options=[
+                yuio.cli.ParseOneOption(
+                    flags=yuio.POSITIONAL,
+                    parser=yuio.parse.WithMeta(yuio.parse.Int(), desc=f"<{name}>"),
+                    dest=name,
+                )
+                for name in ("src", "dst")
+            ],
+        )
+        text = _argument_error(colored_ctx(_ErrorTheme()), command, ["1", "x"])
+        assert "Error in <dst>:\n  Can't parse 'x' as int" in str(text)
+        assert color_at(text, "Error in") == _code(_C.FORE_YELLOW | _B)
+        assert color_at(text, "Can't parse") == _code(_C.FORE_RED)
+
+    def test_an_error_in_a_subcommand_points_at_its_name(self):
+        text = _argument_error(colored_ctx(), _sample_command(), ["f", "nope"])
+        assert str(text).splitlines() == [
+            "$ prog f nope",
+            "         ~~~~",
+            "Error in <subcommand>:",
+            "  Unknown subcommand nope, can be sub",
+        ]
+
+    def test_an_unexpected_positional_has_no_heading(self):
+        text = _argument_error(colored_ctx(), make_command("prog"), ["x"])
+        assert "Unexpected positional" in str(text)
+        assert "Error in" not in str(text)
+
+    @pytest.mark.parametrize(
+        ("flag", "metavar", "path", "heading"),
+        [
+            (None, None, "a", "Error in $.a:"),
+            (None, "<x>", "a", "Error in <x>, in $.a:"),
+            ("--x", "<x>", "a", "Error in flag --x, in <x>, in $.a:"),
+        ],
+        ids=["path", "argument-and-path", "all"],
+    )
+    def test_the_heading_lists_every_known_place(self, flag, metavar, path, heading):
+        error = yuio.cli.ArgumentError(
+            "bad value",
+            flag=flag and yuio.cli.Flag(flag, 0),
+            arguments=metavar
+            and yuio.cli.Argument(
+                "v",
+                index=0,
+                pos=0,
+                metavar=yuio.desc.Text(metavar),
+                flag=None,
+            ),
+            path=[(path, None)],
+        )
+        assert str(colored_ctx().str(error)).splitlines() == [heading, "  bad value"]
+
+    def test_the_place_inside_a_value_draws_as_a_flag(self):
+        class FlagTheme(yuio.theme.Theme):
+            rules = {"cli-error msg[tag=failure] > flag": yuio.color.Color.FORE_CYAN}
+
+        error = yuio.cli.ArgumentError(
+            "bad value", flag=yuio.cli.Flag("--x", 0), path=[("a", None)]
+        )
+        text = colored_ctx(FlagTheme()).str(error)
+        assert str(text).splitlines()[0] == "Error in flag --x, in $.a:"
+        assert color_at(text, "$.a") == _code(_C.FORE_CYAN)
+
+
+class _HelpTheme(yuio.theme.Theme):
+    rules = {
+        "cli-help heading": yuio.color.Color.FORE_RED,
+        "cli-help usage hl flag": yuio.color.Color.FORE_BLUE,
+        "cli-help row hl flag": yuio.color.Color.FORE_MAGENTA,
+        "cli-help row paragraph": yuio.color.Color.FORE_GREEN,
+        "cli-help tail": yuio.color.Color.STYLE_DIM,
+        "cli-help tail code": yuio.color.Color.FORE_YELLOW,
+        # Last, so it would win the tie with `cli-help heading` if it matched.
+        "heading[level=1]": [yuio.color.Color.FORE_CYAN, yuio.theme.MARKER("# ")],
+    }
+
+
+class TestHelpScopes:
+    def test_help_screen_parts_take_their_rules(self):
+        text = _help_screen(colored_ctx(_HelpTheme()))
+        assert "Options:" in str(text).splitlines()
+        assert color_at(text, "Usage:") == _code(_C.FORE_RED)
+        assert color_at(text, "Options:") == _code(_C.FORE_RED)
+        assert color_at(text, "-c", 0) == _code(_C.FORE_BLUE)
+        assert color_at(text, "-c", 1) == _code(_C.FORE_MAGENTA)
+        assert color_at(text, "How many.") == _code(_C.FORE_GREEN)
+        assert color_at(text, "Alias: ") == _code(_D)
+        assert color_at(text, "5.") == _code(_C.FORE_YELLOW | _D)
+
+    @pytest.mark.parametrize("is_unicode", [True, False])
+    def test_heading_and_level_markers_do_not_reach_help_sections(self, is_unicode):
+        class MarkerTheme(yuio.theme.DefaultTheme):
+            # After `cli-help heading`, so a rule that tied with it would win.
+            rules = {
+                "heading": yuio.theme.MARKER("## "),
+                "heading[level=1]": yuio.theme.MARKER("# "),
+            }
+
+        ctx = yuio.string.ReprContext.make_dummy(
+            theme=MarkerTheme(), is_unicode=is_unicode
+        )
+        lines = str(_help_screen(ctx)).splitlines()
+        assert "Options:" in lines
+        assert "Arguments:" in lines
+
+    def test_an_uncolored_metavar_override_takes_the_usage_color(self):
+        class Plain(yuio.cli.ParseOneOption[int]):
+            def format_metavar(self, ctx, /):
+                return yuio.string.ColorizedString(" <n>")
+
+        class UsageTheme(yuio.theme.Theme):
+            rules = {"cli-help usage hl": yuio.color.Color.FORE_BLUE}
+
+        option = Plain(flags=["--n"], dest="n", parser=yuio.parse.Int(), required=True)
+        formatter = yuio.cli._HelpFormatter(yuio.rst.RstParser())
+        formatter.add_command("prog", make_command("prog", options=[option]), [])
+        text = colored_ctx(UsageTheme()).str(formatter)
+        assert color_at(text, " <n>") == _code(_C.FORE_BLUE)
+
+    @pytest.mark.parametrize(
+        "needle", ["Input file.", "Runs the sub command.", "Advanced options."]
+    )
+    def test_every_kind_of_row_opens_row(self, needle):
+        class RowTheme(yuio.theme.Theme):
+            rules = {"cli-help row paragraph": yuio.color.Color.FORE_GREEN}
+
+        group = yuio.cli.HelpGroup("Advanced", help="Advanced options.", collapse=True)
+        sub = make_command("sub")
+        sub.help = "Runs the sub command."
+        command = make_command(
+            "prog",
+            options=[
+                str_option(yuio.POSITIONAL, dest="file", help="Input file."),
+                str_option(["--deep"], dest="deep", help_group=group),
+            ],
+            subcommands={"sub": sub},
+        )
+        formatter = yuio.cli._HelpFormatter(yuio.rst.RstParser())
+        formatter.add_command("prog", command, [])
+        text = colored_ctx(RowTheme()).str(formatter)
+        assert color_at(text, needle) == _code(_C.FORE_GREEN)
+
+    @pytest.mark.parametrize(
+        ("rule", "needle", "nth"),
+        [
+            ("usage > hl > metavar", "<int>", 0),
+            ("usage > hl > metavar", "<subcommand>", 0),
+            ("row > hl > metavar", "<str>", 1),
+            ("row > hl > metavar", "<int>", 1),
+            ("tail > hl > metavar", "<int>", 2),
+            ("tail > hl > value", "true", 0),
+        ],
+    )
+    def test_a_metavar_draws_directly_inside_the_usage_scope(self, rule, needle, nth):
+        class ChildTheme(yuio.theme.Theme):
+            rules = {rule: yuio.color.Color.FORE_RED}
+
+        xs = yuio.cli.ParseManyOption(
+            flags=["--xs"],
+            dest="xs",
+            parser=yuio.parse.List(yuio.parse.Int(), delimiter=","),
+            help="Numbers.",
+        )
+        file = str_option(yuio.POSITIONAL, dest="file", help="Input file.")
+        command = make_command(
+            "prog",
+            options=[file, xs, bool_option(help="Talk more.")],
+            subcommands={"sub": make_command("sub")},
+        )
+        formatter = yuio.cli._HelpFormatter(yuio.rst.RstParser(), all=True)
+        formatter.add_command("prog", command, [])
+        text = colored_ctx(ChildTheme()).str(formatter)
+        assert color_at(text, needle, nth) == _code(_C.FORE_RED)
+
+    def test_a_usage_text_is_highlighted_with_the_program_name(self):
+        command = make_command("prog", options=[int_option(["--n"], dest="n")])
+        command.usage = "%(prog)s [--n N]"
+        formatter = yuio.cli._HelpFormatter(yuio.rst.RstParser())
+        formatter.add_command("prog", command, [])
+
+        class UsageTheme(yuio.theme.Theme):
+            rules = {
+                "cli-help usage > hl[syntax=sh-usage] > flag": yuio.color.Color.FORE_RED
+            }
+
+        text = colored_ctx(UsageTheme()).str(formatter)
+        assert str(text).splitlines()[0] == "Usage: prog [--n N]"
+        assert color_at(text, "--n") == _code(_C.FORE_RED)
+
+    @pytest.mark.parametrize(
+        ("required", "usage"),
+        [
+            (True, "Usage: prog (--alpha <str>|--beta <str>)"),
+            (False, "Usage: prog [--alpha <str>|--beta <str>]"),
+        ],
+    )
+    def test_a_mutex_group_in_the_usage_line(self, required, usage):
+        class UsageTheme(yuio.theme.Theme):
+            rules = {
+                "cli-help usage > hl > punct": yuio.color.Color.FORE_BLUE,
+                "cli-help usage > hl > flag": yuio.color.Color.FORE_RED,
+            }
+
+        formatter = yuio.cli._HelpFormatter(yuio.rst.RstParser())
+        formatter.add_command("prog", _mutex_command(required=required), [])
+        text = colored_ctx(UsageTheme()).str(formatter)
+        assert str(text).splitlines()[0] == usage
+        for punct in (usage[len("Usage: prog ")], "|", usage[-1]):
+            assert color_at(text, punct) == _code(_C.FORE_BLUE)
+        for flag in ("--alpha", "--beta"):
+            assert color_at(text, flag) == _code(_C.FORE_RED)
+
+    def test_uncolored_usage_in_a_mutex_group_takes_the_usage_color(self):
+        class Plain(yuio.cli.ParseOneOption[str]):
+            def format_metavar(self, ctx, /):
+                return yuio.string.ColorizedString(" <s>")
+
+        class UsageTheme(yuio.theme.Theme):
+            rules = {"cli-help usage hl": yuio.color.Color.FORE_BLUE}
+
+        option = Plain(
+            flags=["--s"],
+            dest="s",
+            parser=yuio.parse.Str(),
+            mutex_group=yuio.cli.MutuallyExclusiveGroup(),
+        )
+        formatter = yuio.cli._HelpFormatter(yuio.rst.RstParser())
+        formatter.add_command("prog", make_command("prog", options=[option]), [])
+        text = colored_ctx(UsageTheme()).str(formatter)
+        assert color_at(text, " <s>") == _code(_C.FORE_BLUE)
+
+    def test_the_note_on_hidden_global_options_draws_in_more(self):
+        class MoreTheme(yuio.theme.Theme):
+            rules = {"cli-help > doc > more": yuio.color.Color.FORE_RED}
+
+        text = _help_screen_with_hidden_options(colored_ctx(MoreTheme()))
+        assert color_at(text, "+1 global option,") == _code(_C.FORE_RED)
+
+    def test_a_heading_marker_is_drawn_before_each_section(self):
+        class MarkerTheme(yuio.theme.Theme):
+            rules = {"cli-help heading": yuio.theme.MARKER("> ")}
+
+        lines = str(_help_screen(colored_ctx(MarkerTheme()))).splitlines()
+        assert "> Options:" in lines
+        assert "> Arguments:" in lines
+
+
+class _HookTheme(yuio.theme.Theme):
+    rules = {
+        "hl[syntax=sh-usage] flag": yuio.color.Color.FORE_MAGENTA,
+        "hl[syntax=sh-usage] punct": yuio.color.Color.FORE_BLUE,
+    }
+
+
+class TestHookScopes:
+    # Hooks called with no scope open read their tokens under the
+    # `hl[syntax=sh-usage]` they open.
+    FLAG = _code(yuio.color.Color.FORE_MAGENTA)
+    PUNCT = _code(yuio.color.Color.FORE_BLUE)
+
+    def test_an_alias_flag(self):
+        option = int_option(["-c", "--count", "--number"])
+        (alias,) = option.format_alias_flags(colored_ctx(_HookTheme()))
+        assert isinstance(alias, yuio.string.ColorizedString)
+        assert color_at(alias, "--number") == self.FLAG
+
+    def test_a_bool_alias(self):
+        option = bool_option(["--verbose", "--loud"], ["--no-verbose"])
+        aliases = option.format_alias_flags(colored_ctx(_HookTheme()))
+        assert aliases
+        (alias,) = aliases
+        assert isinstance(alias, yuio.string.ColorizedString)
+        assert str(alias) == "--loud"
+        assert color_at(alias, "--loud") == self.FLAG
+
+    def test_a_bool_alias_with_a_value(self):
+        aliases = bool_option().format_alias_flags(colored_ctx(_HookTheme()), all=True)
+        assert aliases
+        alias = aliases[-1]
+        assert isinstance(alias, yuio.string.ColorizedString)
+        assert color_at(alias, "--verbose=") == self.FLAG
+        assert color_at(alias, "=") == self.PUNCT
+
+    def test_a_delimited_alias(self):
+        option = yuio.cli.ParseManyOption(
+            flags=["--xs"],
+            dest="xs",
+            parser=yuio.parse.List(yuio.parse.Int(), delimiter=","),
+        )
+        aliases = option.format_alias_flags(colored_ctx(_HookTheme()), all=True)
+        assert aliases
+        alias = aliases[-1]
+        assert isinstance(alias, tuple)
+        assert color_at(alias[0], "--xs") == self.FLAG
+        assert color_at(alias[0], "=") == self.PUNCT
+
+    def test_a_count_metavar(self):
+        option = yuio.cli.CountOption(flags=["-q"], dest="quiet")
+        assert color_at(option.format_metavar(colored_ctx(_HookTheme())), "...") == (
+            self.FLAG
+        )
+
+    @pytest.mark.parametrize(
+        "value",
+        [
+            yuio.cli.Argument("1", 0, 0, yuio.desc.Metavar("<int>"), None),
+            yuio.cli._CappedMetavar(yuio.desc.Metavar("<int>")),
+        ],
+        ids=["argument", "capped"],
+    )
+    def test_a_metavar_in_an_error_draws_directly_inside_the_usage_scope(self, value):
+        class ChildTheme(yuio.theme.Theme):
+            rules = {"cli-error > hl > metavar": yuio.color.Color.FORE_RED}
+
+        text = colored_ctx(ChildTheme()).str(yuio.string.InScope(value, "cli-error"))
+        assert color_at(text, "<int>") == _code(_C.FORE_RED)
+
+    def test_a_flag_named_in_an_error(self):
+        text = colored_ctx(_HookTheme()).str(yuio.cli.Flag("--x", 0))
+        assert color_at(text, "--x") == self.FLAG

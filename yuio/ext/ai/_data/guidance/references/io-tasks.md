@@ -204,23 +204,28 @@ class CustomTaskWidget(yuio.widget.Widget[Never]):
         return 1, 1
 
     def draw(self, rc: yuio.widget.RenderContext):
-        if pattern := rc.get_msg_decoration("spinner/pattern"):
-            rc.set_color_path("task/decoration:running")
-            rc.write(pattern[rc.spinner_state % len(pattern)])
-            rc.move_pos(1, 0)
-        rc.set_color_path("task/heading:running")
-        rc.write(" | ".join(self.envs))
+        # theme rules for a running task apply inside its scope
+        with rc.scope("task", status="running"):
+            if frames := rc.get(yuio.theme.SPINNER):
+                rc.write(frames[rc.spinner_state % len(frames)], color="marker")
+                rc.move_pos(1, 0)
+            for i, env in enumerate(self.envs):
+                if i:
+                    rc.write(" | ", color="sep")
+                rc.write(env)  # no color: the task's own
 ```
 
 Relevant `RenderContext` members: `spinner_state` (`int` property, ticks once
-per `theme.spinner_update_rate_ms`), `get_msg_decoration(name, /) -> str`,
-`set_color_path(path, /)` (looks a color up in the theme and sets the cursor
-color), `write(text, /, *, max_width=None)`, `move_pos(dx, dy, /)`.
+per `theme.spinner_update_rate_ms`), `scope(*scopes, **attrs)` (scopes to open
+with `with`, each argument one scope inside the one before it), `get(slot, /)`
+(reads a slot, such as `yuio.theme.SPINNER`, on the open scope),
+`write(text, /, *, color=None, max_width=None)` (`color` names a scope inside
+the open one, or is a `Color` laid over its color), `move_pos(dx, dy, /)`.
 
-Task color paths live under the `task/...` namespace (e.g.
-`task/decoration:running`, `task/heading:running`), not
-`msg/decoration:task` — that's a dead key: nothing reads it, so setting it
-silently has no effect (see `theming.md`).
+A task draws inside the scope `task[status=…]`, and its parts are the scopes
+`marker`, `sep`, `progress`, `aside` and `bar` (with `done` and `pending`)
+directly inside it; `DefaultTheme`'s rules for them use `>`, such as
+`task > marker`, so they don't reach messages in a `LogTask` pane.
 
 To reuse `Task`'s own machinery but swap its widget class, override the
 `_widget_class` `ClassVar` and/or the `_make_widget(msg, /, *args, comment)`
@@ -258,10 +263,16 @@ as `exec`'s `stdout=`/`stderr=` handlers — see `exec.md` for the `LogTask`
 example and the `Handler` contract they satisfy. This also overrides `exec`'s
 default `stderr` → `logging.getLogger("yuio.exec")` forwarding; when the pane
 isn't drawn (CI), both handlers fall back to the regular message pipeline, so the
-streams stay visible. New theme entries
-`task/log` (decoration + color, default color
-`"dim"`) control the pane's line prefix; override via `msg_decorations_unicode`/
-`msg_decorations_ascii` and `colors` in a `Theme` subclass.
+streams stay visible.
+
+The pane's messages render inside the scope `task pane`: its rule's color lies
+under every line, and its `yuio.theme.MARKER`, drawn in the color of the
+`marker` leaf inside it, starts each line of a message's text (a traceback below
+the text is only indented). Restyle it with rules in a `Theme` subclass, such as
+`rules = {"task > pane": ["blue dim", yuio.theme.MARKER("▎ ")], "task > pane > marker": "blue"}`;
+without the second rule the marker keeps the `marker` color, and a message's own
+color stays over the pane's. The `+N more` row that stands for hidden tasks is
+`task more`.
 
 ## Waiting and polling
 
@@ -313,8 +324,8 @@ iteration/wait calls themselves need `await`/`async for`.
 - `MessageChannel` override hooks (`_print`/`make_repr_context`/`_get_indent`)
   for building a custom channel like `LogTask.channel` (`_LogTaskChannel`) —
   `io-output.md`.
-- `task/...`/`task/log` color paths and `msg_decorations_unicode`/
-  `msg_decorations_ascii` decoration syntax — `theming.md`.
+- Rules and the `MARKER` slot, as for `task pane` and `task more` —
+  `theming.md`.
 - Full `Widget[T]` contract beyond `layout()`/`draw()` — `event(KeyboardEvent)
   -> Result[T] | None`, `@bind`, `WidgetHelp` — needed once a custom task
   widget grows past a fixed one-line spinner — `widgets.md`.

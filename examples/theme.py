@@ -8,27 +8,30 @@ class BlockProgressTheme(yuio.theme.DefaultTheme):
     # Make spinner faster.
     spinner_update_rate_ms = 100
 
-    msg_decorations_unicode = {
-        # Custom progress bar symbols.
-        "progress_bar/start_symbol": "|",
-        "progress_bar/end_symbol": "|",
-        "progress_bar/done_symbol": "█",
-        "progress_bar/pending_symbol": " ",
-        "progress_bar/transition_pattern": "█▉▊▋▌▍▎▏ ",
-        # Custom spinner sequence.
-        "spinner/pattern": "|||/-\\",
-    }
-
     colors = {
         # Custom accent colors.
         "accent_color": "red",
         "accent_color_2": "magenta",
+    }
+
+    rules = {
+        # Custom progress bar symbols.
+        "task > bar": [
+            yuio.theme.BAR_START("|", ascii="["),
+            yuio.theme.BAR_END("|", ascii="]"),
+            yuio.theme.BAR_DONE("█"),
+            yuio.theme.BAR_PENDING(" "),
+            yuio.theme.BAR_TRANSITION("█▉▊▋▌▍▎▏ "),
+        ],
+        # Custom spinner sequence.
+        "task[status=running]": yuio.theme.SPINNER("|||/-\\"),
         # By default, color of the first level heading is `accent_color`;
         # Reset it to `heading_color`.
-        "msg/text:heading/1": "heading_color",
+        "heading[level=1]": "heading_color",
         # Progress bar for tasks.
-        "task/progressbar/done/start": "term/bright_yellow",
-        "task/progressbar/done/end": "term/bright_red",
+        "task > bar > done": yuio.theme.GRADIENT(
+            "term_bright_yellow", "term_bright_red"
+        ),
     }
 
 

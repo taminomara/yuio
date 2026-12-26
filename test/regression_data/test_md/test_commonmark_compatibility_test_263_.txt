@@ -7,4 +7,4 @@
   (Paragraph
     '`'
     'foo'
-    NoWrapRegion(content=[HighlightedRegion(content=['bar'], color='role/code')])))
+    NoWrapRegion(content=[HighlightedRegion(content=['bar'], color='', role='code')])))

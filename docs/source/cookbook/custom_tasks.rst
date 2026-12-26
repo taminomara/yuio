@@ -46,8 +46,9 @@ First, we need a widget:
 
     3.  This method draws task widget using :class:`yuio.widget.RenderContext`.
 
-    4.  We reuse color paths from default task (see :color-path:`task/...:{status}`),
-        but you can add your own colors using a custom theme.
+    4.  The widget draws inside the scope ``task[status=running]`` and writes
+        its parts in the scopes ``marker`` and ``sep`` inside it, so the theme's
+        rules for tasks color it. A custom theme can add rules of its own.
 
 
 Implementing a task
@@ -57,7 +58,7 @@ Second, we need an actual task:
 
 .. literalinclude:: /../../examples/cookbook/custom_task.py
     :language: python
-    :lines: 41-82
+    :lines: 41-86
 
 .. code-annotations::
 

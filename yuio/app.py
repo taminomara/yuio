@@ -1712,11 +1712,12 @@ class _PreScannedOption(yuio.cli.Option[_t.Never]):
     ):
         # `nargs=0` hides the value in usage, so list accepted values as an alias.
         res = yuio.string.ColorizedString()
+        usage = ctx.scope("hl", syntax="sh-usage")
         res.start_no_wrap()
-        res.append_color(ctx.get_color("hl/flag:sh-usage"))
+        res.append_color(usage.get_color("flag"))
         res.append_str(self._FLAG)
         res.end_no_wrap()
-        res.append_color(ctx.get_color("hl/punct:sh-usage"))
+        res.append_color(usage.get_color("punct"))
         res.append_str("=")
         values = yuio.desc.Choice(tuple(value for value, _ in self._PUBLIC_VALUES))
         res.append_colorized_str(ctx.str(values))

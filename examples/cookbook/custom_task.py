@@ -17,25 +17,25 @@ class CustomTaskWidget(yuio.widget.Widget[Never]):  # [1]_
         return 1, 1  # [2]_
 
     def draw(self, rc: yuio.widget.RenderContext):  # [3]_
-        if spinner_pattern := rc.get_msg_decoration("spinner/pattern"):
-            # Draw spinner.
-            rc.set_color_path("task/decoration:running")  # [4]_
+        # Draw inside the scope of a running task, so that theme rules
+        # for tasks apply to our widget.
+        with rc.scope("task", status="running"):  # [4]_
+            if frames := rc.get(yuio.theme.SPINNER):
+                # Draw spinner. `rc.spinner_state` is a timer synchronized
+                # with spinner update rate configured in theme.
+                spinner = frames[rc.spinner_state % len(frames)]
+                rc.write(spinner, color="marker")
+                rc.move_pos(1, 0)
 
-            # `rc.spinner_state` is a timer synchronized with spinner update rate
-            # configured in theme.
-            spinner = spinner_pattern[rc.spinner_state % len(spinner_pattern)]
-            rc.write(spinner)
-            rc.move_pos(1, 0)
+            # Draw running environments.
+            sep = False
+            for env in self.envs:
+                if sep:
+                    rc.write(" | ", color="sep")
 
-        # Draw running environments.
-        sep = False
-        for env in self.envs:
-            if sep:
-                rc.set_color_path("task:running")
-                rc.write(" | ")
-            rc.set_color_path("task/heading:running")
-            rc.write(env)
-            sep = True
+                # With no color given, text draws in the color of the task.
+                rc.write(env)
+                sep = True
 
 
 class CustomTask(yuio.io.TaskBase):
@@ -89,12 +89,7 @@ class CustomTask(yuio.io.TaskBase):
 class CustomTheme(yuio.theme.DefaultTheme):
     # For further authenticity, change spinner pattern to the one used in Tox.
     spinner_update_rate_ms = 100
-    msg_decorations_unicode = {
-        "spinner/pattern": "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏",
-    }
-    msg_decorations_ascii = {
-        "spinner/pattern": "|-+x*",
-    }
+    rules = {"task[status=running]": yuio.theme.SPINNER("⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏", ascii="|-+x*")}
 
 
 if __name__ == "__main__":

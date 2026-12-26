@@ -5,15 +5,17 @@ import yuio.app
 
 class Theme(yuio.theme.DefaultTheme):
     spinner_update_rate_ms = 100
-    msg_decorations_unicode = {
+    rules = {
         # Custom progress bar symbols.
-        "progress_bar/start_symbol": "|",
-        "progress_bar/end_symbol": "|",
-        "progress_bar/done_symbol": "█",
-        "progress_bar/pending_symbol": " ",
-        "progress_bar/transition_pattern": "█▉▊▋▌▍▎▏ ",
+        "task > bar": [
+            yuio.theme.BAR_START("|", ascii="["),
+            yuio.theme.BAR_END("|", ascii="]"),
+            yuio.theme.BAR_DONE("█"),
+            yuio.theme.BAR_PENDING(" "),
+            yuio.theme.BAR_TRANSITION("█▉▊▋▌▍▎▏ "),
+        ],
         # Custom spinner sequence.
-        "spinner/pattern": "|||/-\\",
+        "task[status=running]": yuio.theme.SPINNER("|||/-\\"),
     }
 
 @yuio.app.app

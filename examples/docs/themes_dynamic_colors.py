@@ -30,9 +30,7 @@ class Theme(yuio.theme.DefaultTheme):
                 # As dark as background.
                 dark_magenta = magenta.match_luminosity(background)
 
-        theme._set_color_if_not_overridden(
-            "dark_magenta_bg", yuio.color.Color(back=dark_magenta)
-        )
+        theme.set_color("dark_magenta_bg", yuio.color.Color(back=dark_magenta))
 
         return theme
 

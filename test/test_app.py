@@ -12,10 +12,12 @@ import yuio.doc
 import yuio.io
 import yuio.parse
 import yuio.secret
+import yuio.string
 import yuio.term
+import yuio.theme
 from yuio.app import App, CommandInfo, app, field, inline, positional
 
-from .conftest import RcCompare, _MockedIStream
+from .conftest import RcCompare, _MockedIStream, color_at, colored_ctx
 
 from typing import Annotated
 
@@ -785,6 +787,42 @@ class TestPreScannedFlags:
         with pytest.raises(SystemExit) as exc_info:
             main.run([f"{abbreviation}=false"])
         assert exc_info.value.code == 1
+
+    def test_the_alias_with_values_reads_the_usage_colors(
+        self, option, flag, negative_flag, abbreviation
+    ):
+        class HookTheme(yuio.theme.Theme):
+            rules = {
+                "hl[syntax=sh-usage] flag": yuio.color.Color.FORE_MAGENTA,
+                "hl[syntax=sh-usage] punct": yuio.color.Color.FORE_BLUE,
+            }
+
+        aliases = option().format_alias_flags(colored_ctx(HookTheme()))
+        assert aliases
+        (alias,) = aliases
+        assert isinstance(alias, yuio.string.ColorizedString)
+        assert color_at(alias, f"{flag}=") == yuio.color.Color.FORE_MAGENTA.as_code(
+            yuio.color.ColorSupport.ANSI_TRUE
+        )
+        assert color_at(alias, "=") == yuio.color.Color.FORE_BLUE.as_code(
+            yuio.color.ColorSupport.ANSI_TRUE
+        )
+
+    def test_the_alias_values_draw_directly_inside_the_usage_scope(
+        self, option, flag, negative_flag, abbreviation
+    ):
+        class ChildTheme(yuio.theme.Theme):
+            rules = {"tail > hl > value": yuio.color.Color.FORE_RED}
+
+        ctx = colored_ctx(ChildTheme())
+        with ctx.scope("tail"):
+            aliases = option().format_alias_flags(ctx)
+        assert aliases
+        (alias,) = aliases
+        assert isinstance(alias, yuio.string.ColorizedString)
+        assert color_at(alias, "true") == yuio.color.Color.FORE_RED.as_code(
+            yuio.color.ColorSupport.ANSI_TRUE
+        )
 
 
 class TestColorFlag:

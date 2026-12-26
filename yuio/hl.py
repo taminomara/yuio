@@ -33,6 +33,7 @@ Highlighter base class
 
 .. autoclass:: SyntaxHighlighter
     :members:
+    :private-members: _highlight_code
 
 .. autoclass:: ReSyntaxHighlighter
     :members:
@@ -232,16 +233,16 @@ of the code once for every ``<<``.
 
 .. invisible-code-block: python
 
-    import yuio.theme
+    import yuio.string
 
-    theme = yuio.theme.Theme()
+    ctx = yuio.string.ReprContext.make_dummy()
     heredoc_highlighter = yuio.hl.ReSyntaxHighlighter([heredoc])
     for highlighter, code in [
         (json_highlighter, '{"a\\\\n": "b"}'),
         (brackets, "[a [b]] c"),
         (heredoc_highlighter, "<<EOF\\nbody\\nEOF\\nnext"),
     ]:
-        result = highlighter.highlight(code, theme=theme, syntax="test")
+        result = highlighter.highlight(code, ctx, syntax="test")
         assert str(result) == code
 
 """
@@ -281,41 +282,73 @@ __all__ = [
 
 
 class SyntaxHighlighter(abc.ABC):
-    @abc.abstractmethod
+    """
+    Base class for syntax highlighters.
+
+    A highlighter draws code inside the scope ``hl``, whose attribute ``syntax``
+    holds the canonical name of the syntax, so theme rules can style
+    ``hl[syntax=py]``. Implement :meth:`~SyntaxHighlighter._highlight_code`
+    to write a highlighter of your own.
+
+    """
+
     def highlight(
         self,
         code: str,
+        ctx: yuio.string.ReprContext,
         /,
         *,
-        theme: yuio.theme.Theme,
         syntax: str,
-        default_color: yuio.color.Color | str | None = None,
     ) -> yuio.string.ColorizedString:
         """
-        Highlight the given code using the given theme.
+        Highlight the given code.
 
         :param code:
             code to highlight.
+        :param ctx:
+            context to draw the code in. The code is drawn inside its open
+            scopes; open ``ctx.scope(color)`` around the call to lay a color
+            under the code.
+        :param syntax:
+            canonical name of the syntax, as returned by :func:`get_highlighter`.
+            It becomes the ``syntax`` attribute of the ``hl`` scope.
+        :returns:
+            highlighted code.
+
+        """
+
+        with ctx.scope("hl", syntax=syntax):
+            return self._highlight_code(code, ctx, syntax=syntax)
+
+    @abc.abstractmethod
+    def _highlight_code(
+        self,
+        code: str,
+        ctx: yuio.string.ReprContext,
+        /,
+        *,
+        syntax: str,
+    ) -> yuio.string.ColorizedString:
+        """
+        Highlight the given code; :meth:`~SyntaxHighlighter.highlight` calls it
+        with the ``hl`` scope open in `ctx`.
+
+        Read a token's color under ``hl``: the color of a string escape
+        is ``ctx.get_color("str esc")``, and text that is not a token
+        takes ``ctx.get(yuio.theme.COLOR)``.
+
+        :param code:
+            code to highlight.
+        :param ctx:
+            context with the ``hl`` scope open.
         :param syntax:
             canonical name of the syntax.
-        :param theme:
-            theme that will be used to look up color tags.
-        :param default_color:
-            color or color path to apply to the entire code.
+        :returns:
+            highlighted code.
 
         """
 
         raise NotImplementedError()
-
-    def _get_default_color(
-        self,
-        theme: yuio.theme.Theme,
-        default_color: yuio.color.Color | str | None,
-        syntax: str,
-    ) -> yuio.color.Color:
-        return theme.to_color(default_color) | theme.get_color(
-            f"msg/text:code/{syntax}"
-        )
 
 
 _SYNTAXES: dict[str, tuple[SyntaxHighlighter, str]] = {}
@@ -328,8 +361,8 @@ def register_highlighter(syntaxes: list[str], highlighter: SyntaxHighlighter):
 
     :param syntaxes:
         syntax names which correspond to this highlighter. The first syntax
-        is considered *canonical*, meaning that it should be used to look up
-        colors in a theme.
+        is considered *canonical*: it is what the ``syntax`` attribute
+        of the ``hl`` scope holds, so theme rules name it, as in ``hl[syntax=py]``.
     :param highlighter:
         a highlighter instance.
 
@@ -353,17 +386,17 @@ def get_highlighter(syntax: str, /) -> tuple[SyntaxHighlighter, str]:
     :example:
         .. invisible-code-block: python
 
-            import yuio.hl, yuio.theme
+            import yuio.hl, yuio.string
             code = ""
-            theme = yuio.theme.Theme()
 
         .. code-block:: python
 
             highlighter, syntax_name = yuio.hl.get_highlighter("python")
 
+            ctx = yuio.string.ReprContext.make_dummy()
             highlighted = highlighter.highlight(
                 code,
-                theme=theme,
+                ctx,
                 syntax=syntax_name,
             )
 
@@ -383,19 +416,16 @@ def get_highlighter(syntax: str, /) -> tuple[SyntaxHighlighter, str]:
 
 
 class _DummySyntaxHighlighter(SyntaxHighlighter):
-    def highlight(
+    def _highlight_code(
         self,
         code: str,
+        ctx: yuio.string.ReprContext,
         /,
         *,
-        theme: yuio.theme.Theme,
         syntax: str,
-        default_color: yuio.color.Color | str | None = None,
     ) -> yuio.string.ColorizedString:
         return yuio.string.ColorizedString(
-            self._get_default_color(theme, default_color, syntax),
-            code,
-            yuio.color.Color.NONE,
+            ctx.get(yuio.theme.COLOR), code, yuio.color.Color.NONE
         )
 
 
@@ -501,9 +531,11 @@ class State:
 
     base_color: str | None = None
     """
-    Token name of the color that will be added to the tokens of this state
-    and to the text between them. It does not apply inside states that this
-    state pushes or gives to capturing groups.
+    Token name of the color of the text between the tokens of this state.
+    The state's tokens are read under it: with ``base_color="str"``,
+    the token ``"str/esc"`` takes the color of the scopes ``str str esc``
+    inside ``hl[syntax=…]``. It does not apply inside states that this state
+    pushes or gives to capturing groups.
 
     """
 
@@ -561,46 +593,51 @@ def _flatten_rules(
     return rules
 
 
-@dataclasses.dataclass(eq=False)
+def _check_token(state: str, token: str | None) -> None:
+    if not token:
+        return
+    for step in token.split("/"):
+        if not yuio.theme._is_name(step):
+            raise ValueError(
+                f"state {state!r} has an invalid token name {token!r}: "
+                f"{step!r} is not a name"
+            )
+
+
 class _HighlightContext:
-    code: str
-    theme: yuio.theme.Theme
-    syntax: str
-    root_color: yuio.color.Color
-    out: yuio.string.ColorizedString = dataclasses.field(
-        default_factory=yuio.string.ColorizedString
-    )
-    depth: int = 0
-    _colors: dict[tuple[str | None, str | None], yuio.color.Color] = dataclasses.field(
-        default_factory=dict, init=False, repr=False
-    )
+    def __init__(self, code: str, ctx: yuio.string.ReprContext, /):
+        self.code = code
+        self.out = yuio.string.ColorizedString()
+        self.depth = 0
+        self._plain = ctx.get(yuio.theme.COLOR)
+        self._color = ctx.get_color
 
-    def color(self, base: str | None, token: str | None) -> yuio.color.Color:
-        key = (base, token)
-        if (color := self._colors.get(key)) is None:
-            color = self.root_color
-            if base:
-                color = color | self.theme.get_color(f"hl/{base}:{self.syntax}")
-            if token:
-                color = color | self.theme.get_color(f"hl/{token}:{self.syntax}")
-            self._colors[key] = color
-        return color
-
-    def append(self, base: str | None, token: str | None, start: int, end: int):
+    def append(self, names: str | None, start: int, end: int):
         if start < end:
-            self.out.append_color(self.color(base, token))
+            self.out.append_color(self._color(names) if names else self._plain)
             self.out.append_str(self.code[start:end])
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
 class _CompiledState:
     pattern: re.Pattern[str]
-    # Maps a rule's group name in `pattern` to that group's index and to the rule.
-    rules: dict[str, tuple[int, Rule]]
+    # Maps a rule's group name in `pattern` to that group's index, the rule,
+    # and the rule's highlight with each token replaced by the names it reads.
+    rules: dict[str, tuple[int, Rule, TokenHighlight]]
     base_color: str | None
 
 
+def _token_names(token: str | Nested | None, base: str | None) -> str | Nested | None:
+    if isinstance(token, Nested):
+        return token
+    if not token:
+        return None
+    names = token.replace("/", " ")
+    return f"{base} {names}" if base else names
+
+
 def _compile_state(rules: list[Rule], base_color: str | None) -> _CompiledState:
+    base = base_color.replace("/", " ") if base_color else None
     names = [f"_p_{i}_" for i in range(len(rules))]
     patterns = [
         f"(?P<{name}>{_prefix_group_names(rule.pattern, name)})"
@@ -612,11 +649,15 @@ def _compile_state(rules: list[Rule], base_color: str | None) -> _CompiledState:
         for rule in rules:
             re.compile(rule.pattern, re.MULTILINE)
         raise
-    return _CompiledState(
-        pattern,
-        {name: (pattern.groupindex[name], rule) for name, rule in zip(names, rules)},
-        base_color,
-    )
+    compiled: dict[str, tuple[int, Rule, TokenHighlight]] = {}
+    for name, rule in zip(names, rules):
+        highlight = rule.highlight
+        if isinstance(highlight, tuple):
+            highlight = tuple(_token_names(item, base) for item in highlight)
+        else:
+            highlight = _token_names(highlight, base)
+        compiled[name] = (pattern.groupindex[name], rule, highlight)
+    return _CompiledState(pattern, compiled, base)
 
 
 class ReSyntaxHighlighter(SyntaxHighlighter):
@@ -656,8 +697,11 @@ class ReSyntaxHighlighter(SyntaxHighlighter):
             It can also be a tuple of token names and states, one for
             every capturing group in the regular expression.
 
-            Token names will be converted to colors by looking up
-            :color-path:`hl/{token}:{syntax}` in a :class:`~yuio.theme.Theme`.
+            A token name is read as scope names under ``hl[syntax=…]``,
+            each ``/``-separated step nested in the one before: ``"str/esc"``
+            takes the color of the scope ``esc`` inside ``str``. In a state
+            that has a :attr:`~State.base_color`, the token is read under
+            the base's names.
             A state given for a capturing group searches the whole code within
             the group's bounds: lookbehind sees text before the group, ``^`` matches
             only at line starts, and ``$`` matches at the group's end.
@@ -666,7 +710,9 @@ class ReSyntaxHighlighter(SyntaxHighlighter):
         is a list of rules.
     :raises:
         :class:`ValueError` if there's no ``"root"`` state, if a state includes
-        itself, or if a rule refers to a state that doesn't exist.
+        itself, if a rule refers to a state that doesn't exist, or if a token
+        name or a :attr:`~State.base_color` has a ``/``-separated part that
+        is not a lowercase name (a letter, then letters, digits, ``-`` or ``_``).
 
     """
 
@@ -692,10 +738,14 @@ class ReSyntaxHighlighter(SyntaxHighlighter):
         self._states = states
         self._rules: dict[str, list[Rule]] = {}
         for name in states:
+            _check_token(name, states[name].base_color)
             rules = _flatten_rules(states, name, ())
             for rule in rules:
                 highlight = rule.highlight
                 items = highlight if isinstance(highlight, tuple) else (highlight,)
+                for item in items:
+                    if isinstance(item, str):
+                        _check_token(name, item)
                 targets = [item.state for item in items if isinstance(item, Nested)]
                 if rule.push is not None:
                     targets.append(rule.push)
@@ -707,20 +757,17 @@ class ReSyntaxHighlighter(SyntaxHighlighter):
             self._rules[name] = rules
         self._compiled: dict[str, _CompiledState] = {}
 
-    def highlight(
+    def _highlight_code(
         self,
         code: str,
+        ctx: yuio.string.ReprContext,
         /,
         *,
-        theme: yuio.theme.Theme,
         syntax: str,
-        default_color: yuio.color.Color | str | None = None,
     ) -> yuio.string.ColorizedString:
-        ctx = _HighlightContext(
-            code, theme, syntax, self._get_default_color(theme, default_color, syntax)
-        )
-        self._highlight(ctx, 0, len(code))
-        return ctx.out
+        context = _HighlightContext(code, ctx)
+        self._highlight(context, 0, len(code))
+        return context.out
 
     def _compile(self, name: str) -> _CompiledState:
         if (state := self._compiled.get(name)) is None:
@@ -736,11 +783,11 @@ class ReSyntaxHighlighter(SyntaxHighlighter):
             top = self._compile(stack[-1])
             for match in top.pattern.finditer(ctx.code, pos, endpos):
                 start = match.start()
-                ctx.append(top.base_color, None, pos, start)
+                ctx.append(top.base_color, pos, start)
                 assert match.lastgroup
-                first_group, rule = top.rules[match.lastgroup]
+                first_group, rule, highlight = top.rules[match.lastgroup]
                 self._highlight_match(
-                    ctx, match, first_group, rule.highlight, top.base_color, len(stack)
+                    ctx, match, first_group, highlight, top.base_color, len(stack)
                 )
                 pos = match.end()
                 if not rule.pop and rule.push is None:
@@ -761,7 +808,7 @@ class ReSyntaxHighlighter(SyntaxHighlighter):
                 if changed:
                     break
             else:
-                ctx.append(top.base_color, None, pos, endpos)
+                ctx.append(top.base_color, pos, endpos)
                 return
 
     def _highlight_match(
@@ -770,14 +817,14 @@ class ReSyntaxHighlighter(SyntaxHighlighter):
         match: _tx.StrReMatch,
         first_group: int,
         highlight: TokenHighlight,
-        base_color: str | None,
+        base: str | None,
         depth: int,
     ):
         if highlight is None or isinstance(highlight, str):
-            ctx.append(base_color, highlight, match.start(), match.end())
+            ctx.append(highlight or base, match.start(), match.end())
         elif isinstance(highlight, Nested):
             self._highlight_nested(
-                ctx, highlight, match.start(), match.end(), base_color, depth
+                ctx, highlight, match.start(), match.end(), base, depth
             )
         else:
             pos = match.start()
@@ -787,13 +834,13 @@ class ReSyntaxHighlighter(SyntaxHighlighter):
                 start, end = match.span(i + 1)
                 if not group or start == end or start < pos:
                     continue
-                ctx.append(base_color, None, pos, start)
+                ctx.append(base, pos, start)
                 if isinstance(group, str):
-                    ctx.append(base_color, group, start, end)
+                    ctx.append(group, start, end)
                 else:
-                    self._highlight_nested(ctx, group, start, end, base_color, depth)
+                    self._highlight_nested(ctx, group, start, end, base, depth)
                 pos = end
-            ctx.append(base_color, None, pos, match.end())
+            ctx.append(base, pos, match.end())
 
     def _highlight_nested(
         self,
@@ -801,11 +848,11 @@ class ReSyntaxHighlighter(SyntaxHighlighter):
         nested: Nested,
         start: int,
         end: int,
-        base_color: str | None,
+        base: str | None,
         depth: int,
     ):
         if ctx.depth + depth >= _MAX_DEPTH:
-            ctx.append(base_color, None, start, end)
+            ctx.append(base, start, end)
         else:
             ctx.depth += depth
             self._highlight(ctx, start, end, nested.state)
@@ -1011,18 +1058,15 @@ class _PyHighlighter(SyntaxHighlighter):
     def highlight(
         self,
         code: str,
+        ctx: yuio.string.ReprContext,
         /,
         *,
-        theme: yuio.theme.Theme,
         syntax: str,
-        default_color: yuio.color.Color | str | None = None,
     ) -> yuio.string.ColorizedString:
+        # A doctest's expected output is drawn outside `hl`, and each of its
+        # blocks opens `hl` of its own.
         if not code.startswith(">>>"):
-            return _PY_HIGHLIGHTER_INNER.highlight(
-                code, theme=theme, syntax=syntax, default_color=default_color
-            )
-
-        default_color = theme.to_color(default_color)
+            return super().highlight(code, ctx, syntax=syntax)
 
         blocks = []
 
@@ -1050,29 +1094,31 @@ class _PyHighlighter(SyntaxHighlighter):
         if block:
             blocks.append((block, results))
 
-        res = yuio.string.ColorizedString(default_color)
-        indent_a = yuio.string.ColorizedString(
-            default_color | theme.get_color(f"hl/doctest_marker/start:{syntax}"),
-            ">>>",
-        )
-        indent_b = yuio.string.ColorizedString(
-            default_color | theme.get_color(f"hl/doctest_marker/continue:{syntax}"),
-            "...",
-        )
+        res = yuio.string.ColorizedString(ctx.get(yuio.theme.COLOR))
+        marker = ctx.scope("hl", syntax=syntax).scope("doctest_marker")
+        indent_a = yuio.string.ColorizedString(marker.get_color("start"), ">>>")
+        indent_b = yuio.string.ColorizedString(marker.get_color("continue"), "...")
 
         for block, results in blocks:
             code = "".join(block)
             res.append_colorized_str(
-                _PY_HIGHLIGHTER_INNER.highlight(
-                    code,
-                    theme=theme,
-                    syntax=syntax,
-                    default_color=default_color,
-                ).indent(indent_a, indent_b)
+                _PY_HIGHLIGHTER_INNER.highlight(code, ctx, syntax=syntax).indent(
+                    indent_a, indent_b
+                )
             )
             res.append_str("".join(results))
 
         return res
+
+    def _highlight_code(
+        self,
+        code: str,
+        ctx: yuio.string.ReprContext,
+        /,
+        *,
+        syntax: str,
+    ) -> yuio.string.ColorizedString:
+        return _PY_HIGHLIGHTER_INNER._highlight_code(code, ctx, syntax=syntax)
 
 
 register_highlighter(
@@ -1550,18 +1596,15 @@ _YAML_HIGHLIGHTER = ReSyntaxHighlighter(
 
 
 class _YamlHighlighter(SyntaxHighlighter):
-    def highlight(
+    def _highlight_code(
         self,
         code: str,
+        ctx: yuio.string.ReprContext,
         /,
         *,
-        theme: yuio.theme.Theme,
         syntax: str,
-        default_color: yuio.color.Color | str | None = None,
     ) -> yuio.string.ColorizedString:
-        ctx = _HighlightContext(
-            code, theme, syntax, self._get_default_color(theme, default_color, syntax)
-        )
+        context = _HighlightContext(code, ctx)
 
         # Block scalar content is indented deeper than its header, and its first
         # non-blank line sets the indentation for the rest of it.
@@ -1577,22 +1620,22 @@ class _YamlHighlighter(SyntaxHighlighter):
                     if content_indent is None and indent > header_indent:
                         content_indent = indent
                     elif content_indent is None or indent < content_indent:
-                        ctx.append(None, "str", segment_start, pos)
+                        context.append("str", segment_start, pos)
                         segment_start = pos
                         header_indent = content_indent = None
             if header_indent is None and (
                 match := _YAML_BLOCK_HEADER.match(code, pos, end)
             ):
-                _YAML_HIGHLIGHTER._highlight(ctx, segment_start, end)
+                _YAML_HIGHLIGHTER._highlight(context, segment_start, end)
                 segment_start = end
                 header_indent = len(match[1])
             pos = end
 
         if header_indent is None:
-            _YAML_HIGHLIGHTER._highlight(ctx, segment_start, len(code))
+            _YAML_HIGHLIGHTER._highlight(context, segment_start, len(code))
         else:
-            ctx.append(None, "str", segment_start, len(code))
-        return ctx.out
+            context.append("str", segment_start, len(code))
+        return context.out
 
 
 register_highlighter(["yaml", "yml"], _YamlHighlighter())
@@ -1724,25 +1767,6 @@ register_highlighter(
 
 
 class _TbHighlighter(SyntaxHighlighter):
-    class _StackColors:
-        def __init__(
-            self, theme: yuio.theme.Theme, default_color: yuio.color.Color, tag: str
-        ):
-            self.file_color = default_color | theme.get_color(f"tb/frame/{tag}/file")
-            self.file_path_color = default_color | theme.get_color(
-                f"tb/frame/{tag}/file/path"
-            )
-            self.file_line_color = default_color | theme.get_color(
-                f"tb/frame/{tag}/file/line"
-            )
-            self.file_module_color = default_color | theme.get_color(
-                f"tb/frame/{tag}/file/module"
-            )
-            self.code_color = default_color | theme.get_color(f"tb/frame/{tag}/code")
-            self.highlight_color = default_color | theme.get_color(
-                f"tb/frame/{tag}/highlight"
-            )
-
     _TB_RE = re.compile(
         r"^(?P<indent>[ |+]*)(Stack|Traceback|Exception Group Traceback) \(most recent call last\):$"
     )
@@ -1754,25 +1778,15 @@ class _TbHighlighter(SyntaxHighlighter):
     _SITE_PACKAGES = re.compile(r"[/\\]lib[/\\]site-packages[/\\]")
     _LIB_PYTHON = re.compile(r"[/\\]lib(64)?[/\\]python")
 
-    def highlight(
+    def _highlight_code(
         self,
         code: str,
+        ctx: yuio.string.ReprContext,
         /,
         *,
-        theme: yuio.theme.Theme,
         syntax: str,
-        default_color: yuio.color.Color | str | None = None,
     ) -> yuio.string.ColorizedString:
-        default_color = self._get_default_color(theme, default_color, syntax)
-
         py_highlighter, py_highlighter_syntax_name = get_highlighter("py")
-
-        heading_color = default_color | theme.get_color("tb/heading")
-        message_color = default_color | theme.get_color("tb/message")
-
-        stack_normal_colors = self._StackColors(theme, default_color, "usr")
-        stack_lib_colors = self._StackColors(theme, default_color, "lib")
-        stack_colors = stack_normal_colors
 
         res = yuio.string.ColorizedString()
 
@@ -1780,101 +1794,108 @@ class _TbHighlighter(SyntaxHighlighter):
         state = PLAIN_TEXT
         stack_indent = ""
         message_indent = ""
+        origin = "usr"
 
-        for line in code.splitlines(keepends=True):
-            if state is STACK:
-                if line.startswith(stack_indent):
-                    # We're still in the stack.
-                    if match := self._TB_LINE_FILE.match(line):
-                        file, line, loc = match.group("file", "line", "loc")
+        with ctx.scope("traceback"):
+            heading_color = ctx.get_color("heading")
+            message_color = ctx.get_color("message")
 
-                        if self._SITE_PACKAGES.search(file) or self._LIB_PYTHON.search(
-                            file
-                        ):
-                            stack_colors = stack_lib_colors
+            for line in code.splitlines(keepends=True):
+                if state is STACK:
+                    if line.startswith(stack_indent):
+                        # We're still in the stack.
+                        if match := self._TB_LINE_FILE.match(line):
+                            file, line, loc = match.group("file", "line", "loc")
+
+                            origin = (
+                                "lib"
+                                if self._SITE_PACKAGES.search(file)
+                                or self._LIB_PYTHON.search(file)
+                                else "usr"
+                            )
+
+                            res += yuio.color.Color.NONE
+                            res += stack_indent
+                            with ctx.scope("frame", origin=origin):
+                                file_color = ctx.get(yuio.theme.COLOR)
+                                res += file_color
+                                res += "File "
+                                res += ctx.get_color("path")
+                                res += file
+                                res += file_color
+                                res += ", line "
+                                res += ctx.get_color("lineno")
+                                res += line
+                                res += file_color
+
+                                if loc:
+                                    res += ", in "
+                                    res += ctx.get_color("func")
+                                    res += loc
+                                    res += file_color
+
+                            res += "\n"
+                        elif match := self._TB_LINE_HIGHLIGHT.match(line):
+                            res += yuio.color.Color.NONE
+                            res += stack_indent
+                            res += ctx.scope("frame", origin=origin).get_color("error")
+                            res += line[len(stack_indent) :]
                         else:
-                            stack_colors = stack_normal_colors
-
-                        res += yuio.color.Color.NONE
-                        res += stack_indent
-                        res += stack_colors.file_color
-                        res += "File "
-                        res += stack_colors.file_path_color
-                        res += file
-                        res += stack_colors.file_color
-                        res += ", line "
-                        res += stack_colors.file_line_color
-                        res += line
-                        res += stack_colors.file_color
-
-                        if loc:
-                            res += ", in "
-                            res += stack_colors.file_module_color
-                            res += loc
-                            res += stack_colors.file_color
-
-                        res += "\n"
-                    elif match := self._TB_LINE_HIGHLIGHT.match(line):
-                        res += yuio.color.Color.NONE
-                        res += stack_indent
-                        res += stack_colors.highlight_color
-                        res += line[len(stack_indent) :]
+                            res += yuio.color.Color.NONE
+                            res += stack_indent
+                            with ctx.scope("frame", origin=origin):
+                                res += py_highlighter.highlight(
+                                    line[len(stack_indent) :],
+                                    ctx,
+                                    syntax=py_highlighter_syntax_name,
+                                )
+                        continue
                     else:
+                        # Stack has ended, this line is actually a message.
+                        state = MESSAGE
+
+                if state is MESSAGE:
+                    if line and line != "\n" and line.startswith(message_indent):
+                        # We're still in the message.
                         res += yuio.color.Color.NONE
-                        res += stack_indent
-                        res += py_highlighter.highlight(
-                            line[len(stack_indent) :],
-                            theme=theme,
-                            syntax=py_highlighter_syntax_name,
-                            default_color=stack_colors.code_color,
-                        )
-                    continue
-                else:
-                    # Stack has ended, this line is actually a message.
-                    state = MESSAGE
+                        res += message_indent
+                        res += message_color
+                        res += line[len(message_indent) :]
+                        continue
+                    else:
+                        # Message has ended, this line is actually a plain text.
+                        state = PLAIN_TEXT
 
-            if state is MESSAGE:
-                if line and line != "\n" and line.startswith(message_indent):
-                    # We're still in the message.
-                    res += yuio.color.Color.NONE
-                    res += message_indent
-                    res += message_color
-                    res += line[len(message_indent) :]
-                    continue
-                else:
-                    # Message has ended, this line is actually a plain text.
-                    state = PLAIN_TEXT
+                if state is PLAIN_TEXT:
+                    if match := self._TB_RE.match(line):
+                        # Plain text has ended, this is actually a heading.
+                        message_indent = match.group("indent").replace("+", "|")
+                        stack_indent = message_indent + "  "
 
-            if state is PLAIN_TEXT:
-                if match := self._TB_RE.match(line):
-                    # Plain text has ended, this is actually a heading.
-                    message_indent = match.group("indent").replace("+", "|")
-                    stack_indent = message_indent + "  "
+                        res += yuio.color.Color.NONE
+                        res += message_indent
+                        res += heading_color
+                        res += line[len(message_indent) :]
 
-                    res += yuio.color.Color.NONE
-                    res += message_indent
-                    res += heading_color
-                    res += line[len(message_indent) :]
+                        state = STACK
+                        continue
+                    elif match := self._TB_MSG_RE.match(line):
+                        # Plain text has ended, this is an error message (without a traceback).
+                        message_indent = match.group("indent").replace("+", "|")
+                        stack_indent = message_indent + "  "
 
-                    state = STACK
-                    continue
-                elif match := self._TB_MSG_RE.match(line):
-                    # Plain text has ended, this is an error message (without a traceback).
-                    message_indent = match.group("indent").replace("+", "|")
-                    stack_indent = message_indent + "  "
+                        res += yuio.color.Color.NONE
+                        res += message_indent
+                        res += message_color
+                        res += line[len(message_indent) :]
 
-                    res += yuio.color.Color.NONE
-                    res += message_indent
-                    res += message_color
-                    res += line[len(message_indent) :]
-
-                    state = MESSAGE
-                    continue
-                else:
-                    # We're still in plain text.
-                    res += yuio.color.Color.NONE
-                    res += line
-                    continue
+                        state = MESSAGE
+                        continue
+                    else:
+                        # We're still in plain text.
+                        res += yuio.color.Color.NONE
+                        res += line
+                        continue
 
         return res
 

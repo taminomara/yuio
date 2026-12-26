@@ -72,13 +72,31 @@ pane but keep in the captured result, pass ``stdout=None`` (or
 Customizing the pane decoration
 -------------------------------
 
-Each line is prefixed with the ``task/log`` decoration (``"│ "`` in
-unicode themes, ``"| "`` in ascii). Customize via your theme:
-
-.. skip: next
+Messages in the pane render inside the scope ``task pane``: its color lies
+under each line, below the message's own color, and its
+:data:`~yuio.theme.MARKER` starts each line of a message's text (``" │  "``,
+and ``" |  "`` without Unicode). Customize both with rules in your theme;
+the marker draws in the color of the ``marker`` scope inside the pane,
+so it takes a rule of its own:
 
 .. code-block:: python
 
+    import yuio.theme
+
     class MyTheme(yuio.theme.DefaultTheme):
-        msg_decorations_unicode = {"task/log": "▎ "}
-        colors = {"task/log": "blue dim"}
+        rules = {
+            "task > pane": [yuio.theme.MARKER("▎ ", ascii="| "), "blue dim"],
+            "task > pane > marker": "blue dim",
+        }
+
+.. invisible-code-block: python
+
+    import yuio.color
+    import yuio.string
+
+    for is_unicode, marker in [(True, "▎ "), (False, "| ")]:
+        ctx = yuio.string.ReprContext.make_dummy(theme=MyTheme(), is_unicode=is_unicode)
+        with ctx.scope("task", "pane"):
+            assert ctx.get(yuio.theme.MARKER) == marker
+            for color in (ctx.get(yuio.theme.COLOR), ctx.get_color("marker")):
+                assert (color.fore, color.dim) == (yuio.color.Color.FORE_BLUE.fore, True)

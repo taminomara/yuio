@@ -88,7 +88,7 @@ if __name__ == "__main__":
                 ),
                 width=40,
                 indent=yuio.io.ColorizedString(
-                    yuio.io.get_theme().get_color("msg/decoration"),
+                    yuio.io.get_theme().resolve_color("secondary_color"),
                     "> ",
                 ),
             ),

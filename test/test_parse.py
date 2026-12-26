@@ -13,13 +13,18 @@ from fractions import Fraction
 import jsonschema
 import pytest
 
+import yuio.color
 import yuio.complete
 import yuio.desc
 import yuio.json_schema
 import yuio.parse
 import yuio.secret
+import yuio.string
+import yuio.theme
 import yuio.ty
 import yuio.widget
+
+from .conftest import color_at, colored_ctx
 
 import typing
 from typing import TYPE_CHECKING
@@ -4370,3 +4375,87 @@ class TestRecursiveTypeHint:
         alias = _t.TypeAliasType("Bad", list[T])
         with pytest.raises(TypeError, match=r"unsupported type ~T"):
             yuio.parse.from_type_hint(alias)
+
+
+_C = yuio.color.Color
+_N, _MUTED, _NONE = _C.FORE_NORMAL, _C.FORE_NORMAL_DIM, _C.NONE
+_RED, _B = _C.FORE_RED, _C.STYLE_BOLD
+
+
+def _code(color: yuio.color.Color) -> str:
+    return color.as_code(yuio.color.ColorSupport.ANSI_TRUE)
+
+
+def _parse_error(parse):
+    with pytest.raises(yuio.parse.ParsingError) as excinfo:
+        parse()
+    return colored_ctx().str(excinfo.value)
+
+
+class TestDefaultColors:
+    @pytest.mark.parametrize(
+        ("needle", "color"),
+        [
+            ("> ", _MUTED),
+            ('"10', _N),
+            ("xx", _RED | _B),
+            ("~", _RED | _B),
+            ("Can't parse", _NONE),
+        ],
+    )
+    def test_source_echo(self, needle, color):
+        text = _parse_error(lambda: yuio.parse.List(yuio.parse.Int()).parse("10 xx 30"))
+        assert color_at(text, needle) == _code(color)
+
+    @pytest.mark.parametrize(
+        ("needle", "color"), [("$", _N | _B), (".", _MUTED | _B), ("key", _N | _B)]
+    )
+    def test_config_path(self, needle, color):
+        parser = yuio.parse.Dict(yuio.parse.Str(), yuio.parse.Int())
+        text = _parse_error(lambda: parser.parse_config({"key": "x"}))
+        assert color_at(text, needle) == _code(color)
+
+    def test_a_described_key_keeps_the_surrounding_color(self):
+        path = [("x", None), ("foo", "key of element #%(key)r")]
+        text = colored_ctx().str(
+            yuio.string.Format("In `%s`:", yuio.parse._PathRenderer(path))
+        )
+        assert color_at(text, "x,") == _code(_N | _B)
+        assert color_at(text, ", ") == _code(_MUTED | _B)
+        assert color_at(text, "key of") == _code(_B)
+
+
+class _EchoTheme(yuio.theme.Theme):
+    rules = {
+        "echo > marker": yuio.color.Color.FORE_BLUE,
+        "echo > hl[syntax=text]": yuio.color.Color.FORE_GREEN,
+        "echo hl[syntax=text] error": yuio.color.Color.FORE_MAGENTA,
+        "echo > error": yuio.color.Color.FORE_RED,
+        "hl[syntax=repr]": yuio.color.Color.FORE_YELLOW,
+        "hl[syntax=repr] punct": yuio.color.Color.FORE_CYAN,
+    }
+
+
+class TestEchoScopes:
+    def test_the_source_echo_opens_its_parts(self):
+        text = colored_ctx(_EchoTheme()).str(
+            yuio.parse._CodeRenderer("10 xx 30", (3, 5))
+        )
+        assert color_at(text, "> ") == _code(yuio.color.Color.FORE_BLUE)
+        assert color_at(text, "10") == _code(yuio.color.Color.FORE_GREEN)
+        assert color_at(text, "xx") == _code(yuio.color.Color.FORE_MAGENTA)
+        assert color_at(text, "~") == _code(yuio.color.Color.FORE_RED)
+
+    def test_the_command_line_echo_reads_the_same_marker_and_underline(self):
+        echo = yuio.parse._CodeRenderer("prog --x", (5, 8), as_cli=True)
+        text = colored_ctx(_EchoTheme()).str(echo)
+        assert color_at(text, "$ ") == _code(yuio.color.Color.FORE_BLUE)
+        assert color_at(text, "~") == _code(yuio.color.Color.FORE_RED)
+
+    def test_a_config_path_is_highlighted_as_a_repr(self):
+        path = yuio.parse._PathRenderer([("a", None), (1, None)])
+        text = colored_ctx(_EchoTheme()).str(path)
+        assert color_at(text, "$") == _code(yuio.color.Color.FORE_YELLOW)
+        assert color_at(text, ".") == _code(yuio.color.Color.FORE_CYAN)
+        assert color_at(text, "a") == _code(yuio.color.Color.FORE_YELLOW)
+        assert color_at(text, "[") == _code(yuio.color.Color.FORE_CYAN)

@@ -1,21 +1,30 @@
+import io
+
 import pytest
 
 import yuio.io
 import yuio.string
+import yuio.theme
 from yuio.color import Color
 from yuio.string import NO_WRAP_END, NO_WRAP_START
+from yuio.theme import COLOR
+
+from .conftest import make_term
 
 
 @pytest.fixture(autouse=True)
 def setup_repr_hl(theme):
-    theme.set_color("hl/kwd:repr", Color.FORE_RED)
-    theme.set_color("hl/str:repr", Color.FORE_GREEN)
-    theme.set_color("hl/str/esc:repr", Color.FORE_BLUE)
-    theme.set_color("hl/punct:repr", Color.FORE_CYAN)
-    theme.set_color("hl/comment:repr", Color.FORE_MAGENTA)
-    theme.set_color("hl/lit:repr", Color.FORE_YELLOW)
-    theme.set_color("hl/type:repr", Color.FORE_BLACK)
-    theme.set_color("hl/more:repr", Color.FORE_WHITE)
+    for names, color in [
+        ("kwd", Color.FORE_RED),
+        ("str", Color.FORE_GREEN),
+        ("str esc", Color.FORE_BLUE),
+        ("punct", Color.FORE_CYAN),
+        ("comment", Color.FORE_MAGENTA),
+        ("lit", Color.FORE_YELLOW),
+        ("type", Color.FORE_BLACK),
+        ("more", Color.FORE_WHITE),
+    ]:
+        theme.add_rule(f"hl[syntax=repr] {names}", color)
 
 
 def _join_consecutive_strings(l):
@@ -350,6 +359,29 @@ def test_colorize(text, kwargs, expect, ctx):
     assert _join_consecutive_strings(formatted._parts) == _join_consecutive_strings(
         expect
     )
+
+
+def test_a_scope_opened_by_a_field_inside_a_tag_sits_in_the_tags_chain():
+    green, dim = Color.FORE_GREEN, Color.STYLE_DIM
+    rules = {"note z": "dim"}
+    theme = type(
+        "Themed",
+        (yuio.theme.Theme,),
+        {"rules": rules, "colors": {"note": green, "dim": dim}},
+    )()
+    term = make_term(io.StringIO(), io.StringIO())
+    ctx = yuio.string.ReprContext(term=term, theme=theme, width=80)
+
+    class Child:
+        def __colorized_str__(self, ctx):
+            with ctx.scope("z"):
+                return yuio.string.ColorizedString(ctx.get(COLOR), "z")
+
+    child = Child()
+    assert list(yuio.string.colorize(t"<c note>{child}</c>", ctx=ctx)) == [
+        green | dim,
+        "z",
+    ]
 
 
 def test_format_template_with_args_raises_eagerly():

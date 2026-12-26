@@ -494,6 +494,7 @@ import yuio.complete
 import yuio.desc
 import yuio.json_schema
 import yuio.string
+import yuio.theme
 import yuio.widget
 from yuio.json_schema import JsonValue
 from yuio.secret import SecretString, SecretValue
@@ -6079,8 +6080,9 @@ class _PathRenderer:
     def __colorized_str__(
         self, ctx: yuio.string.ReprContext
     ) -> yuio.string.ColorizedString:
-        code_color = ctx.theme.get_color("msg/text:code/repr hl:repr")
-        punct_color = ctx.theme.get_color("msg/text:code/repr hl/punct:repr")
+        code = ctx.scope("hl", syntax="repr")
+        code_color = code.get(yuio.theme.COLOR)
+        punct_color = code.get_color("punct")
 
         msg = yuio.string.ColorizedString(code_color)
         msg.start_no_wrap()
@@ -6210,51 +6212,39 @@ class _CodeRenderer:
                         break
                 left = new_l[::-1]
 
-        if self._as_cli:
-            punct_color = ctx.theme.get_color(
-                "msg/text:code/sh-usage hl/punct:sh-usage"
-            )
-        else:
-            punct_color = ctx.theme.get_color("msg/text:code/text hl/punct:text")
-
         res = yuio.string.ColorizedString()
         res.start_no_wrap()
 
-        if self._as_cli:
-            res.append_color(punct_color)
-            res.append_str("$ ")
-            res.append_colorized_str(
-                ctx.str(
-                    yuio.string.Hl(
-                        left.replace("%", "%%") + "%s" + right.replace("%", "%%"),  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type] # pyrefly: ignore[bad-argument-type]
-                        yuio.string.WithBaseColor(
-                            center, base_color="hl/error:sh-usage"
-                        ),
-                        syntax="sh-usage",
+        with ctx.scope("echo"):
+            res.append_color(ctx.get_color("marker"))
+            if self._as_cli:
+                res.append_str("$ ")
+                res.append_colorized_str(
+                    ctx.str(
+                        yuio.string.Hl(
+                            left.replace("%", "%%") + "%s" + right.replace("%", "%%"),  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type] # pyrefly: ignore[bad-argument-type]
+                            yuio.string.WithBaseColor(center, base_color="error"),
+                            syntax="sh-usage",
+                        )
                     )
                 )
-            )
-        else:
-            text_color = ctx.theme.get_color("msg/text:code/text")
-            res.append_color(punct_color)
-            res.append_str("> ")
-            res.append_color(text_color)
-            res.append_str(left)
-            res.append_color(text_color | ctx.theme.get_color("hl/error:text"))
-            res.append_str(center)
-            res.append_color(text_color)
-            res.append_str(right)
-        res.append_color(yuio.color.Color.NONE)
-        res.append_str("\n")
-        if self._as_cli:
-            text_color = ctx.theme.get_color("msg/text:code/sh-usage")
-            res.append_color(text_color | ctx.theme.get_color("hl/error:sh-usage"))
-        else:
-            text_color = ctx.theme.get_color("msg/text:code/text")
-            res.append_color(text_color | ctx.theme.get_color("hl/error:text"))
-        res.append_str("  ")
-        res.append_str(" " * yuio.string.line_width(left))
-        res.append_str("~" * yuio.string.line_width(center))
+            else:
+                text = ctx.scope("hl", syntax="text")
+                text_color = text.get(yuio.theme.COLOR)
+                error_color = text.get_color("error")
+                res.append_str("> ")
+                res.append_color(text_color)
+                res.append_str(left)
+                res.append_color(error_color)
+                res.append_str(center)
+                res.append_color(text_color)
+                res.append_str(right)
+            res.append_color(yuio.color.Color.NONE)
+            res.append_str("\n")
+            res.append_color(ctx.get_color("error"))
+            res.append_str("  ")
+            res.append_str(" " * yuio.string.line_width(left))
+            res.append_str("~" * yuio.string.line_width(center))
 
         res.end_no_wrap()
 

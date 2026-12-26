@@ -10,6 +10,8 @@
 
 .. autofunction:: dedent
 
+.. autofunction:: line_width
+
 .. autofunction:: find_docs
 
 .. autofunction:: commonprefix
@@ -31,6 +33,7 @@ from __future__ import annotations
 import io as _io
 import re as _re
 import textwrap as _textwrap
+import unicodedata as _unicodedata
 import weakref
 
 from typing import TYPE_CHECKING
@@ -46,6 +49,7 @@ __all__ = [
     "commonprefix",
     "dedent",
     "find_docs",
+    "line_width",
     "merge_dicts",
     "merge_dicts_opt",
     "to_dash_case",
@@ -132,6 +136,59 @@ def dedent(msg: str, /):
 
     first, *rest = msg.splitlines(keepends=True)
     return (first.rstrip() + "\n" + _textwrap.dedent("".join(rest))).strip() + "\n"
+
+
+def line_width(s: str, /) -> int:
+    """
+    Calculates string width when the string is displayed
+    in a terminal.
+
+    This function makes effort to detect wide characters
+    such as emojis. It does not, however, work correctly
+    with extended grapheme clusters, and so it may fail
+    for emojis with modifiers, or other complex characters.
+
+    Example where it fails is ``👩🏽‍💻``. It consists
+    of four code points:
+
+    - Unicode Character `WOMAN` (``U+1F469``, ``👩``),
+    - Unicode Character `EMOJI MODIFIER FITZPATRICK TYPE-4` (``U+1F3FD``),
+    - Unicode Character `ZERO WIDTH JOINER` (``U+200D``),
+    - Unicode Character `PERSONAL COMPUTER` (``U+1F4BB``, ``💻``).
+
+    Since :func:`line_width` can't understand that these code points
+    are combined into a single emoji, it treats them separately,
+    resulting in answer `6` (`2` for every code point except `ZERO WIDTH JOINER`)::
+
+        >>> line_width("\U0001f469\U0001f3fd\U0000200d\U0001f4bb")
+        6
+
+    In all fairness, detecting how much space such an emoji will take
+    is not so straight forward, as that will depend on unicode capabilities
+    of a specific terminal. Since a lot of terminals will not handle such emojis
+    correctly, I've decided to go with this simplistic implementation.
+
+    """
+
+    # Note: it may be better to bundle `wcwidth` and use it instead of the code below.
+    # However, there is an issue that `wcwidth`'s results are not additive.
+    # In the above example, `wcswidth('👩🏽‍💻')` will see that it is two-spaces wide,
+    # while `sum(wcwidth(c) for c in '👩🏽‍💻')` will report that it is four-spaces wide.
+    # To render it properly, the widget will have to be aware of extended grapheme
+    # clusters, and generally this will be a lot of headache. Since most terminals
+    # won't handle these edge cases correctly, I don't want to bother.
+
+    if s.isascii():
+        # Fast path. Note that our renderer replaces unprintable characters
+        # with spaces, so ascii strings always have width equal to their length.
+        return len(s)
+    else:
+        # Long path. It kinda works, but not always, but most of the times...
+        return sum(
+            (_unicodedata.east_asian_width(c) in "WF") + 1
+            for c in s
+            if _unicodedata.category(c)[0] not in "MC"
+        )
 
 
 _COMMENT_RE = _re.compile(r"^\s*#:(.*)\r?\n?$")

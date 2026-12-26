@@ -1,6 +1,7 @@
 import pytest
 
 import yuio.string
+import yuio.theme
 from yuio.color import Color
 from yuio.desc import (
     Choice,
@@ -14,6 +15,8 @@ from yuio.desc import (
     Tuple,
 )
 from yuio.string import NO_WRAP_END, NO_WRAP_START
+
+from .conftest import terminal_kinds
 
 _PLAIN_CASES = [
     (Metavar("<int>", discardable=True), "<int>", True),
@@ -182,13 +185,15 @@ def test_of_returns_a_node_as_is():
     assert Desc.of(node) is node
 
 
+METAVAR, PUNCT, VALUE = Color.FORE_RED, Color.FORE_CYAN, Color.FORE_BLUE
+
+
 @pytest.fixture
 def ctx() -> yuio.string.ReprContext:
-    ctx = yuio.string.ReprContext.make_dummy()
-    ctx.theme.set_color("hl/metavar:sh-usage", Color.FORE_RED)
-    ctx.theme.set_color("hl/punct:sh-usage", Color.FORE_CYAN)
-    ctx.theme.set_color("hl/value:sh-usage", Color.FORE_BLUE)
-    return ctx
+    theme = yuio.theme.Theme()
+    for leaf, color in [("metavar", METAVAR), ("punct", PUNCT), ("value", VALUE)]:
+        theme.add_rule(f"hl[syntax=sh-usage] {leaf}", color)
+    return yuio.string.ReprContext.make_dummy(theme=theme)
 
 
 def _texts(rendered: yuio.string.ColorizedString) -> str:
@@ -203,14 +208,14 @@ def test_colorized_text_equals_plain(node: Desc, ctx: yuio.string.ReprContext):
 def test_metavar_is_one_nowrap_token_in_metavar_color(ctx: yuio.string.ReprContext):
     parts = list(ctx.str(Metavar("<int>")))
     assert parts.index(NO_WRAP_START) < parts.index("<int>") < parts.index(NO_WRAP_END)
-    assert parts[parts.index("<int>") - 1] == ctx.get_color("hl/metavar:sh-usage")
+    assert parts[parts.index("<int>") - 1] == METAVAR
 
 
 def test_text_is_one_nowrap_token_in_value_color(ctx: yuio.string.ReprContext):
     parts = list(ctx.str(Text("a region")))
     assert parts == [
         NO_WRAP_START,
-        ctx.get_color("hl/value:sh-usage"),
+        VALUE,
         "a region",
         NO_WRAP_END,
     ]
@@ -220,16 +225,14 @@ def test_choice_values_are_nowrap_and_punctuation_is_punct_colored(
     ctx: yuio.string.ReprContext,
 ):
     parts = list(ctx.str(Choice(("us-east", "eu-west"))))
-    punct_color = ctx.get_color("hl/punct:sh-usage")
-    value_color = ctx.get_color("hl/value:sh-usage")
     for punct in "{|}":
-        assert parts[parts.index(punct) - 1] == punct_color
+        assert parts[parts.index(punct) - 1] == PUNCT
     assert parts.count(NO_WRAP_START) == 2
     for value in ("us-east", "eu-west"):
         i = parts.index(value)
         assert parts[i - 2 : i + 2] == [
             NO_WRAP_START,
-            value_color,
+            VALUE,
             value,
             NO_WRAP_END,
         ]
@@ -241,24 +244,62 @@ def test_a_wrapped_choice_breaks_only_at_bars(ctx: yuio.string.ReprContext):
 
 
 def test_delimiters_are_colored_as_values(ctx: yuio.string.ReprContext):
-    value_color = ctx.get_color("hl/value:sh-usage")
-    punct_color = ctx.get_color("hl/punct:sh-usage")
     parts = list(ctx.str(Tuple((Metavar("<a>"), Metavar("<b>")), ":")))
-    assert punct_color not in parts
-    assert parts[parts.index(":") - 1] == value_color
+    assert PUNCT not in parts
+    assert parts[parts.index(":") - 1] == VALUE
     parts = list(ctx.str(List(Metavar("<a>"), ",")))
-    assert parts[parts.index("[") - 1] == punct_color
-    assert parts[parts.index(",") - 1] == value_color
-    assert parts[parts.index("...]") - 1] == punct_color
+    assert parts[parts.index("[") - 1] == PUNCT
+    assert parts[parts.index(",") - 1] == VALUE
+    assert parts[parts.index("...]") - 1] == PUNCT
 
 
 def test_optional_brackets_and_ellipsis_are_punctuation(ctx: yuio.string.ReprContext):
-    punct_color = ctx.get_color("hl/punct:sh-usage")
     parts = list(ctx.str(Optional(Metavar("<int>"))))
-    assert parts[parts.index("[") - 1] == punct_color
-    assert parts[parts.index("]") - 1] == punct_color
+    assert parts[parts.index("[") - 1] == PUNCT
+    assert parts[parts.index("]") - 1] == PUNCT
     parts = list(ctx.str(Ellipsis()))
-    assert parts == [punct_color, "…"]
+    assert parts == [PUNCT, "…"]
+
+
+def test_a_node_reads_its_colors_under_the_usage_scope():
+    theme = yuio.theme.Theme()
+    theme.add_rule("hl[syntax=sh-usage] metavar", METAVAR)
+    theme.add_rule("q hl[syntax=sh-usage] metavar", Color.FORE_GREEN)
+    theme.add_rule("q", Color.STYLE_BOLD)
+    theme.add_rule("hl punct", PUNCT)
+    theme.add_rule("hl value", VALUE)
+    # Matches only an item drawn inside `hl`.
+    theme.add_rule("hl hl value", Color.FORE_GREEN)
+    ctx = yuio.string.ReprContext.make_dummy(theme=theme)
+    assert list(ctx.str(Metavar("<x>"))) == [NO_WRAP_START, METAVAR, "<x>", NO_WRAP_END]
+    with ctx.scope("q"):
+        parts = list(ctx.str(Metavar("<x>")))
+    assert parts == [
+        NO_WRAP_START,
+        Color.STYLE_BOLD | Color.FORE_GREEN,
+        "<x>",
+        NO_WRAP_END,
+    ]
+    parts = list(ctx.str(Choice(("a", "b"))))
+    assert parts[parts.index("a") - 2 : parts.index("a")] == [NO_WRAP_START, VALUE]
+
+
+@pytest.mark.parametrize("kind", list(terminal_kinds()))
+def test_the_default_theme_colors_a_node_over_its_base(kind):
+    support, palette = terminal_kinds()[kind]
+
+    class Theme(yuio.theme.DefaultTheme):
+        colors = {"primary_color": "blue"}
+
+    ctx = yuio.string.ReprContext.make_dummy(
+        theme=Theme(), color_support=support, palette=palette
+    )
+    color = ctx.theme.resolve_color
+    base = color("primary_color")  # what the command line lays under a node
+    parts = list(ctx.str(Choice((Metavar("<int>"), "a"))).with_base_color(base))
+    assert parts[parts.index("{") - 1] == base | color("secondary_color")
+    assert parts[parts.index("<int>") - 1] == base | color("bold")
+    assert parts[parts.index("a") - 1] == base | color("normal")
 
 
 REGIONS = tuple(f"region-{i:02}" for i in range(10))
@@ -348,9 +389,10 @@ def test_truncate_shortens_a_first_value_too_wide_to_keep_whole(
     assert len(truncated) <= 50
 
 
-def test_ellipsis_renders_the_overflow_decoration():
-    ascii_ctx = yuio.string.ReprContext.make_dummy(is_unicode=False)
-    ascii_ctx.theme.set_msg_decoration_ascii("overflow", "~")
+def test_ellipsis_renders_the_overflow_slot():
+    theme = yuio.theme.Theme()
+    theme.add_rule("*", yuio.theme.OVERFLOW("…", ascii="~"))
+    ascii_ctx = yuio.string.ReprContext.make_dummy(theme=theme, is_unicode=False)
     assert str(ascii_ctx.str(Ellipsis())) == "~"
     assert str(ascii_ctx.str(Choice(("a", Ellipsis())))) == "{a|~}"
     assert str(Ellipsis()) == "…"
@@ -359,6 +401,33 @@ def test_ellipsis_renders_the_overflow_decoration():
 def test_width_measures_the_rendered_form(ctx: yuio.string.ReprContext):
     assert Metavar("<int>").width(ctx) == 5
     assert Choice(("日本語", "b")).width(ctx) == 10
+
+
+def test_width_is_measured_once_for_a_scope_and_its_settings():
+    measured = []
+
+    class Marked(Desc):
+        __slots__ = ()
+
+        def __colorized_str__(self, ctx):
+            measured.append(self)
+            return yuio.string.ColorizedString(ctx.get(yuio.theme.MARKER))
+
+        def truncate(self, ctx, width, /):
+            return self
+
+    theme = yuio.theme.Theme()
+    theme.add_rule("a", yuio.theme.MARKER("*"))
+    theme.add_rule("b", yuio.theme.MARKER("***"))
+    node = Marked()
+    term = yuio.string.ReprContext.make_dummy().term
+    first = yuio.string.ReprContext(term=term, theme=theme)
+    second = yuio.string.ReprContext(term=term, theme=theme)
+    with first.scope("a"), second.scope("a"):
+        assert [node.width(first), node.width(second)] == [1, 1]
+    assert len(measured) == 1
+    with first.scope("b"):
+        assert node.width(first) == 3
 
 
 def test_truncate_measures_display_width(ctx: yuio.string.ReprContext):

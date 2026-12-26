@@ -61,19 +61,34 @@ draw/write calls below instead. Constructed by `Widget.run()` and passed into
   `.canvas_height` — full terminal dimensions.
 - `set_pos(x, y, /)`, `move_pos(dx, dy, /)`, `new_line()`, `set_final_pos(x, y, /)`
   (where the real cursor lands after render; `Input` uses this).
-- `set_color_path(path, /)` (theme lookup), `set_color(color, /)`, `reset_color()`.
-- `write(text, /, *, max_width=None)` — single line; all whitespace/newlines in
-  `text` collapse to spaces. `text` is `yuio.string.AnyString`.
-- `write_text(lines, /, *, max_width=None)` — multiple lines (each via `write`),
+- `scope(*scopes, **attrs)` — a `yuio.theme.Scope` inside the open one: open it
+  with `with`, or read slots on it without opening it, as in
+  `rc.scope("kbd", key="enter").get(yuio.theme.KEY_LABEL)`. Each of `scopes` is
+  directly inside the one before: a name, a tuple `(name, attributes)`, or a
+  `Color` to lay over the scope's color. `attrs` go to the last scope, when all are
+  names. One argument is one scope: `rc.scope("a b")` raises `ValueError`. A scope
+  opens and reads where it was made, so make it in the `with` that opens it, and
+  open nested scopes as one: `with rc.scope("help-menu", "action"):` or
+  `with rc.scope(("task", {"status": "done"}), "bar"):`, not two scopes in one
+  `with`.
+- `write(text, /, *, color=None, max_width=None)` — single line; all
+  whitespace/newlines in `text` collapse to spaces. `text` is
+  `yuio.string.AnyString`. `color` names a leaf under the open scope, or is a
+  `Color` laid over its color; with `None`, text draws in the open scope's color.
+  A colorized string keeps its colors over it.
+- `write_text(lines, /, *, color=None, max_width=None)` — multiple lines (each via `write`),
   advancing one line and resetting `x` between entries; pass pre-wrapped lines
   (`ColorizedString.wrap(rc.width)`), not raw multi-line strings.
-- `get_msg_decoration(name, /) -> str` — theme decoration lookup.
+- `get(slot, /)` — what theme rules give a slot on the open scope:
+  `get(yuio.theme.MARKER)` is the text this terminal shows, and
+  `get(yuio.theme.COLOR)` the scope's color.
 - `make_repr_context(*, multiline=None, highlighted=None, max_depth=None, width=None) -> yuio.string.ReprContext`
   — needed to colorize `Colorable` text inside `draw`/`layout` (`width` defaults
   to the current frame width).
 - `frame(x, y, /, *, width=None, height=None)` — context manager; positions a
-  nested drawing region with its own reset cursor/color, restored on exit. This
-  is how you place/clip a nested widget without hand-computing offsets:
+  nested drawing region and resets the cursor, restoring it on exit; text inside
+  draws in the open scope's color. This is how you place/clip a nested widget
+  without hand-computing offsets:
 
 ```python
 class MyWidget(Widget):
@@ -86,8 +101,7 @@ class MyWidget(Widget):
         return min_h + 1, max_h + 1  # +1 for our own heading line
 
     def draw(self, rc: RenderContext):
-        rc.set_color_path("bold")
-        rc.write("Small heading")
+        rc.write("Small heading", color="bold")
         with rc.frame(4, 1, width=min(rc.width - 4, 15)):
             self._nested.draw(rc)
 ```
@@ -201,39 +215,51 @@ only the last widget added with `receive_events=True` receives events.
 ## Built-in widgets
 
 - `Empty()` — zero-size `Widget[Never]`.
-- `Line(text: yuio.string.Colorable, /)` — one line, `Widget[Never]`; `.text`
-  get/set property.
-- `Text(text: yuio.string.Colorable, /)` — wraps `text` across multiple lines,
-  `Widget[Never]`; `.text` get/set.
-- `Input(*, text="", pos=None, placeholder="", decoration_path="menu/input/decoration", allow_multiline=False, allow_special_characters=False)`
+- `Line(text: yuio.string.Colorable, /, *, marker=False)` — one line,
+  `Widget[Never]`; `.text` get/set property. With `marker=True`, the open scope's
+  `yuio.theme.MARKER` goes before the text, in the color of a `marker` scope inside
+  it.
+- `Text(text: yuio.string.Colorable, /, *, marker=False)` — wraps `text` across
+  multiple lines, `Widget[Never]`; `.text` get/set; `marker` as on `Line`, and
+  wrapped lines are indented by the marker's width.
+- `InScope(inner: Widget[T], /, *scopes, **attrs)` — `Widget[T]`; draws `inner`
+  inside the scope `rc.scope(*scopes, **attrs)` gives, as in
+  `InScope(Text(error, marker=True), "msg", tag="error")`. Draws no marker itself.
+- `Input(*, text="", pos=None, placeholder="", allow_multiline=False, allow_special_characters=False)`
   — `Widget[str]`, all args keyword-only. `.text`, `.pos` (code-point offset)
   get/set; `.err_region: tuple[int, int] | None` get/set to highlight an error
   span. `Enter` accepts (returns `Result(text)`) unless `allow_multiline=True`,
   in which case `Enter` inserts a newline and `Alt+Enter`/`Ctrl+D` accept.
-- `SecretInput(*, text="", pos=None, placeholder="", decoration_path="menu/input/decoration")`
+  Draws inside the `input` scope; the `yuio.theme.MARKER` set there goes
+  before the text.
+- `SecretInput(*, text="", pos=None, placeholder="")`
   — `Input` subclass; renders every character as `*`, forces
   `allow_multiline=False`/`allow_special_characters=False`.
 - `Option(value, display_text, *, display_text_prefix="", display_text_suffix="", comment=None, color_tag=None, selected=False)`
   — `@dataclass(slots=True)` (mutable, not frozen). **`value` is first,
   `display_text` second.** `Multiselect` mutates `.selected` in place as the
   user toggles items; pass `selected=True` up front to pre-select an option.
-- `Grid(options: list[Option[T]], /, *, active_item_decoration_path=..., selected_item_decoration_path="", deselected_item_decoration_path="", default_index=0, min_rows=5)`
+- `Grid(options: list[Option[T]], /, *, checkable=False, default_index=0, min_rows=5)`
   — `Widget[Never]` navigation-only picker (arrows/Tab/PageUp/PageDown/Home/End
   move `.index`; no `Enter`/select binding of its own). Backs `Choice`,
   `Multiselect`, `InputWithCompletion`; use directly only when composing a
   custom picker. `.get_option() -> Option[T] | None`, `.set_options(options, /,
-  default_index=0)`, `.get_options()`, `.has_options()`.
-- `Choice(options: list[Option[T]], /, *, mapper=..., filter=None, default_index=0, search_bar_decoration_path=..., active_item_decoration_path=...)`
+  default_index=0)`, `.get_options()`, `.has_options()`. Draws inside `grid`;
+  each option opens `option[active][selected][kind]` (`kind` from
+  `Option.color_tag`). The `yuio.theme.MARKER` of `option[active=yes]` marks
+  the cursor; with `checkable=True`, the `yuio.theme.CHECK_MARK` of
+  `option[selected=yes]` / `option[selected=no]` goes before each option.
+- `Choice(options: list[Option[T]], /, *, mapper=..., filter=None, default_index=0)`
   — `Widget[T]`, single-select. `mapper` extracts filter text from an `Option`
   (default: `display_text` or `str(value)`); ignored if `filter` is given.
-  `/` opens a type-to-filter search bar. `Enter`, `Alt+Enter`, `Ctrl+D`, and
-  (outside search) `Space` all immediately select and return
-  `Result(option.value)`.
-- `Multiselect(options: list[Option[T]], /, *, mapper=..., filter=None, search_bar_decoration_path=..., active_item_decoration_path=..., selected_item_decoration_path=..., deselected_item_decoration_path=...)`
+  `/` opens a type-to-filter search bar, an `Input` inside the `search` scope.
+  `Enter`, `Alt+Enter`, `Ctrl+D`, and (outside search) `Space` all immediately
+  select and return `Result(option.value)`.
+- `Multiselect(options: list[Option[T]], /, *, mapper=..., filter=None)`
   — `Widget[list[T]]`. **`Enter`/`Space` toggle the highlighted option's
   `.selected`; only `Alt+Enter` or `Ctrl+D` accepts** and returns
   `Result([o.value for o in options if o.selected])`.
-- `InputWithCompletion(completer: yuio.complete.Completer, /, *, placeholder="", decoration_path="menu/input/decoration", active_item_decoration_path=...)`
+- `InputWithCompletion(completer: yuio.complete.Completer, /, *, placeholder="")`
   — `Widget[str]`; `Tab` triggers `completer.complete(text, pos)` and shows a
   `Grid` of matches when there's more than one. Unlike `Input`, `.text` and
   `.pos` here are **read-only** properties forwarding to the internal `Input`

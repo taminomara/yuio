@@ -15,7 +15,7 @@ printed.
 
 Re-exported into `yuio.io`: `Format`, `Repr`, `TypeRepr`, `JoinStr`,
 `JoinRepr`, `And`, `Or`, `Plural`, `Ordinal`, `Stack`, `Link`, `Indent`,
-`Wrap`, `WithBaseColor`, `Hr`, `Md`, `Rst`, `Hl`, `ColorizedString`.
+`Wrap`, `WithBaseColor`, `InScope`, `Hr`, `Md`, `Rst`, `Hl`, `ColorizedString`.
 
 **Not** re-exported into `yuio.io` — import from `yuio.string` directly:
 `Printable`, `Colorable`, `ToColorable`, `colorize`, `strip_color_tags`,
@@ -67,12 +67,16 @@ A `Colorable`'s render methods need a `ReprContext(*, term, theme,
 multiline=None, highlighted=None, max_depth=None, width=None)` — it carries
 the terminal/theme, tracks recursion (`max_depth`, default `5`), and exposes
 `.str(value, ...)`/`.repr(value, ...)` to render arbitrary values and
-`.get_color(path)`/`.to_color(...)` for theme lookups. Get one from the
+`.scope(*scopes, **attrs)`/`.get(slot)`/`.get_color(names)` to open scopes
+and read the theme under them (theming.md, widgets.md). Get one from the
 channel you're rendering for via `channel.make_repr_context()` (e.g.
 `yuio.io.stderr.make_repr_context()`), or build a standalone one with
-a dummy (non-real) terminal via `ReprContext.make_dummy(is_unicode=True)`
-(handy in scripts/tests that only need `yuio.string`). `colorize(template, /,
-*args, ctx, default_color=Color.NONE) -> ColorizedString` parses `<c ...>`
+a dummy (non-real) terminal via `ReprContext.make_dummy(*, theme=None,
+is_unicode=True, color_support=ColorSupport.NONE, palette=None)` (handy in
+scripts/tests that only need `yuio.string`; `theme` is adapted with
+`theme.for_term(term, palette)`, and without it the context reads an empty
+theme). `colorize(template, /,
+*args, ctx, default_color=None) -> ColorizedString` parses `<c ...>`
 tags and backtick code spans in `template` (optionally `%`-formatting it with
 `args`) — this is what `yuio.io.info`/`error`/etc. call under the hood.
 
@@ -92,16 +96,17 @@ themselves:
 | `Format` | `Format(msg, /, *args)` | `%`-formats `msg` (or a template-string), parsing color tags |
 | `Repr` | `Repr(value, /, *, multiline=None, highlighted=None)` | `ctx.repr(value)` |
 | `TypeRepr` | `TypeRepr(ty, /, *, highlighted=None)` | highlighted `annotationlib.type_repr(ty)`; a `str`/`ColorizedString` passed as `ty` is used verbatim |
-| `JoinStr` | `JoinStr(collection, /, *, sep=", ", sep_two=None, sep_last=None, fallback="", color="code", limit=0, limit_msg=None)` | joins via `ctx.str`; classmethods `.and_(...)` / `.or_(...)` |
-| `JoinRepr` | same params as `JoinStr` | joins via `ctx.repr` |
-| `And` / `Or` | `And(collection, /, *, fallback="", color="code", limit=0)` | `= JoinStr.and_` / `= JoinStr.or_` — callables, not classes |
+| `JoinStr` | `JoinStr(collection, /, *, sep=", ", sep_two=None, sep_last=None, fallback="", color="code", limit=0, limit_msg=None)` | joins via `ctx.str`; classmethods `.and_(...)` / `.or_(...)`. `color` names open as scopes around each element (theme rules can restyle them by context); a `Color` is laid over the open scope's color; `None` adds nothing |
+| `JoinRepr` | same params as `JoinStr` | joins via `ctx.repr`; `color` as for `JoinStr` |
+| `And` / `Or` | `And(collection, /, *, fallback="", color="code", limit=0)` | `= JoinStr.and_` / `= JoinStr.or_` — callables, not classes; `color` as for `JoinStr` |
 | `Plural` | `Plural(n, /, one="", other=None, *, key=None, **forms)` | `other` defaults to `one + "s"`; picks a form via `key(n)` (default: `"one"` if `n==1` else `"other"`) then `.format(n=n)` |
 | `Ordinal` | `Ordinal(n, /)` | `Plural` preset for `1st`/`2nd`/`3rd`/`4th` — a function, not a class |
 | `Stack` | `Stack(*args: Colorable)` | newline-joins colorables |
 | `Link` | `Link(msg, /, *, url)`, classmethod `Link.from_path(msg, /, *, path)` | OSC-8 hyperlink; falls back to `msg [url]` text when the terminal lacks color support or under CI |
 | `Indent` | `Indent(msg, /, *, indent="  ", continuation_indent=None)` | prepends `indent`/`continuation_indent` to lines |
 | `Wrap` | `Wrap(msg, /, *, width=None, preserve_spaces=False, preserve_newlines=True, break_long_words=True, break_long_nowrap_words=False, overflow=False, indent="", continuation_indent=None)` | word-wraps `msg` |
-| `WithBaseColor` | `WithBaseColor(msg, /, *, base_color)` | applies `base_color` underneath `msg`'s own colors (`base_color \| color`) |
+| `WithBaseColor` | `WithBaseColor(msg, /, *, base_color)` | applies `base_color` underneath `msg`'s own colors (`base_color \| color`): names open as scopes around `msg` (theme rules can restyle them by context); a `Color` is laid over the open scope's color; `None` adds nothing |
+| `InScope` | `InScope(msg, /, *scopes, **attrs)` | renders `msg` inside the scope `ctx.scope(*scopes, **attrs)` gives (widgets.md), so theme rules for that scope apply; draws no `MARKER` |
 | `Hr` | `Hr(msg="", /, *, weight=1, overflow=True, width=None, **kwargs)` | horizontal ruler; `weight=0` prints no rule (just centered `msg`) |
 | `Md` / `Rst` | `Md(md, /, *, width=None, dedent=True, allow_headings=True)` (`Rst(rst, ...)`) | renders Markdown/RST |
 | `Hl` | `Hl(code, /, *args, syntax, dedent=True)` | syntax-highlights `code` (`syntax` is a required keyword) |
@@ -136,7 +141,7 @@ a raw (unparsed) string without needing a `ReprContext` at all.
 
 - Print-time behavior of these types (`info`/`raw`, `<c …>` tag syntax,
   `%`/t-string flags), and `md`/`rst`/`hl` — io-output.md.
-- `Color`/`ColorValue` and the color paths `ReprContext.get_color` looks up —
-  theming.md.
+- `Color`/`ColorValue`, and the scopes and rules `ReprContext.get_color`
+  reads — theming.md.
 - The type-hint→parser pipeline and module orientation — the SKILL.md
   Foundations section.

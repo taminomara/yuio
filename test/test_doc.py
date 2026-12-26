@@ -5,6 +5,8 @@ import yuio.md
 import yuio.rst
 import yuio.string
 import yuio.term
+import yuio.theme
+from yuio.color import Color
 
 
 def serialize_formatter_output(
@@ -662,6 +664,278 @@ class TestFormatterIntegration:
         result = formatter.format(node)
         file_regression.check(
             serialize_formatter_output(node, result), encoding="utf-8"
+        )
+
+
+def _runs(lines):
+    # (text, color) for each run of one color; a run never spans two lines.
+    runs = []
+    for line in lines:
+        color, first = Color.NONE, len(runs)
+        for part in line:
+            if isinstance(part, Color):
+                color = part
+            elif isinstance(part, str) and part:
+                if len(runs) > first and runs[-1][1] == color:
+                    runs[-1] = (runs[-1][0] + part, color)
+                else:
+                    runs.append((part, color))
+    return runs
+
+
+class _Blocks(yuio.theme.Theme):
+    colors = {
+        "red": Color.FORE_RED,
+        "green": Color.FORE_GREEN,
+        "blue": Color.FORE_BLUE,
+        "yellow": Color.FORE_YELLOW,
+        "magenta": Color.FORE_MAGENTA,
+        "cyan": Color.FORE_CYAN,
+        "bold": Color.STYLE_BOLD,
+    }
+    rules = {
+        "doc > paragraph": "red",
+        "heading": "green",
+        "heading[level=2]": yuio.theme.MARKER("## "),
+        "heading > marker": "blue",
+        "list > item": yuio.theme.MARKER("- "),
+        "item > marker": "yellow",
+        "item > paragraph": "magenta",
+        "quote": ["bold", yuio.theme.MARKER("| ")],
+        "quote > marker": "cyan",
+        "break": ["cyan", yuio.theme.BREAK("~~~")],
+        "break > marker": "red",
+        "codeblock": ["blue", yuio.theme.MARKER(": ")],
+        "codeblock > marker": "yellow",
+        "admonition[kind=tip] > title": "magenta",
+        "admonition[kind=tip] > body": yuio.theme.MARKER("! "),
+        "body > marker": "red",
+        "footnote > marker": "green",
+    }
+
+
+def _format(node, **kwargs):
+    ctx = yuio.string.ReprContext.make_dummy(theme=_Blocks())
+    return yuio.doc.Formatter(ctx, **kwargs).format(node)
+
+
+_BLOCKS = (
+    "## Title\n\ntext\n\n- item\n\n> quoted\n\n---\n\n"
+    "```text\ncode\n```\n\n```{tip}\nhint\n```\n"
+)
+
+
+class TestFormatterScopes:
+    @pytest.mark.parametrize(
+        "run",
+        [
+            ("## ", Color.FORE_BLUE),
+            ("Title", Color.FORE_GREEN),
+            ("text", Color.FORE_RED),
+            ("- ", Color.FORE_YELLOW),
+            ("item", Color.FORE_MAGENTA),
+            ("| ", Color.FORE_CYAN | Color.STYLE_BOLD),
+            ("quoted", Color.STYLE_BOLD),
+            ("~~~", Color.FORE_CYAN),
+            (": ", Color.FORE_YELLOW),
+            ("code", Color.FORE_BLUE),
+            ("Tip", Color.FORE_MAGENTA),
+            ("! ", Color.FORE_RED),
+        ],
+    )
+    def test_blocks_open_their_scopes(self, run):
+        assert run in _runs(_format(yuio.md.parse(_BLOCKS)))
+
+    def test_headings_off_render_as_paragraphs(self):
+        lines = _format(yuio.md.parse("## Title"), allow_headings=False)
+        assert _runs(lines) == [("Title", Color.FORE_RED)]
+
+    def test_a_list_item_outside_a_list_has_its_marker(self):
+        item = yuio.doc.ListItem(items=[yuio.doc.Paragraph(items=["x"])], number=None)
+        assert _runs(_format(item)) == [
+            ("- ", Color.FORE_YELLOW),
+            ("x", Color.FORE_MAGENTA),
+        ]
+
+    def test_a_heading_with_no_marker_rule_has_no_marker(self):
+        lines = _format(yuio.doc.Heading(items=["Deep"], level=7))
+        assert _runs(lines) == [("Deep", Color.FORE_GREEN)]
+
+    def test_both_footnote_markers_take_the_marker_color(self):
+        text = yuio.doc.Paragraph(items=["a"])
+        node = yuio.doc.FootnoteContainer(
+            items=[
+                yuio.doc.Footnote(marker="1", items=[text]),
+                yuio.doc.Footnote(marker="[long]", items=[text]),
+            ]
+        )
+        runs = _runs(_format(node))
+        assert ("1   ", Color.FORE_GREEN) in runs
+        assert ("[long]", Color.FORE_GREEN) in runs
+
+    def test_a_document_renders_inside_the_open_scope(self):
+        class _Outer(yuio.theme.Theme):
+            colors = {"red": Color.FORE_RED}
+            rules = {"outer doc paragraph": "red"}
+
+        ctx = yuio.string.ReprContext.make_dummy(theme=_Outer())
+        with ctx.scope("outer"):
+            node = ctx._scope
+            lines = yuio.doc.Formatter(ctx).format(yuio.doc.Paragraph(items=["text"]))
+            assert ctx._scope is node
+        assert _runs(lines) == [("text", Color.FORE_RED)]
+
+    def test_emphasis_in_a_block_keeps_the_block_color_under_a_tint(self):
+        class _Note(yuio.theme.Theme):
+            colors = {"green": Color.FORE_GREEN}
+            rules = {"admonition[kind=note] > body": "green"}
+
+        ctx = yuio.string.ReprContext.make_dummy(theme=_Note())
+        with ctx.scope(Color.FORE_RED):
+            node = yuio.md.parse("```{note}\n*x*\n```")
+            lines = yuio.doc.Formatter(ctx).format(node)
+        assert ("x", Color.FORE_GREEN) in _runs(lines)
+
+
+_ROLES_RST = (
+    ":flag:`--x` :foo:`y` :menuselection:`A --> B` :literal:`l`\n\n"
+    ":flag:`--d`\n   Defined.\n"
+)
+
+
+@pytest.mark.parametrize(
+    "run",
+    [
+        ("--x", Color.FORE_CYAN),
+        ("y", Color.STYLE_BOLD),
+        ("A → B", Color.FORE_CYAN),
+        ("l", Color.STYLE_ITALIC),
+        ("--d", Color.FORE_CYAN | Color.STYLE_BOLD),
+    ],
+)
+def test_the_default_theme_colors_each_role(run):
+    ctx = yuio.string.ReprContext.make_dummy(
+        theme=yuio.theme.DefaultTheme(), color_support=yuio.term.ColorSupport.ANSI_TRUE
+    )
+    assert run in _runs(yuio.doc.Formatter(ctx).format(yuio.rst.parse(_ROLES_RST)))
+
+
+class _Roles(yuio.theme.Theme):
+    colors = {
+        "red": Color.FORE_RED,
+        "green": Color.FORE_GREEN,
+        "blue": Color.FORE_BLUE,
+        "yellow": Color.FORE_YELLOW,
+        "magenta": Color.FORE_MAGENTA,
+        "cyan": Color.FORE_CYAN,
+        "underline": Color.STYLE_UNDERLINE,
+        "code": Color.STYLE_BOLD,
+    }
+    rules = {
+        "role[name=flag]": "red",
+        "role[name=foo]": "yellow",
+        "role[name=guilabel] > accelerator": "underline",
+        "role[name=samp] > variable": "green",
+        "role[name=menuselection]": yuio.theme.SEPARATOR(" > ", ascii=" / "),
+        "role[name=menuselection] > sep": "yellow",
+        "link": "magenta",
+        "paragraph em": "cyan",
+        "em role": "blue",
+    }
+
+
+def _render_rst(theme, rst, **kwargs):
+    ctx = yuio.string.ReprContext.make_dummy(theme=theme, **kwargs)
+    return yuio.doc.Formatter(ctx).format(yuio.rst.parse(rst))
+
+
+class TestInlineScopes:
+    @pytest.mark.parametrize(
+        ("rst", "run"),
+        [
+            pytest.param(":flag:`--x`", ("--x", Color.FORE_RED), id="known-role"),
+            pytest.param(
+                ":bar:`y`", ("y", Color.STYLE_BOLD), id="unknown-role-is-code"
+            ),
+            pytest.param(
+                ":foo:`y`",
+                ("y", Color.FORE_YELLOW | Color.STYLE_BOLD),
+                id="unknown-role-with-a-rule",
+            ),
+            pytest.param(
+                ":a+b:`y`", ("y", Color.STYLE_BOLD), id="role-name-no-selector-tests"
+            ),
+            pytest.param(
+                ":guilabel:`&File`", ("F", Color.STYLE_UNDERLINE), id="accelerator"
+            ),
+            pytest.param(":samp:`a{b}`", ("{b}", Color.FORE_GREEN), id="variable"),
+            pytest.param(
+                ":menuselection:`A --> B`", (" > ", Color.FORE_YELLOW), id="separator"
+            ),
+            pytest.param(
+                "`link <https://x.y>`_",
+                ("link [https://x.y]", Color.FORE_MAGENTA),
+                id="link",
+            ),
+            pytest.param("*e*", ("e", Color.FORE_CYAN), id="emphasis"),
+        ],
+    )
+    def test_inline_regions_open_their_scopes(self, rst, run):
+        assert run in _runs(_render_rst(_Roles(), rst))
+
+    def test_a_region_nested_in_emphasis_sees_the_em_scope(self):
+        ctx = yuio.string.ReprContext.make_dummy(theme=_Roles())
+        lines = yuio.doc.Formatter(ctx).format(yuio.md.parse("*a `x` b*"))
+        assert ("x", Color.FORE_BLUE) in _runs(lines)
+
+    def test_an_unknown_role_is_code_over_its_surroundings(self):
+        class _Around(yuio.theme.Theme):
+            colors = {"blue": Color.FORE_BLUE, "code": Color.STYLE_BOLD}
+            rules = {"paragraph": "blue"}
+
+        runs = _runs(_render_rst(_Around(), ":bar:`y`"))
+        assert ("y", Color.FORE_BLUE | Color.STYLE_BOLD) in runs
+
+    def test_a_rule_for_code_in_a_role_restyles_unknown_roles_only(self):
+        class _Unknown(yuio.theme.Theme):
+            colors = {"red": Color.FORE_RED, "green": Color.FORE_GREEN}
+            rules = {"role code": "green", "role[name=flag]": "red"}
+
+        runs = _runs(_render_rst(_Unknown(), ":bar:`y` :flag:`--x`"))
+        assert ("y", Color.FORE_GREEN) in runs
+        assert ("--x", Color.FORE_RED) in runs
+
+    def test_the_menu_separator_has_an_ascii_form(self):
+        lines = _render_rst(_Roles(), ":menuselection:`A --> B`", is_unicode=False)
+        assert str(lines[0]) == "A / B"
+
+    def test_a_region_color_that_is_not_names_raises(self):
+        ctx = yuio.string.ReprContext.make_dummy()
+        doc = yuio.doc.Document(
+            items=[
+                yuio.doc.Paragraph(
+                    items=[yuio.doc.HighlightedRegion("x", color="role/flag")]
+                )
+            ]
+        )
+        with pytest.raises(ValueError):
+            yuio.doc.Formatter(ctx).format(doc)
+
+    def test_region_reprs(self):
+        assert (
+            repr(yuio.doc.HighlightedRegion("x", color="em"))
+            == "HighlightedRegion(content=['x'], color='em')"
+        )
+        assert (
+            repr(yuio.doc.HighlightedRegion("x", role="cli:flag"))
+            == "HighlightedRegion(content=['x'], color='', role='cli:flag')"
+        )
+        assert yuio.doc._process_role("x", "py:class") == yuio.doc.NoWrapRegion(
+            yuio.doc.HighlightedRegion("x", color="code", role="py:class")
+        )
+        assert (
+            repr(yuio.doc.DecorationRegion(yuio.theme.SEPARATOR))
+            == "DecorationRegion(content=[], slot=<TextSlot SEPARATOR>)"
         )
 
 

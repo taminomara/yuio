@@ -11,5 +11,5 @@ Style: *em*, **strong**, ***strong, with stars***, *broken `em`.
     ', '
     HighlightedRegion(content=['*strong, with stars*'], color='strong')
     ', *broken '
-    NoWrapRegion(content=[HighlightedRegion(content=['em'], color='role/literal')])
+    NoWrapRegion(content=[HighlightedRegion(content=['em'], color='', role='literal')])
     '.'))

@@ -7,7 +7,7 @@ Text [1]_ with footnote.
 (Document
   (Paragraph
     'Text '
-    NoWrapRegion(content=[HighlightedRegion(content=['[1]'], color='role/footnote')])
+    NoWrapRegion(content=[HighlightedRegion(content=['[1]'], color='', role='footnote')])
     ' with footnote.')
   (FootnoteContainer
     (Footnote '1'

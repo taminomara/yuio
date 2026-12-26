@@ -7,4 +7,4 @@
 
 (Document
   (Paragraph
-    LinkRegion(content=['link ', HighlightedRegion(content=['foo '], color='em'), HighlightedRegion(content=['bar'], color='em strong'), HighlightedRegion(content=[' '], color='em'), HighlightedRegion(content=[NoWrapRegion(content=[HighlightedRegion(content=['#'], color='role/code')])], color='em')], url='/uri')))
+    LinkRegion(content=['link ', HighlightedRegion(content=['foo '], color='em'), HighlightedRegion(content=['bar'], color='em strong'), HighlightedRegion(content=[' '], color='em'), HighlightedRegion(content=[NoWrapRegion(content=[HighlightedRegion(content=['#'], color='', role='code')])], color='em')], url='/uri')))

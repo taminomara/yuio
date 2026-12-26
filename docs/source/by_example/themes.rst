@@ -51,7 +51,7 @@ The easiest way to customize default theme is to change main colors:
 
 .. literalinclude:: /../../examples/docs/themes_accent_colors.py
     :language: python
-    :lines: 6-11
+    :lines: 6-12
 
 .. vhs-inline::
     :width: 480
@@ -89,13 +89,53 @@ for use as color tag:
     Sleep 6s
 
 
-More color changes
-~~~~~~~~~~~~~~~~~~
+Restyle one place
+~~~~~~~~~~~~~~~~~
 
-All other colors can be configured in the same way. See documentation
-for :class:`Theme.colors <yuio.theme.Theme.colors>` to learn about structure
-of Yuio's color namespaces, and see all available color paths in
-:ref:`color paths reference <all-color-paths>`.
+Everything Yuio draws opens *scopes*, such as ``msg[tag=warning]`` around
+a warning or ``heading[level=1]`` around a first-level heading.
+:attr:`Theme.rules <yuio.theme.Theme.rules>` match them with selectors
+and give them colors:
+
+.. code-block:: python
+
+    class Theme(yuio.theme.DefaultTheme):
+        rules = {
+            "msg[tag=warning]": "magenta",
+            "heading[level=1]": "underline",
+            "admonition[kind=note] > title": "magenta",
+        }
+
+A selector lists scopes from the outermost to the one it styles: a space
+means "anywhere inside", ``>`` means "directly inside", and ``[name=value]``
+tests an attribute. When several rules match a scope, the one with more names
+and tests ranks higher; between rules with as many, the later one does,
+and a class's rules come after its bases'. The colors of all matching rules
+stack, the higher over the lower, on top of the color of the enclosing scope.
+
+The first two rules use selectors of :class:`~yuio.theme.DefaultTheme`'s own
+rules, and come later, so they rank higher: warnings turn from yellow
+to magenta, and a first-level heading keeps its bold accent color and gains
+an underline. The third rule has more conditions than the default
+``admonition title``, so it recolors the titles of notes only.
+
+See every scope Yuio opens, and its attributes, in
+:ref:`built-in scopes reference <builtin-scopes>`.
+
+.. invisible-code-block: python
+
+    import yuio.color
+    import yuio.string
+
+    ctx = yuio.string.ReprContext.make_dummy(theme=Theme())
+    with ctx.scope("msg", tag="warning"):
+        assert ctx.get(yuio.theme.COLOR) == yuio.color.Color.FORE_MAGENTA
+    with ctx.scope("heading", level=1):
+        assert ctx.get(yuio.theme.COLOR) == (
+            yuio.color.Color.STYLE_BOLD
+            | yuio.color.Color.FORE_MAGENTA
+            | yuio.color.Color.STYLE_UNDERLINE
+        )
 
 
 Set colors dynamically
@@ -125,12 +165,18 @@ terminal reports, or :data:`None` if it reported none. Return the copy that
 Configure decorations
 ---------------------
 
-Message decorations
-~~~~~~~~~~~~~~~~~~~
+Decorations, such as the marker before a message or the frames of a spinner,
+are values of *slots*. A rule sets a slot to a value made by calling the slot,
+alone or in a list with a color; ``ascii=`` gives the form a terminal without
+Unicode shows. See every slot Yuio reads, and the scope it is read in,
+in :ref:`built-in slots reference <builtin-slots>`.
+
+Message markers
+~~~~~~~~~~~~~~~
 
 .. literalinclude:: /../../examples/docs/themes_message_decorations.py
     :language: python
-    :lines: 5-13
+    :lines: 5-9
 
 .. vhs-inline::
     :width: 480
@@ -148,7 +194,7 @@ Progress bars and spinners
 
 .. literalinclude:: /../../examples/docs/themes_progress_bars.py
     :language: python
-    :lines: 6-17
+    :lines: 6-19
 
 .. vhs-inline::
     :width: 480
@@ -160,9 +206,3 @@ Progress bars and spinners
     Enter
     Wait
     Sleep 1s
-
-
-More decorations
-~~~~~~~~~~~~~~~~
-
-See all available decorations in :ref:`decorations reference <all-decorations>`.

@@ -1201,7 +1201,7 @@ class _InlineParser:
                     text = f"[{text}]"
                     res.append(
                         yuio.doc.NoWrapRegion(
-                            yuio.doc.HighlightedRegion(text, color="role/footnote")
+                            yuio.doc.HighlightedRegion(text, role="footnote")
                         )
                     )
                 case kind:

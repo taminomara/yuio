@@ -1,42 +1,49 @@
-from docutils.nodes import Element
-from sphinx.addnodes import desc_addname
 from sphinx.application import Sphinx
-from sphinx.domains.std import GenericObject
-from sphinx.environment import BuildEnvironment
-from sphinx.roles import EmphasizedLiteral
 
 
-class PathRole(GenericObject):
-    def parse_node(self, env: BuildEnvironment, sig: str, signode: Element) -> str:  # type: ignore
-        sig = sig.strip()
-        if not (sig.startswith("`") and sig.endswith("`")):
-            signode += desc_addname(sig, sig)
-            return sig
-        sig = sig[1:-1]
-        nodes, msgs = EmphasizedLiteral()(
-            "samp",
-            sig,
-            sig,
-            self.lineno,
-            self.state.inliner,
-        )
-        signode += desc_addname(
-            "",
-            "",
-            *nodes[0].children,
-            role=self.name.lower(),
-            classes=["color-path-hl"],
-        )
-        signode += msgs
-        return sig
+def _split_parameters(params: str) -> list[str]:
+    # Splits at commas outside brackets and string literals.
+    parts: list[str] = []
+    depth, quote, start, i = 0, "", 0, 0
+    while i < len(params):
+        c = params[i]
+        if quote:
+            if c == "\\":
+                i += 1
+            elif c == quote:
+                quote = ""
+        elif c in "\"'":
+            quote = c
+        elif c in "([{":
+            depth += 1
+        elif c in ")]}":
+            depth -= 1
+        elif c == "," and not depth:
+            parts.append(params[start:i].strip())
+            start = i + 1
+        i += 1
+    parts.append(params[start:].strip())
+    return [part for part in parts if part]
+
+
+def _hide_private_parameters(
+    app, what, name, obj, options, signature, return_annotation
+):
+    if not signature:
+        return None
+    params = _split_parameters(signature[1:-1])
+    public = [param for param in params if not param.lstrip("*").startswith("_")]
+    if len(public) == len(params):
+        return None
+    if public and public[0] == "/":
+        public.pop(0)
+    if public and public[-1] == "*":
+        public.pop()
+    return f"({', '.join(public)})" if public else "", return_annotation
 
 
 def setup(app: Sphinx):
-    app.add_object_type("color-path", "color-path", "%s")
-    app.add_directive_to_domain("std", "color-path", PathRole, override=True)
-
-    app.add_object_type("decoration-path", "decoration-path", "%s")
-    app.add_directive_to_domain("std", "decoration-path", PathRole, override=True)
+    app.connect("autodoc-process-signature", _hide_private_parameters)
 
     return {
         "version": "1.0.0",

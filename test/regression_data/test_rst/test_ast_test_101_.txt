@@ -5,7 +5,7 @@ Code block: ``code``, ``code `backticks```,
 (Document
   (Paragraph
     'Code block: '
-    NoWrapRegion(content=[HighlightedRegion(content=['code'], color='role/code')])
+    NoWrapRegion(content=[HighlightedRegion(content=['code'], color='', role='code')])
     ', '
-    NoWrapRegion(content=[HighlightedRegion(content=['code `backticks`'], color='role/code')])
+    NoWrapRegion(content=[HighlightedRegion(content=['code `backticks`'], color='', role='code')])
     ','))

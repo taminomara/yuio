@@ -6,4 +6,4 @@ baz`
 
 (Document
   (Paragraph
-    NoWrapRegion(content=[HighlightedRegion(content=['foo   bar \nbaz'], color='role/code')])))
+    NoWrapRegion(content=[HighlightedRegion(content=['foo   bar \nbaz'], color='', role='code')])))

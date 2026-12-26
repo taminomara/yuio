@@ -1,20 +1,20 @@
 {
   "colors": {
-    "term/black": "#000000",
-    "term/bright_black": "#000000",
-    "term/red": "#ff5555",
-    "term/bright_red": "#ff5555",
-    "term/green": "#55ff55",
-    "term/bright_green": "#55ff55",
-    "term/yellow": "#ffff55",
-    "term/bright_yellow": "#ffff55",
-    "term/blue": "#5555ff",
-    "term/bright_blue": "#5555ff",
-    "term/magenta": "#ff55ff",
-    "term/bright_magenta": "#ff55ff",
-    "term/cyan": "#55ffff",
-    "term/bright_cyan": "#55ffff",
-    "term/white": "#bbbbbb",
-    "term/bright_white": "#bbbbbb"
+    "term_black": "#000000",
+    "term_bright_black": "#000000",
+    "term_red": "#ff5555",
+    "term_bright_red": "#ff5555",
+    "term_green": "#55ff55",
+    "term_bright_green": "#55ff55",
+    "term_yellow": "#ffff55",
+    "term_bright_yellow": "#ffff55",
+    "term_blue": "#5555ff",
+    "term_bright_blue": "#5555ff",
+    "term_magenta": "#ff55ff",
+    "term_bright_magenta": "#ff55ff",
+    "term_cyan": "#55ffff",
+    "term_bright_cyan": "#55ffff",
+    "term_white": "#bbbbbb",
+    "term_bright_white": "#bbbbbb"
   }
 }
