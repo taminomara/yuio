@@ -28,6 +28,9 @@ a widget.
 
 .. autofunction:: bind
 
+.. autoclass:: Binding
+   :members:
+
 .. autoclass:: Key
    :members:
 
@@ -153,6 +156,7 @@ import contextlib
 import dataclasses
 import enum
 import functools
+import io
 import math
 import re
 import string
@@ -176,6 +180,7 @@ from yuio.theme import Theme as _Theme
 from yuio.util import _UNPRINTABLE_RE, _UNPRINTABLE_RE_WITHOUT_NL, _UNPRINTABLE_TRANS
 
 import typing
+import yuio._typing_ext as _tx
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -188,6 +193,7 @@ __all__ = [
     "ActionKey",
     "ActionKeys",
     "Apply",
+    "Binding",
     "Choice",
     "Empty",
     "Grid",
@@ -392,10 +398,12 @@ class Key(enum.Enum):
 
     """
 
+    @_t.override
     def __str__(self) -> str:
         return self.name.replace("_", " ").title()
 
 
+@_t.final
 @dataclass(frozen=True, slots=True)
 class KeyboardEvent:
     """
@@ -480,6 +488,7 @@ class KeyboardEvent:
 
 
 @_t.final
+@_tx.internal_init
 class RenderContext(yuio.theme._StyleContext):
     """
     A canvas onto which widgets render themselves.
@@ -498,7 +507,7 @@ class RenderContext(yuio.theme._StyleContext):
 
     """
 
-    # For tests.
+    # Size of the canvas, if it isn't the size of the terminal.
     _override_wh: tuple[int, int] | None = None
 
     def __init__(self, term: _Term, theme: _Theme, /):
@@ -602,6 +611,61 @@ class RenderContext(yuio.theme._StyleContext):
 
         return self._theme
 
+    @staticmethod
+    def make_dummy(
+        *,
+        width: int = 80,
+        height: int = 24,
+        ostream: _t.TextIO | None = None,
+        theme: _Theme | None = None,
+        is_unicode: bool = True,
+        color_support: yuio.term.ColorSupport = yuio.term.ColorSupport.NONE,
+    ) -> RenderContext:
+        """
+        Make a context that is ready to draw on, without a terminal. Use it to test
+        widgets::
+
+            >>> out = io.StringIO()
+            >>> rc = RenderContext.make_dummy(width=10, height=3, ostream=out)
+            >>> widget = Text("Hello, world!")
+            >>> widget.layout(rc)
+            (2, 2)
+            >>> widget.draw(rc)
+            >>> rc.render()
+            >>> out.getvalue()
+            'Hello,\\nworld!\\n\\n'
+
+        :param width:
+            width of the canvas.
+        :param height:
+            height of the canvas.
+        :param ostream:
+            :meth:`~RenderContext.render` prints the canvas here, line by line and
+            without spaces at the ends of lines. Colored spaces are left out only
+            if they reach the right edge. By default, the output is not shown
+            anywhere.
+        :param theme:
+            theme to adapt for the terminal with
+            :meth:`~yuio.theme.Theme.for_term`. By default, a new empty
+            :class:`~yuio.theme.Theme` is used as is.
+        :param is_unicode:
+            whether the terminal supports unicode characters.
+        :param color_support:
+            terminal's capability for coloring output.
+
+        """
+
+        term = _Term(
+            io.StringIO() if ostream is None else ostream,
+            color_support=color_support,
+            is_unicode=is_unicode,
+        )
+        theme = _Theme() if theme is None else theme.for_term(term, None)
+        rc = RenderContext(term, theme)
+        rc._override_wh = (width, height)
+        rc.prepare()
+        return rc
+
     @property
     def spinner_state(self) -> int:
         """
@@ -613,6 +677,7 @@ class RenderContext(yuio.theme._StyleContext):
         return self._spinner_state
 
     @property
+    @_t.override
     def cache_key(self) -> _t.Hashable:
         """
         A key that differs when the open scopes, the width, the height
@@ -634,7 +699,7 @@ class RenderContext(yuio.theme._StyleContext):
         *,
         width: int | None = None,
         height: int | None = None,
-    ):
+    ) -> _t.Iterator[None]:
         """
         Override drawing frame.
 
@@ -648,16 +713,9 @@ class RenderContext(yuio.theme._StyleContext):
         When frame is dropped, it is restored.
         Therefore, drawing widgets in a frame will not affect current drawing state.
 
-        ..
-            >>> term = _InteractiveTerm(sys.stdout, sys.stdin)
-            >>> theme = _Theme()
-            >>> rc = RenderContext(term, theme)
-            >>> rc._override_wh = (20, 5)
-
         Example::
 
-            >>> rc = RenderContext(term, theme)  # doctest: +SKIP
-            >>> rc.prepare()
+            >>> rc = RenderContext.make_dummy(width=20, height=5, ostream=sys.stdout)
 
             >>> # By default, our frame is located at (0, 0)...
             >>> rc.write("+")
@@ -873,16 +931,9 @@ class RenderContext(yuio.theme._StyleContext):
         will be treated as single spaces. If you need to print multiline text,
         use :meth:`yuio.string.ColorizedString.wrap` and :meth:`~RenderContext.write_text`.
 
-        ..
-            >>> term = _InteractiveTerm(sys.stdout, sys.stdin)
-            >>> theme = _Theme()
-            >>> rc = RenderContext(term, theme)
-            >>> rc._override_wh = (20, 5)
-
         Example::
 
-            >>> rc = RenderContext(term, theme)  # doctest: +SKIP
-            >>> rc.prepare()
+            >>> rc = RenderContext.make_dummy(width=20, height=5, ostream=sys.stdout)
 
             >>> rc.write("Hello, world!")
             >>> rc.new_line()
@@ -1040,16 +1091,9 @@ class RenderContext(yuio.theme._StyleContext):
         After each line, the cursor is moved one line down,
         and back to its original horizontal position.
 
-        ..
-            >>> term = _InteractiveTerm(sys.stdout, sys.stdin)
-            >>> theme = _Theme()
-            >>> rc = RenderContext(term, theme)
-            >>> rc._override_wh = (20, 5)
-
         Example::
 
-            >>> rc = RenderContext(term, theme)  # doctest: +SKIP
-            >>> rc.prepare()
+            >>> rc = RenderContext.make_dummy(width=20, height=5, ostream=sys.stdout)
 
             >>> # Cursor is at (0, 0).
             >>> rc.write("+ > ")
@@ -1352,13 +1396,15 @@ class RenderContext(yuio.theme._StyleContext):
                 self._out.append(ch)
             self._out.append("\n")
 
-        self._term.ostream.writelines(
-            # Trim trailing spaces for doctests.
-            re.sub(r" +$", "\n", line, flags=re.MULTILINE)
-            for line in "".join(self._out).splitlines()
-        )
+        # Lines of a canvas are padded with spaces.
+        rendered = re.sub(r" +$", "", "".join(self._out), flags=re.MULTILINE)
+        if prev_printed_color != self._none_color:
+            rendered = f"{rendered[:-1]}{self._none_color}\n"
+        self._term.ostream.write(rendered)
+        self._out.clear()
 
 
+@_t.final
 @dataclass(frozen=True, slots=True)
 class Result(_t.Generic[T_co]):
     """
@@ -1377,6 +1423,7 @@ class Result(_t.Generic[T_co]):
     """
 
 
+@_tx.open
 class Widget(abc.ABC, _t.Generic[T_co]):
     """
     Base class for all interactive console elements.
@@ -1413,11 +1460,13 @@ class Widget(abc.ABC, _t.Generic[T_co]):
 
     """
 
-    __bindings: typing.ClassVar[dict[KeyboardEvent, _t.Callable[[_t.Any], _t.Any]]]
-    __callbacks: typing.ClassVar[list[object]]
+    _yuio_internal__bindings: typing.ClassVar[
+        dict[KeyboardEvent, _t.Callable[[_t.Any], _t.Any]]
+    ]
+    _yuio_internal__callbacks: typing.ClassVar[list[object]]
 
-    __in_help_menu: bool = False
-    __bell: bool = False
+    _yuio_internal__in_help_menu: bool = False
+    _yuio_internal__bell: bool = False
 
     _cur_event: KeyboardEvent | None = None
     """
@@ -1426,11 +1475,11 @@ class Widget(abc.ABC, _t.Generic[T_co]):
 
     """
 
-    def __init_subclass__(cls, **kwargs):
+    def __init_subclass__(cls, **kwargs: _t.Any):
         super().__init_subclass__(**kwargs)
 
-        cls.__bindings = {}
-        cls.__callbacks = []
+        cls._yuio_internal__bindings = {}
+        cls._yuio_internal__callbacks = []
 
         event_handler_names = []
         for base in reversed(cls.__mro__):
@@ -1444,9 +1493,11 @@ class Widget(abc.ABC, _t.Generic[T_co]):
         for name in event_handler_names:
             cb = getattr(cls, name, None)
             if cb is not None and hasattr(cb, "__yuio_keybindings__"):
-                bindings: list[_Binding] = cb.__yuio_keybindings__
-                cls.__bindings.update((binding.event, cb) for binding in bindings)
-                cls.__callbacks.append(cb)
+                bindings: list[Binding] = cb.__yuio_keybindings__
+                cls._yuio_internal__bindings.update(
+                    (binding.event, cb) for binding in bindings
+                )
+                cls._yuio_internal__callbacks.append(cb)
 
     def event(self, e: KeyboardEvent, /) -> Result[T_co] | None:
         """
@@ -1459,7 +1510,7 @@ class Widget(abc.ABC, _t.Generic[T_co]):
         """
 
         self._cur_event = e
-        if handler := self.__bindings.get(e):
+        if handler := self._yuio_internal__bindings.get(e):
             return handler(self)
         else:
             return self.default_event_handler(e)
@@ -1517,16 +1568,16 @@ class Widget(abc.ABC, _t.Generic[T_co]):
             try:
                 with rc.scope("widget"):
                     while True:
-                        rc.prepare(alternative_buffer=self.__in_help_menu)
+                        rc.prepare(alternative_buffer=self._yuio_internal__in_help_menu)
 
                         height = rc.height
-                        if self.__in_help_menu:
-                            min_h, max_h = self.__help_menu_layout(rc)
+                        if self._yuio_internal__in_help_menu:
+                            min_h, max_h = self._yuio_internal__help_menu_layout(rc)
                             inline_help_height = 0
                         else:
                             with rc.frame(0, 0):
-                                inline_help_height, _ = self.__help_menu_layout_inline(
-                                    rc
+                                inline_help_height, _ = (
+                                    self._yuio_internal__help_menu_layout_inline(rc)
                                 )
                             if height > inline_help_height:
                                 height -= inline_help_height
@@ -1534,18 +1585,18 @@ class Widget(abc.ABC, _t.Generic[T_co]):
                                 min_h, max_h = self.layout(rc)
                             max_h = max(min_h, min(max_h, height))
                         rc.set_final_pos(0, max_h + inline_help_height)
-                        if self.__in_help_menu:
-                            self.__help_menu_draw(rc)
+                        if self._yuio_internal__in_help_menu:
+                            self._yuio_internal__help_menu_draw(rc)
                         else:
                             with rc.frame(0, 0, height=max_h):
                                 self.draw(rc)
                             if max_h < rc.height:
                                 with rc.frame(0, max_h, height=rc.height - max_h):
-                                    self.__help_menu_draw_inline(rc)
+                                    self._yuio_internal__help_menu_draw_inline(rc)
 
-                        if self.__bell:
+                        if self._yuio_internal__bell:
                             rc.bell()
-                            self.__bell = False
+                            self._yuio_internal__bell = False
                         rc.render()
 
                         try:
@@ -1557,19 +1608,27 @@ class Widget(abc.ABC, _t.Generic[T_co]):
                             raise KeyboardInterrupt()
                         elif event == KeyboardEvent("l", ctrl=True):
                             rc.clear_screen()
-                        elif event == KeyboardEvent(Key.F1) and not self.__in_help_menu:
-                            self.__in_help_menu = True
-                            self.__help_menu_line = 0
-                            self.__last_help_data = None
-                        elif self.__in_help_menu:
-                            self.__help_menu_event(event)
+                        elif (
+                            event == KeyboardEvent(Key.F1)
+                            and not self._yuio_internal__in_help_menu
+                        ):
+                            self._yuio_internal__in_help_menu = True
+                            self._yuio_internal__help_menu_line = 0
+                            self._yuio_internal__last_help_data = None
+                        elif self._yuio_internal__in_help_menu:
+                            self._yuio_internal__help_menu_event(event)
                         elif result := self.event(event):
                             return result.value
             finally:
                 rc.finalize()
 
     def _bell(self):
-        self.__bell = True
+        """
+        Ring the terminal bell when the widget is drawn next.
+
+        """
+
+        self._yuio_internal__bell = True
 
     @property
     def help_data(self) -> WidgetHelp:
@@ -1580,15 +1639,15 @@ class Widget(abc.ABC, _t.Generic[T_co]):
 
         """
 
-        return self.__help_columns
+        return self._yuio_internal__help_columns
 
     @functools.cached_property
-    def __help_columns(self) -> WidgetHelp:
+    def _yuio_internal__help_columns(self) -> WidgetHelp:
         inline_help: list[Action] = []
         groups: dict[str, list[Action]] = {}
 
-        for cb in self.__callbacks:
-            bindings: list[_Binding] = getattr(cb, "__yuio_keybindings__", [])
+        for cb in self._yuio_internal__callbacks:
+            bindings: list[Binding] = getattr(cb, "__yuio_keybindings__", [])
             help: _Help | None = getattr(cb, "__yuio_help__", None)
             if not bindings:
                 continue
@@ -1623,20 +1682,22 @@ class Widget(abc.ABC, _t.Generic[T_co]):
 
         return WidgetHelp(inline_help, groups)
 
-    __help_key: _t.Hashable = None
-    __last_help_data: WidgetHelp | None = None
-    __prepared_inline_help: list[tuple[list[str], HelpMsg, HelpMsg, int]]
-    __prepared_groups: dict[str, list[tuple[list[str], HelpMsg, HelpMsg, int]]]
-    __has_help: bool = True
-    __width: int = 0
-    __height: int = 0
-    __menu_content_height: int = 0
-    __help_menu_line: int = 0
-    __help_menu_search: bool = False
-    __help_menu_search_widget: Input
-    __help_menu_search_layout: tuple[int, int] = 0, 0
-    __key_width: int = 0
-    __wrapped_groups: list[
+    _yuio_internal__help_key: _t.Hashable = None
+    _yuio_internal__last_help_data: WidgetHelp | None = None
+    _yuio_internal__prepared_inline_help: list[tuple[list[str], HelpMsg, HelpMsg, int]]
+    _yuio_internal__prepared_groups: dict[
+        str, list[tuple[list[str], HelpMsg, HelpMsg, int]]
+    ]
+    _yuio_internal__has_help: bool = True
+    _yuio_internal__width: int = 0
+    _yuio_internal__height: int = 0
+    _yuio_internal__menu_content_height: int = 0
+    _yuio_internal__help_menu_line: int = 0
+    _yuio_internal__help_menu_search: bool = False
+    _yuio_internal__help_menu_search_widget: Input
+    _yuio_internal__help_menu_search_layout: tuple[int, int] = 0, 0
+    _yuio_internal__key_width: int = 0
+    _yuio_internal__wrapped_groups: list[
         tuple[
             str,  # Title
             list[  # Actions
@@ -1648,7 +1709,7 @@ class Widget(abc.ABC, _t.Generic[T_co]):
             ],
         ]  # FML this type hint -___-
     ]
-    __colorized_inline_help: list[
+    _yuio_internal__colorized_inline_help: list[
         tuple[  # Action
             list[str],  # Keys
             _ColorizedString,  # Title
@@ -1657,124 +1718,140 @@ class Widget(abc.ABC, _t.Generic[T_co]):
         ]
     ]
 
-    def __help_menu_event(self, e: KeyboardEvent, /) -> Result[T_co] | None:
-        if not self.__help_menu_search and e in [
+    def _yuio_internal__help_menu_event(
+        self, e: KeyboardEvent, /
+    ) -> Result[T_co] | None:
+        if not self._yuio_internal__help_menu_search and e in [
             KeyboardEvent(Key.F1),
             KeyboardEvent(Key.ESCAPE),
             KeyboardEvent(Key.ENTER),
             KeyboardEvent("q"),
             KeyboardEvent("q", ctrl=True),
         ]:
-            self.__in_help_menu = False
-            self.__help_menu_line = 0
-            self.__last_help_data = None
+            self._yuio_internal__in_help_menu = False
+            self._yuio_internal__help_menu_line = 0
+            self._yuio_internal__last_help_data = None
         elif e == KeyboardEvent(Key.ARROW_UP):
-            self.__help_menu_line += 1
+            self._yuio_internal__help_menu_line += 1
         elif e == KeyboardEvent(Key.HOME):
-            self.__help_menu_line = 0
+            self._yuio_internal__help_menu_line = 0
         elif e == KeyboardEvent(Key.PAGE_UP):
-            self.__help_menu_line += self.__height
+            self._yuio_internal__help_menu_line += self._yuio_internal__height
         elif e == KeyboardEvent(Key.END):
-            self.__help_menu_line = -self.__menu_content_height
+            self._yuio_internal__help_menu_line = (
+                -self._yuio_internal__menu_content_height
+            )
         elif e == KeyboardEvent(Key.ARROW_DOWN):
-            self.__help_menu_line -= 1
+            self._yuio_internal__help_menu_line -= 1
         elif e == KeyboardEvent(Key.PAGE_DOWN):
-            self.__help_menu_line -= self.__height
-        elif not self.__help_menu_search and e == KeyboardEvent(" "):
-            self.__help_menu_line -= self.__height
-        elif not self.__help_menu_search and e == KeyboardEvent("/"):
-            self.__help_menu_search = True
-            self.__help_menu_search_widget = Input()
-        elif self.__help_menu_search:
+            self._yuio_internal__help_menu_line -= self._yuio_internal__height
+        elif not self._yuio_internal__help_menu_search and e == KeyboardEvent(" "):
+            self._yuio_internal__help_menu_line -= self._yuio_internal__height
+        elif not self._yuio_internal__help_menu_search and e == KeyboardEvent("/"):
+            self._yuio_internal__help_menu_search = True
+            self._yuio_internal__help_menu_search_widget = Input()
+        elif self._yuio_internal__help_menu_search:
             if e == KeyboardEvent(Key.ESCAPE) or (
                 e == KeyboardEvent(Key.BACKSPACE)
-                and not self.__help_menu_search_widget.text
+                and not self._yuio_internal__help_menu_search_widget.text
             ):
-                self.__help_menu_search = False
-                self.__last_help_data = None
-                del self.__help_menu_search_widget
-                self.__help_menu_search_layout = 0, 0
+                self._yuio_internal__help_menu_search = False
+                self._yuio_internal__last_help_data = None
+                del self._yuio_internal__help_menu_search_widget
+                self._yuio_internal__help_menu_search_layout = 0, 0
             else:
-                self.__help_menu_search_widget.event(e)
-                self.__last_help_data = None
+                self._yuio_internal__help_menu_search_widget.event(e)
+                self._yuio_internal__last_help_data = None
 
-    def __clear_layout_cache(self, rc: RenderContext, /) -> bool:
+    def _yuio_internal__clear_layout_cache(self, rc: RenderContext, /) -> bool:
         key = rc.cache_key
-        if self.__help_key == key and self.__last_help_data == self.help_data:
+        if (
+            self._yuio_internal__help_key == key
+            and self._yuio_internal__last_help_data == self.help_data
+        ):
             return False
 
-        if self.__width != rc.width:
-            self.__help_menu_line = 0
+        if self._yuio_internal__width != rc.width:
+            self._yuio_internal__help_menu_line = 0
 
-        self.__help_key = key
-        self.__width = rc.width
-        self.__last_help_data = self.help_data
+        self._yuio_internal__help_key = key
+        self._yuio_internal__width = rc.width
+        self._yuio_internal__last_help_data = self.help_data
 
         with rc.scope("help-menu"):
-            self.__prepared_groups = self.__prepare_groups(self.__last_help_data, rc)
-        with rc.scope("help-bar"):
-            self.__prepared_inline_help = self.__prepare_inline_help(
-                self.__last_help_data, rc
+            self._yuio_internal__prepared_groups = self._yuio_internal__prepare_groups(
+                self._yuio_internal__last_help_data, rc
             )
-        self.__has_help = bool(
-            self.__last_help_data.inline_help or self.__last_help_data.groups
+        with rc.scope("help-bar"):
+            self._yuio_internal__prepared_inline_help = (
+                self._yuio_internal__prepare_inline_help(
+                    self._yuio_internal__last_help_data, rc
+                )
+            )
+        self._yuio_internal__has_help = bool(
+            self._yuio_internal__last_help_data.inline_help
+            or self._yuio_internal__last_help_data.groups
         )
 
         return True
 
-    def __help_menu_layout(self, rc: RenderContext, /) -> tuple[int, int]:
-        if self.__help_menu_search:
+    def _yuio_internal__help_menu_layout(self, rc: RenderContext, /) -> tuple[int, int]:
+        if self._yuio_internal__help_menu_search:
             with rc.scope("search"):
-                self.__help_menu_search_layout = self.__help_menu_search_widget.layout(
-                    rc
+                self._yuio_internal__help_menu_search_layout = (
+                    self._yuio_internal__help_menu_search_widget.layout(rc)
                 )
 
-        layout_changed = self.__clear_layout_cache(rc)
+        layout_changed = self._yuio_internal__clear_layout_cache(rc)
 
         # The height can change between key presses, so clamp on every layout.
-        self.__height = rc.height
-        self.__help_menu_line = min(
-            max(-self.__menu_content_height + self.__height, self.__help_menu_line), 0
+        self._yuio_internal__height = rc.height
+        self._yuio_internal__help_menu_line = min(
+            max(
+                -self._yuio_internal__menu_content_height + self._yuio_internal__height,
+                self._yuio_internal__help_menu_line,
+            ),
+            0,
         )
 
         if not layout_changed:
             return rc.height, rc.height
 
-        self.__key_width = 10
+        self._yuio_internal__key_width = 10
         with rc.scope("help-menu", "action"):
             ctx = rc.make_repr_context(
-                width=min(rc.width, 90) - self.__key_width - 2,
+                width=min(rc.width, 90) - self._yuio_internal__key_width - 2,
             )
 
-        self.__wrapped_groups = []
-        for title, actions in self.__prepared_groups.items():
+        self._yuio_internal__wrapped_groups = []
+        for title, actions in self._yuio_internal__prepared_groups.items():
             wrapped_actions: list[tuple[list[str], list[_ColorizedString], int]] = []
             for keys, _, msg, key_width in actions:
                 wrapped_actions.append((keys, _wrap_help_msg(msg, ctx), key_width))
-            self.__wrapped_groups.append((title, wrapped_actions))
+            self._yuio_internal__wrapped_groups.append((title, wrapped_actions))
 
         return rc.height, rc.height
 
-    def __help_menu_draw(self, rc: RenderContext, /):
-        y = self.__help_menu_line
+    def _yuio_internal__help_menu_draw(self, rc: RenderContext, /):
+        y = self._yuio_internal__help_menu_line
 
         with rc.scope("help-menu"):
-            if not self.__wrapped_groups:
+            if not self._yuio_internal__wrapped_groups:
                 rc.write("No actions to display", color="empty")
                 y += 1
 
-            for title, actions in self.__wrapped_groups:
+            for title, actions in self._yuio_internal__wrapped_groups:
                 rc.set_pos(0, y)
                 if title:
                     rc.write(title, color="heading")
                     y += 2
 
                 for keys, lines, key_width in actions:
-                    if key_width > self.__key_width:
+                    if key_width > self._yuio_internal__key_width:
                         rc.set_pos(0, y)
                         y += 1
                     else:
-                        rc.set_pos(self.__key_width - key_width, y)
+                        rc.set_pos(self._yuio_internal__key_width - key_width, y)
                     with rc.scope("action"):
                         sep = ""
                         for key in keys:
@@ -1782,31 +1859,37 @@ class Widget(abc.ABC, _t.Generic[T_co]):
                             rc.write(key, color="kbd")
                             sep = "/"
 
-                        rc.set_pos(0 + self.__key_width + 2, y)
+                        rc.set_pos(0 + self._yuio_internal__key_width + 2, y)
                         rc.write_text(lines)
                     y += len(lines)
 
                 y += 2
 
-        self.__menu_content_height = y - self.__help_menu_line
+        self._yuio_internal__menu_content_height = (
+            y - self._yuio_internal__help_menu_line
+        )
 
-        with rc.frame(0, rc.height - max(self.__help_menu_search_layout[0], 1)):
-            if self.__help_menu_search:
+        with rc.frame(
+            0, rc.height - max(self._yuio_internal__help_menu_search_layout[0], 1)
+        ):
+            if self._yuio_internal__help_menu_search:
                 rc.write(" " * rc.width)
                 rc.set_pos(0, 0)
                 with rc.scope("search"):
-                    self.__help_menu_search_widget.draw(rc)
+                    self._yuio_internal__help_menu_search_widget.draw(rc)
             else:
                 with rc.scope("help-menu"):
                     rc.write(rc.get(yuio.theme.MARKER), color="marker")
                     rc.write(" " * (rc.width - 1))
                 rc.set_final_pos(1, 0)
 
-    def __help_menu_layout_inline(self, rc: RenderContext, /) -> tuple[int, int]:
-        if not self.__clear_layout_cache(rc):
-            return (1, 1) if self.__has_help else (0, 0)
+    def _yuio_internal__help_menu_layout_inline(
+        self, rc: RenderContext, /
+    ) -> tuple[int, int]:
+        if not self._yuio_internal__clear_layout_cache(rc):
+            return (1, 1) if self._yuio_internal__has_help else (0, 0)
 
-        if not self.__has_help:
+        if not self._yuio_internal__has_help:
             return 0, 0
 
         with rc.scope("help-bar"):
@@ -1818,7 +1901,7 @@ class Widget(abc.ABC, _t.Generic[T_co]):
         rendered: list[
             tuple[list[str], _ColorizedString | yuio.desc.Desc, int, str]
         ] = []
-        for keys, title, _, key_width in self.__prepared_inline_help:
+        for keys, title, _, key_width in self._yuio_internal__prepared_inline_help:
             if isinstance(title, str):
                 part = "action" if keys else "hint"
                 with ctx.scope(part):
@@ -1828,7 +1911,7 @@ class Widget(abc.ABC, _t.Generic[T_co]):
             else:
                 rendered.append((keys, title, key_width, "hint"))
 
-        self.__colorized_inline_help = []
+        self._yuio_internal__colorized_inline_help = []
         for keys, title, key_width, part in rendered:
             if isinstance(title, yuio.desc.Desc):
                 with ctx.scope(part):
@@ -1836,12 +1919,14 @@ class Widget(abc.ABC, _t.Generic[T_co]):
                     if node.is_ellipsis():
                         continue
                     title = ctx.str(node)
-            self.__colorized_inline_help.append((keys, title, key_width, part))
+            self._yuio_internal__colorized_inline_help.append(
+                (keys, title, key_width, part)
+            )
 
         return 1, 1
 
-    def __help_menu_draw_inline(self, rc: RenderContext, /):
-        if not self.__has_help:
+    def _yuio_internal__help_menu_draw_inline(self, rc: RenderContext, /):
+        if not self._yuio_internal__has_help:
             return
 
         with rc.scope("help-bar"):
@@ -1849,7 +1934,12 @@ class Widget(abc.ABC, _t.Generic[T_co]):
             used_width = _line_width(f1) + 5
             col_sep = ""
 
-            for keys, title, keys_width, part in self.__colorized_inline_help:
+            for (
+                keys,
+                title,
+                keys_width,
+                part,
+            ) in self._yuio_internal__colorized_inline_help:
                 action_width = keys_width + bool(keys_width) + title.width + 3
                 if used_width + action_width > rc.width:
                     break
@@ -1876,17 +1966,17 @@ class Widget(abc.ABC, _t.Generic[T_co]):
                 rc.move_pos(1, 0)
                 rc.write("help")
 
-    def __prepare_inline_help(
+    def _yuio_internal__prepare_inline_help(
         self, data: WidgetHelp, rc: RenderContext
     ) -> list[tuple[list[str], HelpMsg, HelpMsg, int]]:
         return [
             prepared_action
             for action in data.inline_help
-            if (prepared_action := self.__prepare_action(action, rc))
+            if (prepared_action := self._yuio_internal__prepare_action(action, rc))
             and prepared_action[1]
         ]
 
-    def __prepare_groups(
+    def _yuio_internal__prepare_groups(
         self, data: WidgetHelp, rc: RenderContext
     ) -> dict[str, list[tuple[list[str], HelpMsg, HelpMsg, int]]]:
         help_data = (
@@ -1947,7 +2037,11 @@ class Widget(abc.ABC, _t.Generic[T_co]):
                     prepared_actions := [
                         prepared_action
                         for action in actions
-                        if (prepared_action := self.__prepare_action(action, rc))
+                        if (
+                            prepared_action := self._yuio_internal__prepare_action(
+                                action, rc
+                            )
+                        )
                         and prepared_action[1]
                     ]
                 )
@@ -1967,18 +2061,18 @@ class Widget(abc.ABC, _t.Generic[T_co]):
 
         return groups
 
-    def __prepare_action(
+    def _yuio_internal__prepare_action(
         self, action: Action, rc: RenderContext
     ) -> tuple[list[str], HelpMsg, HelpMsg, int] | None:
         if isinstance(action, tuple):
             action_keys, msg = action
-            prepared_keys = self.__prepare_keys(action_keys, rc)
+            prepared_keys = self._yuio_internal__prepare_keys(action_keys, rc)
         else:
             prepared_keys = []
             msg = action
 
-        if self.__help_menu_search:
-            pattern = self.__help_menu_search_widget.text
+        if self._yuio_internal__help_menu_search:
+            pattern = self._yuio_internal__help_menu_search_widget.text
             if not any(pattern in key for key in prepared_keys) and pattern not in str(
                 msg
             ):
@@ -1987,13 +2081,20 @@ class Widget(abc.ABC, _t.Generic[T_co]):
         title = msg.split("\n\n", maxsplit=1)[0] if isinstance(msg, str) else msg
         return prepared_keys, title, msg, _line_width("/".join(prepared_keys))
 
-    def __prepare_keys(self, action_keys: ActionKeys, rc: RenderContext) -> list[str]:
+    def _yuio_internal__prepare_keys(
+        self, action_keys: ActionKeys, rc: RenderContext
+    ) -> list[str]:
         if isinstance(action_keys, (str, Key, KeyboardEvent)):
-            return [self.__prepare_key(action_keys, rc)]
+            return [self._yuio_internal__prepare_key(action_keys, rc)]
         else:
-            return [self.__prepare_key(action_key, rc) for action_key in action_keys]
+            return [
+                self._yuio_internal__prepare_key(action_key, rc)
+                for action_key in action_keys
+            ]
 
-    def __prepare_key(self, action_key: ActionKey, rc: RenderContext) -> str:
+    def _yuio_internal__prepare_key(
+        self, action_key: ActionKey, rc: RenderContext
+    ) -> str:
         if isinstance(action_key, str):
             return action_key
         elif isinstance(action_key, KeyboardEvent):
@@ -2032,11 +2133,34 @@ class Widget(abc.ABC, _t.Generic[T_co]):
 Widget.__init_subclass__()
 
 
+@_t.final
+@_tx.internal_init
 @dataclass(frozen=True, slots=True)
-class _Binding:
+class Binding:
+    """
+    Keyboard event that triggers an action. Created by :func:`bind`.
+
+    Decorate an event handler with it, or pass it to :meth:`WidgetHelp.with_action`.
+
+    """
+
     event: KeyboardEvent
+    """
+    Event that triggers the action.
+
+    """
+
     show_in_inline_help: bool
+    """
+    Whether to show this binding in the widget's inline help.
+
+    """
+
     show_in_detailed_help: bool
+    """
+    Whether to show this binding in the widget's help menu.
+
+    """
 
     def __call__(self, fn: T, /) -> T:
         if not hasattr(fn, "__yuio_keybindings__"):
@@ -2054,7 +2178,7 @@ def bind(
     shift: bool = False,
     show_in_inline_help: bool = False,
     show_in_detailed_help: bool = True,
-) -> _Binding:
+) -> Binding:
     """
     Register an event handler for a widget.
 
@@ -2086,7 +2210,7 @@ def bind(
     """
 
     e = KeyboardEvent(key=key, ctrl=ctrl, alt=alt, shift=shift)
-    return _Binding(e, show_in_inline_help, show_in_detailed_help)
+    return Binding(e, show_in_inline_help, show_in_detailed_help)
 
 
 def _render_help_msg(msg: HelpMsg, ctx: yuio.string.ReprContext, /) -> _ColorizedString:
@@ -2222,6 +2346,7 @@ An action itself, i.e. a set of hotkeys and a description for them.
 """
 
 
+@_t.final
 @dataclass(frozen=True, slots=True)
 class WidgetHelp:
     """
@@ -2251,7 +2376,7 @@ class WidgetHelp:
 
     def with_action(
         self,
-        *bindings: _Binding | ActionKey,
+        *bindings: Binding | ActionKey,
         group: str = "Actions",
         msg: HelpMsg | None = None,
         inline_msg: HelpMsg | None = None,
@@ -2283,7 +2408,7 @@ class WidgetHelp:
 
         """
 
-        return WidgetHelp(self.inline_help.copy(), self.groups.copy()).__add_action(
+        return WidgetHelp(self.inline_help.copy(), self.groups.copy())._add_action(
             *bindings,
             group=group,
             inline_msg=inline_msg,
@@ -2338,9 +2463,9 @@ class WidgetHelp:
             result.groups[new_title] = result.groups.get(new_title, []) + group
         return result
 
-    def __add_action(
+    def _add_action(
         self,
-        *bindings: _Binding | ActionKey,
+        *bindings: Binding | ActionKey,
         group: str,
         inline_msg: HelpMsg | None,
         long_msg: HelpMsg | None,
@@ -2357,9 +2482,9 @@ class WidgetHelp:
 
         if settings.inline_msg:
             inline_keys: ActionKeys = [
-                binding.event if isinstance(binding, _Binding) else binding
+                binding.event if isinstance(binding, Binding) else binding
                 for binding in bindings
-                if not isinstance(binding, _Binding) or binding.show_in_inline_help
+                if not isinstance(binding, Binding) or binding.show_in_inline_help
             ]
             if prepend:
                 self.inline_help.insert(0, (inline_keys, settings.inline_msg))
@@ -2368,9 +2493,9 @@ class WidgetHelp:
 
         if settings.long_msg:
             menu_keys: ActionKeys = [
-                binding.event if isinstance(binding, _Binding) else binding
+                binding.event if isinstance(binding, Binding) else binding
                 for binding in bindings
-                if not isinstance(binding, _Binding) or binding.show_in_detailed_help
+                if not isinstance(binding, Binding) or binding.show_in_detailed_help
             ]
             if prepend_group and settings.group not in self.groups:
                 # Re-create self.groups with a new group as a first element.
@@ -2464,6 +2589,7 @@ class VerticalLayoutBuilder(_t.Generic[T]):
         return _t.cast(VerticalLayout[T], layout)
 
 
+@_t.final
 class VerticalLayout(Widget[T], _t.Generic[T]):
     """
     Helper class for stacking widgets together.
@@ -2497,9 +2623,9 @@ class VerticalLayout(Widget[T], _t.Generic[T]):
         self._widgets: list[Widget[object]] = list(widgets)
         self._event_receiver: int | None = None
 
-        self.__layouts: list[tuple[int, int]] = []
-        self.__min_h: int = 0
-        self.__max_h: int = 0
+        self._layouts: list[tuple[int, int]] = []
+        self._min_h: int = 0
+        self._max_h: int = 0
 
     @classmethod
     def builder(cls) -> VerticalLayoutBuilder[_t.Never]:
@@ -2531,6 +2657,7 @@ class VerticalLayout(Widget[T], _t.Generic[T]):
         for widget in widgets:
             self.append(widget)
 
+    @_t.override
     def event(self, e: KeyboardEvent) -> Result[T] | None:
         """
         Dispatch event to the widget that was added with ``receive_events=True``.
@@ -2544,37 +2671,39 @@ class VerticalLayout(Widget[T], _t.Generic[T]):
                 Result[T] | None, self._widgets[self._event_receiver].event(e)
             )
 
+    @_t.override
     def layout(self, rc: RenderContext, /) -> tuple[int, int]:
         """
         Calculate layout of the entire stack.
 
         """
 
-        self.__layouts = [widget.layout(rc) for widget in self._widgets]
-        assert all(l[0] <= l[1] for l in self.__layouts), "incorrect layout"
-        self.__min_h = sum(l[0] for l in self.__layouts)
-        self.__max_h = sum(l[1] for l in self.__layouts)
-        return self.__min_h, self.__max_h
+        self._layouts = [widget.layout(rc) for widget in self._widgets]
+        assert all(l[0] <= l[1] for l in self._layouts), "incorrect layout"
+        self._min_h = sum(l[0] for l in self._layouts)
+        self._max_h = sum(l[1] for l in self._layouts)
+        return self._min_h, self._max_h
 
+    @_t.override
     def draw(self, rc: RenderContext, /):
         """
         Draw the stack according to the calculated layout and available height.
 
         """
 
-        assert len(self._widgets) == len(self.__layouts), (
+        assert len(self._widgets) == len(self._layouts), (
             "you need to call `VerticalLayout.layout()` before `VerticalLayout.draw()`"
         )
 
-        if rc.height <= self.__min_h:
+        if rc.height <= self._min_h:
             scale = 0.0
-        elif rc.height >= self.__max_h:
+        elif rc.height >= self._max_h:
             scale = 1.0
         else:
-            scale = (rc.height - self.__min_h) / (self.__max_h - self.__min_h)
+            scale = (rc.height - self._min_h) / (self._max_h - self._min_h)
 
         y1 = 0.0
-        for widget, (min_h, max_h) in zip(self._widgets, self.__layouts):
+        for widget, (min_h, max_h) in zip(self._widgets, self._layouts):
             y2 = y1 + min_h + scale * (max_h - min_h)
 
             iy1 = round(y1)
@@ -2586,6 +2715,7 @@ class VerticalLayout(Widget[T], _t.Generic[T]):
             y1 = y2
 
     @property
+    @_t.override
     def help_data(self) -> WidgetHelp:
         if self._event_receiver is not None:
             return self._widgets[self._event_receiver].help_data
@@ -2593,19 +2723,23 @@ class VerticalLayout(Widget[T], _t.Generic[T]):
             return WidgetHelp()
 
 
+@_t.final
 class Empty(Widget[_t.Never]):
     """
     An empty widget with no size.
 
     """
 
+    @_t.override
     def layout(self, rc: RenderContext, /) -> tuple[int, int]:
         return 0, 0
 
+    @_t.override
     def draw(self, rc: RenderContext, /):
         pass
 
 
+@_t.final
 class Line(Widget[_t.Never]):
     """
     A widget that prints a single line of text.
@@ -2620,9 +2754,9 @@ class Line(Widget[_t.Never]):
     """
 
     def __init__(self, text: yuio.string.Colorable, /, *, marker: bool = False):
-        self.__text = text
-        self.__marker = marker
-        self.__rendered: tuple[_t.Hashable, _ColorizedString] | None = None
+        self._text = text
+        self._marker = marker
+        self._rendered: tuple[_t.Hashable, _ColorizedString] | None = None
 
     @property
     def text(self) -> yuio.string.Colorable:
@@ -2631,27 +2765,30 @@ class Line(Widget[_t.Never]):
 
         """
 
-        return self.__text
+        return self._text
 
     @text.setter
     def text(self, text: yuio.string.Colorable, /):
-        self.__text = text
-        self.__rendered = None
+        self._text = text
+        self._rendered = None
 
+    @_t.override
     def layout(self, rc: RenderContext, /) -> tuple[int, int]:
         return 1, 1
 
+    @_t.override
     def draw(self, rc: RenderContext, /):
-        marker = rc.get(yuio.theme.MARKER) if self.__marker else ""
+        marker = rc.get(yuio.theme.MARKER) if self._marker else ""
         key = rc.cache_key
-        if self.__rendered is None or self.__rendered[0] != key:
+        if self._rendered is None or self._rendered[0] != key:
             ctx = rc.make_repr_context(width=rc.width - _line_width(marker))
-            self.__rendered = key, ctx.str(self.__text)
+            self._rendered = key, ctx.str(self._text)
         if marker:
             rc.write(marker, color="marker")
-        rc.write(self.__rendered[1])
+        rc.write(self._rendered[1])
 
 
+@_t.final
 class Text(Widget[_t.Never]):
     """
     A widget that prints wrapped text.
@@ -2667,9 +2804,9 @@ class Text(Widget[_t.Never]):
     """
 
     def __init__(self, text: yuio.string.Colorable, /, *, marker: bool = False):
-        self.__text = text
-        self.__marker = marker
-        self.__rendered: tuple[_t.Hashable, str, list[_ColorizedString]] | None = None
+        self._text = text
+        self._marker = marker
+        self._rendered: tuple[_t.Hashable, str, list[_ColorizedString]] | None = None
 
     @property
     def text(self) -> yuio.string.Colorable:
@@ -2678,27 +2815,29 @@ class Text(Widget[_t.Never]):
 
         """
 
-        return self.__text
+        return self._text
 
     @text.setter
     def text(self, text: yuio.string.Colorable, /):
-        self.__text = text
-        self.__rendered = None
+        self._text = text
+        self._rendered = None
 
+    @_t.override
     def layout(self, rc: RenderContext, /) -> tuple[int, int]:
         key = rc.cache_key
-        if self.__rendered is None or self.__rendered[0] != key:
-            marker = rc.get(yuio.theme.MARKER) if self.__marker else ""
+        if self._rendered is None or self._rendered[0] != key:
+            marker = rc.get(yuio.theme.MARKER) if self._marker else ""
             width = rc.width - _line_width(marker)
-            colorized_text = rc.make_repr_context(width=width).str(self.__text)
+            colorized_text = rc.make_repr_context(width=width).str(self._text)
             lines = colorized_text.wrap(width, break_long_nowrap_words=True)
-            self.__rendered = key, marker, lines
-        height = len(self.__rendered[2])
+            self._rendered = key, marker, lines
+        height = len(self._rendered[2])
         return height, height
 
+    @_t.override
     def draw(self, rc: RenderContext, /):
-        assert self.__rendered is not None
-        _, marker, lines = self.__rendered
+        assert self._rendered is not None
+        _, marker, lines = self._rendered
         if marker:
             rc.write(marker, color="marker")
         rc.write_text(lines)
@@ -2824,6 +2963,7 @@ def _find_cursor_pos(text: list[_ColorizedString], text_width: int, offset: int)
     assert False
 
 
+@_tx.sealed
 class Input(Widget[str]):
     """
     An input box.
@@ -2908,36 +3048,36 @@ class Input(Widget[str]):
         allow_multiline: bool = False,
         allow_special_characters: bool = False,
     ):
-        self.__text: str = text
-        self.__pos: int = len(text) if pos is None else max(0, min(pos, len(text)))
-        self.__placeholder: str = placeholder
-        self.__allow_multiline: bool = allow_multiline
-        self.__allow_special_characters: bool = allow_special_characters
+        self._text: str = text
+        self._pos: int = len(text) if pos is None else max(0, min(pos, len(text)))
+        self._placeholder: str = placeholder
+        self._allow_multiline: bool = allow_multiline
+        self._allow_special_characters: bool = allow_special_characters
 
-        self.__wrapped_text_key: _t.Hashable = None
-        self.__wrapped_text: list[_ColorizedString] | None = None
-        self.__pos_after_wrap: tuple[int, int] | None = None
+        self._wrapped_text_key: _t.Hashable = None
+        self._wrapped_text: list[_ColorizedString] | None = None
+        self._pos_after_wrap: tuple[int, int] | None = None
 
         # We keep track of edit history by saving input text
         # and cursor position in this list.
-        self.__history: list[tuple[str, int, Input._CheckpointType]] = [
-            (self.__text, self.__pos, Input._CheckpointType.SYM)
+        self._history: list[tuple[str, int, Input._CheckpointType]] = [
+            (self._text, self._pos, Input._CheckpointType.SYM)
         ]
         # Sometimes we don't record all actions. For example, entering multiple spaces
         # one after the other, or entering multiple symbols one after the other,
         # will only generate one checkpoint. We keep track of how many items
         # were skipped this way since the last checkpoint.
-        self.__history_skipped_actions = 0
+        self._history_skipped_actions = 0
         # After we move a cursor, the logic with skipping checkpoints
         # should be momentarily disabled. This avoids inconsistencies in situations
         # where we've typed a word, moved the cursor, then typed another word.
-        self.__require_checkpoint: bool = False
+        self._require_checkpoint: bool = False
 
         # All delete operations save deleted text here. Pressing `C-y` pastes deleted
         # text at the position of the cursor.
-        self.__yanked_text: str = ""
+        self._yanked_text: str = ""
 
-        self.__err_region: tuple[int, int] | None = None
+        self._err_region: tuple[int, int] | None = None
 
     @property
     def text(self) -> str:
@@ -2945,14 +3085,14 @@ class Input(Widget[str]):
         Current text in the input box.
 
         """
-        return self.__text
+        return self._text
 
     @text.setter
     def text(self, text: str, /):
-        self.__text = text
-        self.__wrapped_text = None
+        self._text = text
+        self._wrapped_text = None
         self.pos = min(self.pos, len(text))
-        self.__err_region = None
+        self._err_region = None
 
     @property
     def pos(self) -> int:
@@ -2963,61 +3103,61 @@ class Input(Widget[str]):
         "brown", then :attr:`~Input.pos` is equal to `len("quick ")`.
 
         """
-        return self.__pos
+        return self._pos
 
     @pos.setter
     def pos(self, pos: int, /):
-        self.__pos = max(0, min(pos, len(self.__text)))
-        self.__pos_after_wrap = None
+        self._pos = max(0, min(pos, len(self._text)))
+        self._pos_after_wrap = None
 
     @property
     def err_region(self) -> tuple[int, int] | None:
-        return self.__err_region
+        return self._err_region
 
     @err_region.setter
     def err_region(self, err_region: tuple[int, int] | None, /):
-        self.__err_region = err_region
-        self.__wrapped_text = None
+        self._err_region = err_region
+        self._wrapped_text = None
 
     def checkpoint(self):
         """
         Manually create an entry in the history buffer.
 
         """
-        self.__history.append((self.text, self.pos, Input._CheckpointType.USR))
-        self.__history_skipped_actions = 0
+        self._history.append((self.text, self.pos, Input._CheckpointType.USR))
+        self._history_skipped_actions = 0
 
     def restore_checkpoint(self):
         """
         Restore the last manually created checkpoint.
 
         """
-        if self.__history[-1][2] is Input._CheckpointType.USR:
+        if self._history[-1][2] is Input._CheckpointType.USR:
             self.undo()
 
     def _internal_checkpoint(self, action: Input._CheckpointType, text: str, pos: int):
-        prev_text, prev_pos, prev_action = self.__history[-1]
+        prev_text, prev_pos, prev_action = self._history[-1]
 
-        if action == prev_action and not self.__require_checkpoint:
+        if action == prev_action and not self._require_checkpoint:
             # If we're repeating the same action, don't create a checkpoint.
             # I.e. if we're typing a word, we don't want to create checkpoints
             # for every letter.
-            self.__history_skipped_actions += 1
+            self._history_skipped_actions += 1
             return
 
-        prev_skipped_actions = self.__history_skipped_actions
-        self.__history_skipped_actions = 0
+        prev_skipped_actions = self._history_skipped_actions
+        self._history_skipped_actions = 0
 
         if (
             action == Input._CheckpointType.SYM
             and prev_action == Input._CheckpointType.SEP
             and prev_skipped_actions == 0
-            and not self.__require_checkpoint
+            and not self._require_checkpoint
         ):
             # If we're inserting a symbol after we've typed a single space,
             # we only want one checkpoint for both space and symbols.
             # Thus, we simply change the type of the last checkpoint.
-            self.__history[-1] = prev_text, prev_pos, action
+            self._history[-1] = prev_text, prev_pos, action
             return
 
         if text == prev_text and pos == prev_pos:
@@ -3026,15 +3166,15 @@ class Input(Widget[str]):
             # a checkpoint for this.
             return
 
-        self.__history.append((text, pos, action))
-        if len(self.__history) > 50:
-            self.__history.pop(0)
+        self._history.append((text, pos, action))
+        if len(self._history) > 50:
+            self._history.pop(0)
 
-        self.__require_checkpoint = False
+        self._require_checkpoint = False
 
     @bind(Key.ENTER)
     def enter(self) -> Result[str] | None:
-        if self.__allow_multiline:
+        if self._allow_multiline:
             self.insert("\n")
         else:
             return self.alt_enter()
@@ -3070,7 +3210,7 @@ class Input(Widget[str]):
 
             self.pos = pos
 
-        self.__require_checkpoint |= checkpoint
+        self._require_checkpoint |= checkpoint
 
     @bind(Key.ARROW_DOWN)
     @bind("n", ctrl=True)
@@ -3096,7 +3236,7 @@ class Input(Widget[str]):
 
             self.pos = pos
 
-        self.__require_checkpoint |= checkpoint
+        self._require_checkpoint |= checkpoint
 
     @bind(Key.ARROW_LEFT)
     @bind("b", ctrl=True)
@@ -3104,7 +3244,7 @@ class Input(Widget[str]):
     def left(self, /, *, checkpoint: bool = True):
         """left"""
         self.pos -= 1
-        self.__require_checkpoint |= checkpoint
+        self._require_checkpoint |= checkpoint
 
     @bind(Key.ARROW_RIGHT)
     @bind("f", ctrl=True)
@@ -3112,7 +3252,7 @@ class Input(Widget[str]):
     def right(self, /, *, checkpoint: bool = True):
         """right"""
         self.pos += 1
-        self.__require_checkpoint |= checkpoint
+        self._require_checkpoint |= checkpoint
 
     @bind(Key.ARROW_LEFT, alt=True)
     @bind("b", alt=True)
@@ -3128,7 +3268,7 @@ class Input(Widget[str]):
         while pos and text[pos - 1] not in self._WORD_SEPARATORS:
             pos -= 1
         self.pos = pos
-        self.__require_checkpoint |= checkpoint
+        self._require_checkpoint |= checkpoint
 
     @bind(Key.ARROW_RIGHT, alt=True)
     @bind("f", alt=True)
@@ -3146,7 +3286,7 @@ class Input(Widget[str]):
         while pos < len(text) and text[pos] not in self._WORD_SEPARATORS:
             pos += 1
         self.pos = pos
-        self.__require_checkpoint |= checkpoint
+        self._require_checkpoint |= checkpoint
 
     @bind(Key.HOME)
     @bind("a", ctrl=True)
@@ -3154,7 +3294,7 @@ class Input(Widget[str]):
     def home(self, /, *, checkpoint: bool = True):
         """to line start"""
         self.pos = self.text.rfind("\n", 0, self.pos) + 1
-        self.__require_checkpoint |= checkpoint
+        self._require_checkpoint |= checkpoint
 
     @bind(Key.END)
     @bind("e", ctrl=True)
@@ -3166,17 +3306,17 @@ class Input(Widget[str]):
             self.pos = len(self.text)
         else:
             self.pos = next_nl
-        self.__require_checkpoint |= checkpoint
+        self._require_checkpoint |= checkpoint
 
     @bind("g", ctrl=True)
     def go_to_err(self, /, *, checkpoint: bool = True):
-        if not self.__err_region:
+        if not self._err_region:
             return
-        if self.pos == self.__err_region[1]:
-            self.pos = self.__err_region[0]
+        if self.pos == self._err_region[1]:
+            self.pos = self._err_region[0]
         else:
-            self.pos = self.__err_region[1]
-        self.__require_checkpoint |= checkpoint
+            self.pos = self._err_region[1]
+        self._require_checkpoint |= checkpoint
 
     _MODIFY = "Modify"
 
@@ -3215,7 +3355,7 @@ class Input(Widget[str]):
         self.left_word(checkpoint=False)
         if prev_pos != self.pos:
             self._internal_checkpoint(Input._CheckpointType.DEL, self.text, prev_pos)
-            self.__yanked_text = self.text[self.pos : prev_pos]
+            self._yanked_text = self.text[self.pos : prev_pos]
             self.text = self.text[: self.pos] + self.text[prev_pos:]
         else:
             self._bell()
@@ -3229,7 +3369,7 @@ class Input(Widget[str]):
         self.right_word(checkpoint=False)
         if prev_pos != self.pos:
             self._internal_checkpoint(Input._CheckpointType.DEL, self.text, prev_pos)
-            self.__yanked_text = self.text[prev_pos : self.pos]
+            self._yanked_text = self.text[prev_pos : self.pos]
             self.text = self.text[:prev_pos] + self.text[self.pos :]
             self.pos = prev_pos
         else:
@@ -3243,7 +3383,7 @@ class Input(Widget[str]):
         self.home(checkpoint=False)
         if prev_pos != self.pos:
             self._internal_checkpoint(Input._CheckpointType.DEL, self.text, prev_pos)
-            self.__yanked_text = self.text[self.pos : prev_pos]
+            self._yanked_text = self.text[self.pos : prev_pos]
             self.text = self.text[: self.pos] + self.text[prev_pos:]
         else:
             self._bell()
@@ -3256,7 +3396,7 @@ class Input(Widget[str]):
         self.end(checkpoint=False)
         if prev_pos != self.pos:
             self._internal_checkpoint(Input._CheckpointType.DEL, self.text, prev_pos)
-            self.__yanked_text = self.text[prev_pos : self.pos]
+            self._yanked_text = self.text[prev_pos : self.pos]
             self.text = self.text[:prev_pos] + self.text[self.pos :]
             self.pos = prev_pos
         else:
@@ -3266,9 +3406,9 @@ class Input(Widget[str]):
     @help(group=_MODIFY)
     def yank(self):
         """yank (paste the last deleted text)"""
-        if self.__yanked_text:
-            self.__require_checkpoint = True
-            self.insert(self.__yanked_text)
+        if self._yanked_text:
+            self._require_checkpoint = True
+            self.insert(self._yanked_text)
         else:
             self._bell()
 
@@ -3281,27 +3421,28 @@ class Input(Widget[str]):
     @help(group=_MODIFY)
     def undo(self):
         """undo"""
-        self.text, self.pos, _ = self.__history[-1]
-        if len(self.__history) > 1:
-            self.__history.pop()
+        self.text, self.pos, _ = self._history[-1]
+        if len(self._history) > 1:
+            self._history.pop()
         else:
             self._bell()
 
+    @_t.override
     def default_event_handler(self, e: KeyboardEvent):
         if e.key is Key.PASTE:
-            self.__require_checkpoint = True
+            self._require_checkpoint = True
             s = e.paste_str or ""
-            if self.__allow_special_characters and self.__allow_multiline:
+            if self._allow_special_characters and self._allow_multiline:
                 pass
-            elif self.__allow_multiline:
+            elif self._allow_multiline:
                 s = re.sub(_UNPRINTABLE_RE_WITHOUT_NL, self._UNPRINTABLE_SUBSTITUTOR, s)
-            elif self.__allow_special_characters:
+            elif self._allow_special_characters:
                 s = s.replace("\n", self._UNPRINTABLE_SUBSTITUTOR)
             else:
                 s = re.sub(_UNPRINTABLE_RE, self._UNPRINTABLE_SUBSTITUTOR, s)
             self.insert(s)
         elif e.key is Key.TAB:
-            if self.__allow_special_characters:
+            if self._allow_special_characters:
                 self.insert("\t")
             else:
                 self.insert(self._UNPRINTABLE_SUBSTITUTOR)
@@ -3325,24 +3466,25 @@ class Input(Widget[str]):
         self.text = self.text[: self.pos] + s + self.text[self.pos :]
         self.pos += len(s)
 
+    @_t.override
     def layout(self, rc: RenderContext, /) -> tuple[int, int]:
         with rc.scope("input"):
             marker_width = _line_width(rc.get(yuio.theme.MARKER))
             text_width = rc.width - marker_width
             if text_width < 2:
-                self.__wrapped_text = None
-                self.__pos_after_wrap = None
+                self._wrapped_text = None
+                self._pos_after_wrap = None
                 return 0, 0
 
             key = rc.cache_key
-            if self.__wrapped_text is None or self.__wrapped_text_key != key:
-                self.__wrapped_text_key = key
+            if self._wrapped_text is None or self._wrapped_text_key != key:
+                self._wrapped_text_key = key
 
                 # Note: don't use wrap with overflow here
                 # or we won't be able to find the cursor position!
-                if self.__text:
-                    self.__wrapped_text = self._prepare_display_text(
-                        self.__text,
+                if self._text:
+                    self._wrapped_text = self._prepare_display_text(
+                        self._text,
                         rc.get_color("esc"),
                         rc.get(yuio.theme.COLOR),
                         rc.get_color("error"),
@@ -3351,42 +3493,43 @@ class Input(Widget[str]):
                         preserve_spaces=True,
                         break_long_nowrap_words=True,
                     )
-                    self.__pos_after_wrap = None
+                    self._pos_after_wrap = None
                 else:
-                    self.__wrapped_text = _ColorizedString(
+                    self._wrapped_text = _ColorizedString(
                         rc.get_color("placeholder"),
-                        self.__placeholder,
+                        self._placeholder,
                     ).wrap(
                         text_width,
                         preserve_newlines=False,
                         break_long_nowrap_words=True,
                     )
-                    self.__pos_after_wrap = (marker_width, 0)
+                    self._pos_after_wrap = (marker_width, 0)
 
-            if self.__pos_after_wrap is None:
-                x, y = _find_cursor_pos(self.__wrapped_text, text_width, self.__pos)
-                self.__pos_after_wrap = (marker_width + x, y)
+            if self._pos_after_wrap is None:
+                x, y = _find_cursor_pos(self._wrapped_text, text_width, self._pos)
+                self._pos_after_wrap = (marker_width + x, y)
 
-            height = max(len(self.__wrapped_text), self.__pos_after_wrap[1] + 1)
+            height = max(len(self._wrapped_text), self._pos_after_wrap[1] + 1)
             return height, height
 
+    @_t.override
     def draw(self, rc: RenderContext, /):
         with rc.scope("input"):
             if marker := rc.get(yuio.theme.MARKER):
                 rc.write(marker, color="marker")
 
-            if self.__wrapped_text is not None:
-                rc.write_text(self.__wrapped_text)
+            if self._wrapped_text is not None:
+                rc.write_text(self._wrapped_text)
 
-        if self.__pos_after_wrap is not None:
-            rc.set_final_pos(*self.__pos_after_wrap)
+        if self._pos_after_wrap is not None:
+            rc.set_final_pos(*self._pos_after_wrap)
 
     def _prepare_display_text(
         self, text: str, esc_color: _Color, n_color: _Color, err_color: _Color
     ) -> _ColorizedString:
         res = _ColorizedString()
-        if self.__err_region:
-            start, end = self.__err_region
+        if self._err_region:
+            start, end = self._err_region
             res += _replace_special_symbols(text[:start], esc_color, n_color)
             res += _replace_special_symbols(text[start:end], esc_color, err_color)
             res += _replace_special_symbols(text[end:], esc_color, n_color)
@@ -3395,10 +3538,11 @@ class Input(Widget[str]):
         return res
 
     @property
+    @_t.override
     def help_data(self) -> WidgetHelp:
         help_data = super().help_data
 
-        if self.__allow_multiline:
+        if self._allow_multiline:
             help_data = help_data.with_action(
                 KeyboardEvent(Key.ENTER, alt=True),
                 KeyboardEvent("d", ctrl=True),
@@ -3411,7 +3555,7 @@ class Input(Widget[str]):
                 prepend=True,
             )
 
-        if self.__err_region:
+        if self._err_region:
             help_data = help_data.with_action(
                 KeyboardEvent("g", ctrl=True),
                 group=self._NAVIGATE,
@@ -3422,6 +3566,7 @@ class Input(Widget[str]):
         return help_data
 
 
+@_t.final
 class SecretInput(Input):
     """
     An input box that shows stars instead of entered symbols.
@@ -3454,12 +3599,14 @@ class SecretInput(Input):
             allow_special_characters=False,
         )
 
+    @_t.override
     def _prepare_display_text(
         self, text: str, esc_color: _Color, n_color: _Color, err_color: _Color
     ) -> _ColorizedString:
         return _ColorizedString("*" * len(text))
 
 
+@_t.final
 @dataclass(slots=True)
 class Option(_t.Generic[T_co]):
     """
@@ -3518,6 +3665,7 @@ class Option(_t.Generic[T_co]):
     """
 
 
+@_t.final
 class Grid(Widget[_t.Never], _t.Generic[T]):
     """
     A helper widget that shows up in :class:`Choice` and :class:`InputWithCompletion`.
@@ -3560,30 +3708,30 @@ class Grid(Widget[_t.Never], _t.Generic[T]):
         default_index: int | None = 0,
         min_rows: int | None = 5,
     ):
-        self.__options: list[Option[T]]
-        self.__index: int | None
-        self.__min_rows: int | None = min_rows
+        self._options: list[Option[T]]
+        self._index: int | None
+        self._min_rows: int | None = min_rows
         # Without marks, whose width depends on the open scope.
-        self.__max_option_width: int | None
-        self.__column_width: int
-        self.__num_rows: int
-        self.__num_columns: int
+        self._max_option_width: int | None
+        self._column_width: int
+        self._num_rows: int
+        self._num_columns: int
 
-        self.__checkable = checkable
+        self._checkable = checkable
         # Read once per layout: every row shares one column width.
-        self.__marker: str
-        self.__marker_width: int
+        self._marker: str
+        self._marker_width: int
         # Padded to one width.
-        self.__selected_mark: str
-        self.__deselected_mark: str
-        self.__check_mark_width: int
+        self._selected_mark: str
+        self._deselected_mark: str
+        self._check_mark_width: int
 
         self.set_options(options)
         self.index = default_index
 
     @property
     def _page_size(self) -> int:
-        return self.__num_rows * self.__num_columns
+        return self._num_rows * self._num_columns
 
     @property
     def index(self) -> int | None:
@@ -3592,14 +3740,14 @@ class Grid(Widget[_t.Never], _t.Generic[T]):
 
         """
 
-        return self.__index
+        return self._index
 
     @index.setter
     def index(self, idx: int | None):
-        if idx is None or not self.__options:
-            self.__index = None
-        elif self.__options:
-            self.__index = idx % len(self.__options)
+        if idx is None or not self._options:
+            self._index = None
+        elif self._options:
+            self._index = idx % len(self._options)
 
     def get_option(self) -> Option[T] | None:
         """
@@ -3608,8 +3756,8 @@ class Grid(Widget[_t.Never], _t.Generic[T]):
 
         """
 
-        if self.__options and self.__index is not None:
-            return self.__options[self.__index]
+        if self._options and self._index is not None:
+            return self._options[self._index]
 
     def has_options(self) -> bool:
         """
@@ -3617,7 +3765,7 @@ class Grid(Widget[_t.Never], _t.Generic[T]):
 
         """
 
-        return bool(self.__options)
+        return bool(self._options)
 
     def get_options(self) -> _t.Sequence[Option[T]]:
         """
@@ -3625,7 +3773,7 @@ class Grid(Widget[_t.Never], _t.Generic[T]):
 
         """
 
-        return self.__options
+        return self._options
 
     def set_options(
         self,
@@ -3638,8 +3786,8 @@ class Grid(Widget[_t.Never], _t.Generic[T]):
 
         """
 
-        self.__options = options
-        self.__max_option_width = None
+        self._options = options
+        self._max_option_width = None
         self.index = default_index
 
     _NAVIGATE = "Navigate"
@@ -3649,200 +3797,203 @@ class Grid(Widget[_t.Never], _t.Generic[T]):
     @help(group=_NAVIGATE)
     def prev_item(self):
         """previous item"""
-        if not self.__options:
+        if not self._options:
             return
 
-        if self.__index is None:
-            self.__index = 0
+        if self._index is None:
+            self._index = 0
         else:
-            self.__index = (self.__index - 1) % len(self.__options)
+            self._index = (self._index - 1) % len(self._options)
 
     @bind(Key.ARROW_DOWN)
     @bind(Key.TAB)
     @help(group=_NAVIGATE)
     def next_item(self):
         """next item"""
-        if not self.__options:
+        if not self._options:
             return
 
-        if self.__index is None:
-            self.__index = 0
+        if self._index is None:
+            self._index = 0
         else:
-            self.__index = (self.__index + 1) % len(self.__options)
+            self._index = (self._index + 1) % len(self._options)
 
     @bind(Key.ARROW_LEFT)
     @help(group=_NAVIGATE)
     def prev_column(self):
         """previous column"""
-        if not self.__options:
+        if not self._options:
             return
 
-        if self.__index is None:
-            self.__index = 0
+        if self._index is None:
+            self._index = 0
         else:
-            total_grid_capacity = self.__num_rows * math.ceil(
-                len(self.__options) / self.__num_rows
+            total_grid_capacity = self._num_rows * math.ceil(
+                len(self._options) / self._num_rows
             )
 
-            self.__index = (self.__index - self.__num_rows) % total_grid_capacity
-            if self.__index >= len(self.__options):
-                self.__index = len(self.__options) - 1
+            self._index = (self._index - self._num_rows) % total_grid_capacity
+            if self._index >= len(self._options):
+                self._index = len(self._options) - 1
 
     @bind(Key.ARROW_RIGHT)
     @help(group=_NAVIGATE)
     def next_column(self):
         """next column"""
-        if not self.__options:
+        if not self._options:
             return
 
-        if self.__index is None:
-            self.__index = 0
+        if self._index is None:
+            self._index = 0
         else:
-            total_grid_capacity = self.__num_rows * math.ceil(
-                len(self.__options) / self.__num_rows
+            total_grid_capacity = self._num_rows * math.ceil(
+                len(self._options) / self._num_rows
             )
 
-            self.__index = (self.__index + self.__num_rows) % total_grid_capacity
-            if self.__index >= len(self.__options):
-                self.__index = len(self.__options) - 1
+            self._index = (self._index + self._num_rows) % total_grid_capacity
+            if self._index >= len(self._options):
+                self._index = len(self._options) - 1
 
     @bind(Key.PAGE_UP)
     @help(group=_NAVIGATE)
     def prev_page(self):
         """previous page"""
-        if not self.__options:
+        if not self._options:
             return
 
-        if self.__index is None:
-            self.__index = 0
+        if self._index is None:
+            self._index = 0
         else:
-            self.__index -= self.__index % self._page_size
-            self.__index -= 1
-            if self.__index < 0:
-                self.__index = len(self.__options) - 1
+            self._index -= self._index % self._page_size
+            self._index -= 1
+            if self._index < 0:
+                self._index = len(self._options) - 1
 
     @bind(Key.PAGE_DOWN)
     @help(group=_NAVIGATE)
     def next_page(self):
         """next page"""
-        if not self.__options:
+        if not self._options:
             return
 
-        if self.__index is None:
-            self.__index = 0
+        if self._index is None:
+            self._index = 0
         else:
-            self.__index -= self.__index % self._page_size
-            self.__index += self._page_size
-            if self.__index > len(self.__options):
-                self.__index = 0
+            self._index -= self._index % self._page_size
+            self._index += self._page_size
+            if self._index > len(self._options):
+                self._index = 0
 
     @bind(Key.HOME)
     @help(group=_NAVIGATE)
     def home(self):
         """first page"""
-        if not self.__options:
+        if not self._options:
             return
 
-        if self.__index is None:
-            self.__index = 0
+        if self._index is None:
+            self._index = 0
         else:
-            self.__index = 0
+            self._index = 0
 
     @bind(Key.END)
     @help(group=_NAVIGATE)
     def end(self):
         """last page"""
-        if not self.__options:
+        if not self._options:
             return
 
-        if self.__index is None:
-            self.__index = 0
+        if self._index is None:
+            self._index = 0
         else:
-            self.__index = len(self.__options) - 1
+            self._index = len(self._options) - 1
 
+    @_t.override
     def default_event_handler(self, e: KeyboardEvent):
         if isinstance(e.key, str):
             key = e.key.casefold()
             if (
-                self.__options
-                and self.__index is not None
-                and self.__options[self.__index].display_text.casefold().startswith(key)
+                self._options
+                and self._index is not None
+                and self._options[self._index].display_text.casefold().startswith(key)
             ):
-                start = self.__index + 1
+                start = self._index + 1
             else:
                 start = 0
-            for i in range(start, start + len(self.__options)):
-                index = i % len(self.__options)
-                if self.__options[index].display_text.casefold().startswith(key):
-                    self.__index = index
+            for i in range(start, start + len(self._options)):
+                index = i % len(self._options)
+                if self._options[index].display_text.casefold().startswith(key):
+                    self._index = index
                     break
 
+    @_t.override
     def layout(self, rc: RenderContext, /) -> tuple[int, int]:
         selected_mark = deselected_mark = ""
         grid = rc.scope("grid")
-        self.__marker = grid.scope("option", active="yes").get(yuio.theme.MARKER)
-        if self.__checkable:
+        self._marker = grid.scope("option", active="yes").get(yuio.theme.MARKER)
+        if self._checkable:
             selected = grid.scope("option", selected="yes")
             selected_mark = selected.get(yuio.theme.CHECK_MARK)
             deselected = grid.scope("option", selected="no")
             deselected_mark = deselected.get(yuio.theme.CHECK_MARK)
 
-        self.__marker_width = _line_width(self.__marker)
+        self._marker_width = _line_width(self._marker)
         selected_width = _line_width(selected_mark)
         deselected_width = _line_width(deselected_mark)
-        self.__check_mark_width = max(selected_width, deselected_width)
-        self.__selected_mark = selected_mark + " " * (
-            self.__check_mark_width - selected_width
+        self._check_mark_width = max(selected_width, deselected_width)
+        self._selected_mark = selected_mark + " " * (
+            self._check_mark_width - selected_width
         )
-        self.__deselected_mark = deselected_mark + " " * (
-            self.__check_mark_width - deselected_width
+        self._deselected_mark = deselected_mark + " " * (
+            self._check_mark_width - deselected_width
         )
-        decoration_width = self.__marker_width + self.__check_mark_width
+        decoration_width = self._marker_width + self._check_mark_width
 
-        if self.__max_option_width is None:
-            self.__max_option_width = max(
-                map(self._get_option_width, self.__options), default=0
+        if self._max_option_width is None:
+            self._max_option_width = max(
+                map(self._get_option_width, self._options), default=0
             )
         max_column_width = max(
-            _MIN_COLUMN_WIDTH, decoration_width + self.__max_option_width
+            _MIN_COLUMN_WIDTH, decoration_width + self._max_option_width
         )
-        self.__column_width = max(1, min(max_column_width, rc.width))
-        self.__num_columns = num_columns = max(1, rc.width // self.__column_width)
-        self.__num_rows = max(
+        self._column_width = max(1, min(max_column_width, rc.width))
+        self._num_columns = num_columns = max(1, rc.width // self._column_width)
+        self._num_rows = max(
             1,
-            min(self.__min_rows or 1, len(self.__options)),
-            min(math.ceil(len(self.__options) / num_columns), rc.height),
+            min(self._min_rows or 1, len(self._options)),
+            min(math.ceil(len(self._options) / num_columns), rc.height),
         )
 
         additional_space = 0
-        pages = math.ceil(len(self.__options) / self._page_size)
+        pages = math.ceil(len(self._options) / self._page_size)
         if pages > 1:
             additional_space = 1
 
-        return 1 + additional_space, self.__num_rows + additional_space
+        return 1 + additional_space, self._num_rows + additional_space
 
+    @_t.override
     def draw(self, rc: RenderContext, /):
         with rc.scope("grid"):
-            if not self.__options:
+            if not self._options:
                 rc.write("No options to display", color="empty")
                 return
 
             # Adjust for the actual available height.
-            self.__num_rows = max(1, min(self.__num_rows, rc.height))
-            pages = math.ceil(len(self.__options) / self._page_size)
-            if pages > 1 and self.__num_rows > 1:
-                self.__num_rows -= 1
+            self._num_rows = max(1, min(self._num_rows, rc.height))
+            pages = math.ceil(len(self._options) / self._page_size)
+            if pages > 1 and self._num_rows > 1:
+                self._num_rows -= 1
 
-            column_width = self.__column_width
-            num_rows = self.__num_rows
+            column_width = self._column_width
+            num_rows = self._num_rows
             page_size = self._page_size
 
             page_start_index = 0
-            if page_size and self.__index is not None:
-                page_start_index = self.__index - self.__index % page_size
-            page = self.__options[page_start_index : page_start_index + page_size]
+            if page_size and self._index is not None:
+                page_start_index = self._index - self._index % page_size
+            page = self._options[page_start_index : page_start_index + page_size]
 
-            if self.__num_columns > 1:
+            if self._num_columns > 1:
                 available_column_width = column_width - _SPACE_BETWEEN_COLUMNS
             else:
                 available_column_width = column_width
@@ -3854,10 +4005,10 @@ class Grid(Widget[_t.Never], _t.Generic[T]):
                 rc.set_pos(x * column_width, y)
 
                 index = i + page_start_index
-                is_current = index == self.__index
+                is_current = index == self._index
                 self._render_option(rc, available_column_width, option, is_current)
 
-            pages = math.ceil(len(self.__options) / self._page_size)
+            pages = math.ceil(len(self._options) / self._page_size)
             if pages > 1:
                 page = (self.index or 0) // self._page_size + 1
                 rc.set_pos(0, num_rows)
@@ -3888,7 +4039,7 @@ class Grid(Widget[_t.Never], _t.Generic[T]):
         left_main_width = _line_width(option.display_text)
         left_suffix_width = _line_width(option.display_text_suffix)
         left_width = left_prefix_width + left_main_width + left_suffix_width
-        left_decoration_width = self.__marker_width + self.__check_mark_width
+        left_decoration_width = self._marker_width + self._check_mark_width
 
         right = option.comment or ""
         right_width = _line_width(right)
@@ -3917,17 +4068,17 @@ class Grid(Widget[_t.Never], _t.Generic[T]):
         with rc.scope(
             "option",
             active="yes" if is_active else None,
-            selected="yes" if option.selected else "no" if self.__checkable else None,
+            selected="yes" if option.selected else "no" if self._checkable else None,
             kind=None if option.color_tag == "none" else option.color_tag,
         ):
             if is_active:
-                rc.write(self.__marker, color="marker")
+                rc.write(self._marker, color="marker")
             else:
-                rc.write(" " * self.__marker_width)
+                rc.write(" " * self._marker_width)
 
-            if self.__checkable:
+            if self._checkable:
                 rc.write(
-                    self.__selected_mark if option.selected else self.__deselected_mark,
+                    self._selected_mark if option.selected else self._deselected_mark,
                     color="marker",
                 )
 
@@ -3956,6 +4107,7 @@ class Grid(Widget[_t.Never], _t.Generic[T]):
                     rc.write("]", color="punct")
 
     @property
+    @_t.override
     def help_data(self) -> WidgetHelp:
         return super().help_data.with_action(
             "1..9",
@@ -3964,6 +4116,7 @@ class Grid(Widget[_t.Never], _t.Generic[T]):
         )
 
 
+@_t.final
 class Choice(Widget[T], _t.Generic[T]):
     """
     Allows choosing from pre-defined options.
@@ -4021,40 +4174,40 @@ class Choice(Widget[T], _t.Generic[T]):
         filter: _t.Callable[[Option[T], str], bool] | None = None,
         default_index: int = 0,
     ):
-        self.__options = options
+        self._options = options
 
         if filter is None:
             filter = lambda x, q: mapper(x).lstrip().startswith(q)
 
-        self.__filter = filter
+        self._filter = filter
 
-        self.__default_index = default_index
+        self._default_index = default_index
 
-        self.__input = Input(placeholder="Filter options...")
-        self.__search = InScope(self.__input, "search")
-        self.__grid = Grid[T]([])
+        self._input = Input(placeholder="Filter options...")
+        self._search = InScope(self._input, "search")
+        self._grid = Grid[T]([])
 
-        self.__enable_search = False
+        self._enable_search = False
 
-        self.__layout: VerticalLayout[_t.Never]
+        self._layout: VerticalLayout[_t.Never]
 
-        self.__update_completion()
+        self._update_completion()
 
     @bind("/")
     def search(self):
         """search"""
-        if not self.__enable_search:
-            self.__enable_search = True
+        if not self._enable_search:
+            self._enable_search = True
         else:
-            self.__search.event(KeyboardEvent("/"))
-            self.__update_completion()
+            self._search.event(KeyboardEvent("/"))
+            self._update_completion()
 
     @bind(Key.ENTER)
     @bind(Key.ENTER, alt=True, show_in_detailed_help=False)
     @bind("d", ctrl=True)
     def enter(self) -> Result[T] | None:
         """select"""
-        option = self.__grid.get_option()
+        option = self._grid.get_option()
         if option is not None:
             return Result(option.value)
         else:
@@ -4062,14 +4215,15 @@ class Choice(Widget[T], _t.Generic[T]):
 
     @bind(Key.ESCAPE)
     def esc(self):
-        self.__input.text = ""
-        self.__update_completion()
-        self.__enable_search = False
+        self._input.text = ""
+        self._update_completion()
+        self._enable_search = False
 
+    @_t.override
     def default_event_handler(self, e: KeyboardEvent) -> Result[T] | None:
-        if not self.__enable_search and e == KeyboardEvent(" "):
+        if not self._enable_search and e == KeyboardEvent(" "):
             return self.enter()
-        if not self.__enable_search or e.key in (
+        if not self._enable_search or e.key in (
             Key.ARROW_UP,
             Key.ARROW_DOWN,
             Key.TAB,
@@ -4080,47 +4234,51 @@ class Choice(Widget[T], _t.Generic[T]):
             Key.HOME,
             Key.END,
         ):
-            self.__grid.event(e)
-        elif e == KeyboardEvent(Key.BACKSPACE) and not self.__input.text:
-            self.__enable_search = False
+            self._grid.event(e)
+        elif e == KeyboardEvent(Key.BACKSPACE) and not self._input.text:
+            self._enable_search = False
         else:
-            self.__search.event(e)
-            self.__update_completion()
+            self._search.event(e)
+            self._update_completion()
 
-    def __update_completion(self):
-        query = self.__input.text
+    def _update_completion(self):
+        query = self._input.text
 
         index = 0
         options = []
-        cur_option = self.__grid.get_option()
-        for i, option in enumerate(self.__options):
-            if not query or self.__filter(option, query):
+        cur_option = self._grid.get_option()
+        for i, option in enumerate(self._options):
+            if not query or self._filter(option, query):
                 if option is cur_option or (
-                    cur_option is None and i == self.__default_index
+                    cur_option is None and i == self._default_index
                 ):
                     index = len(options)
                 options.append(option)
 
-        self.__grid.set_options(options)
-        self.__grid.index = index
+        self._grid.set_options(options)
+        self._grid.index = index
 
+    @_t.override
     def layout(self, rc: RenderContext, /) -> tuple[int, int]:
-        self.__layout = VerticalLayout()
-        self.__layout.append(self.__grid)
+        self._layout = VerticalLayout()
+        self._layout.append(self._grid)
 
-        if self.__enable_search:
-            self.__layout.append(self.__search)
+        if self._enable_search:
+            self._layout.append(self._search)
 
-        return self.__layout.layout(rc)
+        return self._layout.layout(rc)
 
+    @_t.override
     def draw(self, rc: RenderContext, /):
-        self.__layout.draw(rc)
+        self._layout.draw(rc)
 
     @property
+    @_t.override
     def help_data(self) -> WidgetHelp:
-        return super().help_data.merge(self.__grid.help_data)
+        return super().help_data.merge(self._grid.help_data)
 
 
+@_t.final
 class Multiselect(Widget[list[T]], _t.Generic[T]):
     """
     Like :class:`Choice`, but allows selecting multiple items.
@@ -4175,60 +4333,61 @@ class Multiselect(Widget[list[T]], _t.Generic[T]):
         ),
         filter: _t.Callable[[Option[T], str], bool] | None = None,
     ):
-        self.__options = options
+        self._options = options
 
         if filter is None:
             filter = lambda x, q: mapper(x).lstrip().startswith(q)
 
-        self.__filter = filter
+        self._filter = filter
 
-        self.__input = Input(placeholder="Filter options...")
-        self.__search = InScope(self.__input, "search")
-        self.__grid = Grid[tuple[T, bool]]([], checkable=True)
+        self._input = Input(placeholder="Filter options...")
+        self._search = InScope(self._input, "search")
+        self._grid = Grid[tuple[T, bool]]([], checkable=True)
 
-        self.__enable_search = False
+        self._enable_search = False
 
-        self.__layout: VerticalLayout[_t.Never]
+        self._layout: VerticalLayout[_t.Never]
 
-        self.__update_completion()
+        self._update_completion()
 
     @bind(Key.ENTER)
     @bind(" ")
     def select(self):
         """select"""
-        if self.__enable_search and self._cur_event == KeyboardEvent(" "):
-            self.__search.event(KeyboardEvent(" "))
-            self.__update_completion()
+        if self._enable_search and self._cur_event == KeyboardEvent(" "):
+            self._search.event(KeyboardEvent(" "))
+            self._update_completion()
             return
-        option = self.__grid.get_option()
+        option = self._grid.get_option()
         if option is not None:
             option.selected = not option.selected
-        self.__update_completion()
+        self._update_completion()
 
     @bind(Key.ENTER, alt=True)
     @bind("d", ctrl=True, show_in_inline_help=True)
     def enter(self) -> Result[list[T]] | None:
         """accept"""
-        return Result([option.value for option in self.__options if option.selected])
+        return Result([option.value for option in self._options if option.selected])
 
     @bind("/")
     def search(self):
         """search"""
-        if not self.__enable_search:
-            self.__enable_search = True
+        if not self._enable_search:
+            self._enable_search = True
         else:
-            self.__search.event(KeyboardEvent("/"))
-            self.__update_completion()
+            self._search.event(KeyboardEvent("/"))
+            self._update_completion()
 
     @bind(Key.ESCAPE)
     def esc(self):
         """exit search"""
-        self.__input.text = ""
-        self.__update_completion()
-        self.__enable_search = False
+        self._input.text = ""
+        self._update_completion()
+        self._enable_search = False
 
+    @_t.override
     def default_event_handler(self, e: KeyboardEvent) -> Result[list[T]] | None:
-        if not self.__enable_search or e.key in (
+        if not self._enable_search or e.key in (
             Key.ARROW_UP,
             Key.ARROW_DOWN,
             Key.TAB,
@@ -4239,45 +4398,49 @@ class Multiselect(Widget[list[T]], _t.Generic[T]):
             Key.HOME,
             Key.END,
         ):
-            self.__grid.event(e)
-        elif e == KeyboardEvent(Key.BACKSPACE) and not self.__input.text:
-            self.__enable_search = False
+            self._grid.event(e)
+        elif e == KeyboardEvent(Key.BACKSPACE) and not self._input.text:
+            self._enable_search = False
         else:
-            self.__search.event(e)
-            self.__update_completion()
+            self._search.event(e)
+            self._update_completion()
 
-    def __update_completion(self):
-        query = self.__input.text
+    def _update_completion(self):
+        query = self._input.text
 
         index = 0
         options = []
-        cur_option = self.__grid.get_option()
-        for option in self.__options:
-            if not query or self.__filter(option, query):
+        cur_option = self._grid.get_option()
+        for option in self._options:
+            if not query or self._filter(option, query):
                 if option is cur_option:
                     index = len(options)
                 options.append(option)
 
-        self.__grid.set_options(options)
-        self.__grid.index = index
+        self._grid.set_options(options)
+        self._grid.index = index
 
+    @_t.override
     def layout(self, rc: RenderContext, /) -> tuple[int, int]:
-        self.__layout = VerticalLayout()
-        self.__layout.append(self.__grid)
+        self._layout = VerticalLayout()
+        self._layout.append(self._grid)
 
-        if self.__enable_search:
-            self.__layout.append(self.__search)
+        if self._enable_search:
+            self._layout.append(self._search)
 
-        return self.__layout.layout(rc)
+        return self._layout.layout(rc)
 
+    @_t.override
     def draw(self, rc: RenderContext, /):
-        self.__layout.draw(rc)
+        self._layout.draw(rc)
 
     @property
+    @_t.override
     def help_data(self) -> WidgetHelp:
-        return super().help_data.merge(self.__grid.help_data)
+        return super().help_data.merge(self._grid.help_data)
 
 
+@_t.final
 class InputWithCompletion(Widget[str]):
     """
     An input box with tab completion.
@@ -4296,14 +4459,14 @@ class InputWithCompletion(Widget[str]):
         *,
         placeholder: str = "",
     ):
-        self.__completer = completer
+        self._completer = completer
 
-        self.__input = Input(placeholder=placeholder)
-        self.__grid = Grid[yuio.complete.Completion]([], min_rows=None)
-        self.__grid_active = False
+        self._input = Input(placeholder=placeholder)
+        self._grid = Grid[yuio.complete.Completion]([], min_rows=None)
+        self._grid_active = False
 
-        self.__layout: VerticalLayout[_t.Never]
-        self.__rsuffix: yuio.complete.Completion | None = None
+        self._layout: VerticalLayout[_t.Never]
+        self._rsuffix: yuio.complete.Completion | None = None
 
     @property
     def text(self) -> str:
@@ -4312,7 +4475,7 @@ class InputWithCompletion(Widget[str]):
 
         """
 
-        return self.__input.text
+        return self._input.text
 
     @property
     def pos(self) -> int:
@@ -4324,44 +4487,44 @@ class InputWithCompletion(Widget[str]):
 
         """
 
-        return self.__input.pos
+        return self._input.pos
 
     @property
     def err_region(self) -> tuple[int, int] | None:
-        return self.__input.err_region
+        return self._input.err_region
 
     @err_region.setter
     def err_region(self, err_region: tuple[int, int] | None, /):
-        self.__input.err_region = err_region
+        self._input.err_region = err_region
 
     @bind(Key.ENTER)
     @bind("d", ctrl=True)
     @help(inline_msg="accept")
     def enter(self) -> Result[str] | None:
         """accept / select completion"""
-        if self.__grid_active and (option := self.__grid.get_option()):
+        if self._grid_active and (option := self._grid.get_option()):
             self._set_input_state_from_completion(option.value)
             self._deactivate_completion()
         else:
             self._drop_rsuffix()
-            return Result(self.__input.text)
+            return Result(self._input.text)
 
     @bind(Key.TAB)
     def tab(self):
         """autocomplete"""
-        if self.__grid_active:
-            self.__grid.next_item()
-            if option := self.__grid.get_option():
+        if self._grid_active:
+            self._grid.next_item()
+            if option := self._grid.get_option():
                 self._set_input_state_from_completion(option.value)
             return
 
-        completion = self.__completer.complete(self.__input.text, self.__input.pos)
+        completion = self._completer.complete(self._input.text, self._input.pos)
         if len(completion) == 1:
-            self.__input.checkpoint()
+            self._input.checkpoint()
             self._set_input_state_from_completion(completion[0])
         elif completion:
-            self.__input.checkpoint()
-            self.__grid.set_options(
+            self._input.checkpoint()
+            self._grid.set_options(
                 [
                     Option(
                         c,
@@ -4383,12 +4546,13 @@ class InputWithCompletion(Widget[str]):
     def escape(self):
         """close autocomplete"""
         self._drop_rsuffix()
-        if self.__grid_active:
-            self.__input.restore_checkpoint()
+        if self._grid_active:
+            self._input.restore_checkpoint()
             self._deactivate_completion()
 
+    @_t.override
     def default_event_handler(self, e: KeyboardEvent):
-        if self.__grid_active and e.key in (
+        if self._grid_active and e.key in (
             Key.ARROW_UP,
             Key.ARROW_DOWN,
             Key.TAB,
@@ -4399,8 +4563,8 @@ class InputWithCompletion(Widget[str]):
         ):
             self._dispatch_completion_event(e)
         elif (
-            self.__grid_active
-            and self.__grid.index is not None
+            self._grid_active
+            and self._grid.index is not None
             and e.key in (Key.ARROW_RIGHT, Key.ARROW_LEFT)
         ):
             self._dispatch_completion_event(e)
@@ -4408,10 +4572,10 @@ class InputWithCompletion(Widget[str]):
             self._dispatch_input_event(e)
 
     def _activate_completion(self):
-        self.__grid_active = True
+        self._grid_active = True
 
     def _deactivate_completion(self):
-        self.__grid_active = False
+        self._grid_active = False
 
     def _set_input_state_from_completion(
         self, completion: yuio.complete.Completion, set_rsuffix: bool = True
@@ -4419,27 +4583,27 @@ class InputWithCompletion(Widget[str]):
         prefix = completion.iprefix + completion.completion
         if set_rsuffix:
             prefix += completion.rsuffix
-            self.__rsuffix = completion
+            self._rsuffix = completion
         else:
-            self.__rsuffix = None
-        self.__input.text = prefix + completion.isuffix
-        self.__input.pos = len(prefix)
+            self._rsuffix = None
+        self._input.text = prefix + completion.isuffix
+        self._input.pos = len(prefix)
 
     def _dispatch_completion_event(self, e: KeyboardEvent):
-        self.__rsuffix = None
-        self.__grid.event(e)
-        if option := self.__grid.get_option():
+        self._rsuffix = None
+        self._grid.event(e)
+        if option := self._grid.get_option():
             self._set_input_state_from_completion(option.value)
 
     def _dispatch_input_event(self, e: KeyboardEvent):
-        if self.__rsuffix:
+        if self._rsuffix:
             # We need to drop current rsuffix in some cases:
             if (not e.ctrl and not e.alt and isinstance(e.key, str)) or (
                 e.key is Key.PASTE and e.paste_str
             ):
                 text = e.key if e.key is not Key.PASTE else e.paste_str
                 # When user prints something...
-                if text and text[0] in self.__rsuffix.rsymbols:
+                if text and text[0] in self._rsuffix.rsymbols:
                     # ...that is in `rsymbols`...
                     self._drop_rsuffix()
             elif e in [
@@ -4460,37 +4624,40 @@ class InputWithCompletion(Widget[str]):
             ]:
                 # ...or when user moves cursor.
                 self._drop_rsuffix()
-        self.__rsuffix = None
-        self.__input.event(e)
+        self._rsuffix = None
+        self._input.event(e)
         self._deactivate_completion()
 
     def _drop_rsuffix(self):
-        if self.__rsuffix:
-            rsuffix = self.__rsuffix.rsuffix
-            if self.__input.text[: self.__input.pos].endswith(rsuffix):
-                self._set_input_state_from_completion(self.__rsuffix, set_rsuffix=False)
+        if self._rsuffix:
+            rsuffix = self._rsuffix.rsuffix
+            if self._input.text[: self._input.pos].endswith(rsuffix):
+                self._set_input_state_from_completion(self._rsuffix, set_rsuffix=False)
 
+    @_t.override
     def layout(self, rc: RenderContext, /) -> tuple[int, int]:
-        self.__layout = VerticalLayout()
-        self.__layout.append(self.__input)
-        if self.__grid_active:
-            self.__layout.append(self.__grid)
-        return self.__layout.layout(rc)
+        self._layout = VerticalLayout()
+        self._layout.append(self._input)
+        if self._grid_active:
+            self._layout.append(self._grid)
+        return self._layout.layout(rc)
 
+    @_t.override
     def draw(self, rc: RenderContext, /):
-        self.__layout.draw(rc)
+        self._layout.draw(rc)
 
     @property
+    @_t.override
     def help_data(self) -> WidgetHelp:
         return (
             (super().help_data)
             .merge(
-                (self.__grid.help_data)
+                (self._grid.help_data)
                 .without_group("Actions")
                 .rename_group(Grid._NAVIGATE, "Navigate Completions")
             )
             .merge(
-                (self.__input.help_data)
+                (self._input.help_data)
                 .without_group("Actions")
                 .rename_group(Input._NAVIGATE, "Navigate Input")
                 .rename_group(Input._MODIFY, "Modify Input")
@@ -4498,6 +4665,7 @@ class InputWithCompletion(Widget[str]):
         )
 
 
+@_tx.sealed
 class Map(Widget[T], _t.Generic[T, U]):
     """
     A wrapper that maps result of the given widget using the given function.
@@ -4530,21 +4698,26 @@ class Map(Widget[T], _t.Generic[T, U]):
         self._inner = inner
         self._fn = fn
 
+    @_t.override
     def event(self, e: KeyboardEvent, /) -> Result[T] | None:
         if result := self._inner.event(e):
             return Result(self._fn(result.value))
 
+    @_t.override
     def layout(self, rc: RenderContext, /) -> tuple[int, int]:
         return self._inner.layout(rc)
 
+    @_t.override
     def draw(self, rc: RenderContext, /):
         self._inner.draw(rc)
 
     @property
+    @_t.override
     def help_data(self) -> WidgetHelp:
         return self._inner.help_data
 
 
+@_t.final
 class Apply(Map[T, T], _t.Generic[T]):
     """
     A wrapper that applies the given function to the result of a wrapped widget.
@@ -4629,22 +4802,27 @@ class InScope(Widget[T], _t.Generic[T]):
         self._attrs = attrs
         yuio.theme._check_scopes(scopes, attrs)
 
+    @_t.override
     def event(self, e: KeyboardEvent, /) -> Result[T] | None:
         return self._inner.event(e)
 
+    @_t.override
     def layout(self, rc: RenderContext, /) -> tuple[int, int]:
         with rc.scope(*self._scopes, **self._attrs):
             return self._inner.layout(rc)
 
+    @_t.override
     def draw(self, rc: RenderContext, /):
         with rc.scope(*self._scopes, **self._attrs):
             self._inner.draw(rc)
 
     @property
+    @_t.override
     def help_data(self) -> WidgetHelp:
         return self._inner.help_data
 
 
+@_tx.open
 class Task(Widget[_t.Never]):
     """
     Widget that's used to render :class:`~yuio.io.Task`\\ s.
@@ -4698,25 +4876,61 @@ class Task(Widget[_t.Never]):
         self,
         msg: str,
         /,
-        *args,
+        *args: _t.Any,
         comment: str | None = None,
     ) -> None:
         super().__init__()
 
         self._msg: str = msg
+        """
+        Task's message.
+
+        """
+
         self._args: tuple[object, ...] = args
+        """
+        Arguments to format the message with.
+
+        """
+
         self._comment: str | None = comment
+        """
+        Comment shown next to a running task, if any.
+
+        """
+
         self._comment_args: tuple[object, ...] | None = None
+        """
+        Arguments to format the comment with.
+
+        """
+
         self._progress: float | None = None
+        """
+        Progress from ``0`` to ``1``, or :data:`None` if it isn't known.
+
+        """
+
         self._progress_done: str | None = None
+        """
+        Formatted amount of work that is done.
+
+        """
+
         self._progress_total: str | None = None
+        """
+        Formatted total amount of work.
+
+        """
 
         self.status: Task.Status = Task.Status.PENDING
 
-        self._cached_msg: tuple[_t.Hashable, yuio.string.ColorizedString] | None = None
-        self._cached_comment: tuple[_t.Hashable, yuio.string.ColorizedString] | None = (
-            None
-        )
+        self._yuio_internal__cached_msg: (
+            tuple[_t.Hashable, yuio.string.ColorizedString] | None
+        ) = None
+        self._yuio_internal__cached_comment: (
+            tuple[_t.Hashable, yuio.string.ColorizedString] | None
+        ) = None
 
     @_t.overload
     def progress(self, progress: float | None, /, *, ndigits: int = 2): ...
@@ -4797,8 +5011,8 @@ class Task(Widget[_t.Never]):
         """
 
         progress = done / total
-        done, done_unit = self.__size(done)
-        total, total_unit = self.__size(total)
+        done, done_unit = self._yuio_internal__size(done)
+        total, total_unit = self._yuio_internal__size(total)
 
         if done_unit == total_unit:
             done_unit = ""
@@ -4808,7 +5022,7 @@ class Task(Widget[_t.Never]):
         self._progress_total = f"{total:.{ndigits}f}{total_unit}"
 
     @staticmethod
-    def __size(n):
+    def _yuio_internal__size(n):
         for unit in "BKMGT":
             if n < 1024:
                 return n, unit
@@ -4830,8 +5044,8 @@ class Task(Widget[_t.Never]):
         """
 
         progress = done / total
-        done, done_unit = self.__unit(done)
-        total, total_unit = self.__unit(total)
+        done, done_unit = self._yuio_internal__unit(done)
+        total, total_unit = self._yuio_internal__unit(total)
 
         if unit:
             done_unit += unit
@@ -4842,7 +5056,7 @@ class Task(Widget[_t.Never]):
         self._progress_total = f"{total:.{ndigits}f}{total_unit}"
 
     @staticmethod
-    def __unit(n: float) -> tuple[float, str]:
+    def _yuio_internal__unit(n: float) -> tuple[float, str]:
         if math.fabs(n) < 1e-33:
             return 0, ""
         magnitude = max(-8, min(8, int(math.log10(math.fabs(n)) // 3)))
@@ -4853,7 +5067,7 @@ class Task(Widget[_t.Never]):
         else:
             return n, ""
 
-    def comment(self, comment: str | None, /, *args):
+    def comment(self, comment: str | None, /, *args: _t.Any):
         """
         See :meth:`~yuio.io.Task.comment`.
 
@@ -4861,12 +5075,14 @@ class Task(Widget[_t.Never]):
 
         self._comment = comment
         self._comment_args = args
-        self._cached_comment = None
+        self._yuio_internal__cached_comment = None
 
+    @_t.override
     def layout(self, rc: RenderContext) -> tuple[int, int]:
         return 1, 1  # Tasks are always one line high.
 
-    def draw(self, rc: RenderContext):
+    @_t.override
+    def draw(self, rc: RenderContext) -> None:
         return self._draw_task(rc)
 
     def _format_task(self, ctx: yuio.string.ReprContext) -> yuio.string.ColorizedString:
@@ -4915,14 +5131,14 @@ class Task(Widget[_t.Never]):
         with rc.scope("aside"):
             ctx = rc.make_repr_context()
             key = ctx.cache_key
-            cached = self._cached_comment
+            cached = self._yuio_internal__cached_comment
             if cached is None or cached[0] != key:
                 comment = yuio.string.colorize(
                     self._comment,
                     *(self._comment_args or ()),
                     ctx=ctx,
                 )
-                cached = self._cached_comment = key, comment
+                cached = self._yuio_internal__cached_comment = key, comment
         return cached[1]
 
     def _draw_task(self, rc: RenderContext):
@@ -4935,9 +5151,12 @@ class Task(Widget[_t.Never]):
             self._draw_task_progressbar(rc)
             ctx = rc.make_repr_context()
             key = ctx.cache_key
-            if self._cached_msg is None or self._cached_msg[0] != key:
-                self._cached_msg = key, self._format_task_msg(ctx)
-            rc.write(self._cached_msg[1])
+            if (
+                self._yuio_internal__cached_msg is None
+                or self._yuio_internal__cached_msg[0] != key
+            ):
+                self._yuio_internal__cached_msg = key, self._format_task_msg(ctx)
+            rc.write(self._yuio_internal__cached_msg[1])
             self._draw_task_progress(rc)
             if comment := self._format_task_comment(rc):
                 rc.write(" - ", color="sep")
@@ -4969,11 +5188,13 @@ class Task(Widget[_t.Never]):
 
         if self.status is not Task.Status.RUNNING:
             rc.write(rc.get(yuio.theme.SPINNER_STATIC), color="marker")
-        elif not self.__draw_bar(rc) and (frames := rc.get(yuio.theme.SPINNER)):
+        elif not self._yuio_internal__draw_bar(rc) and (
+            frames := rc.get(yuio.theme.SPINNER)
+        ):
             rc.write(frames[rc.spinner_state % len(frames)], color="marker")
         rc.write(" ", color="sep")
 
-    def __draw_bar(self, rc: RenderContext) -> bool:
+    def _yuio_internal__draw_bar(self, rc: RenderContext) -> bool:
         # Draws nothing and returns `False` if the bar has no room, no progress
         # to show, or no symbol for a done or pending cell.
 
@@ -5043,6 +5264,7 @@ class Task(Widget[_t.Never]):
         return self._format_task(ctx)
 
 
+@_tx.open
 class LogTask(Task):
     """
     A :class:`Task` widget that additionally renders the last few log lines
@@ -5063,16 +5285,25 @@ class LogTask(Task):
         self,
         msg: str,
         /,
-        *args,
+        *args: _t.Any,
         comment: str | None = None,
         max_lines: int = 5,
     ) -> None:
         super().__init__(msg, *args, comment=comment)
 
         self._max_lines: int = max_lines
+        """
+        How many log lines are kept at most.
+
+        """
+
         self._log_lines: collections.deque[_ColorizedString] = collections.deque(
             maxlen=max_lines
         )
+        """
+        Log lines that are kept, oldest first.
+
+        """
 
     def append_log_line(self, line: _ColorizedString, /) -> None:
         """
@@ -5085,10 +5316,12 @@ class LogTask(Task):
 
         self._log_lines.append(line)
 
+    @_t.override
     def layout(self, rc: RenderContext) -> tuple[int, int]:
         n = min(len(self._log_lines), self._max_lines)
         return 1, 1 + n
 
+    @_t.override
     def draw(self, rc: RenderContext):
         self._draw_task(rc)
 
@@ -5114,18 +5347,18 @@ class _EventStreamState:
         self.key = key
         self.index = 0
 
-    def next(self):
+    def next(self) -> str:
         ch = self.peek()
         self.index += 1
         return ch
 
-    def peek(self):
+    def peek(self) -> str:
         if self.index >= len(self.key):
             return ""
         else:
             return self.key[self.index]
 
-    def tail(self):
+    def tail(self) -> str:
         return self.key[self.index :]
 
 

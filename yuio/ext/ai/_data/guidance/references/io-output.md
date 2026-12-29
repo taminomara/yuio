@@ -362,12 +362,14 @@ protected hooks — **override, never call directly**:
 ```python
 def _print(self, msg: ColorizedString, ctx: ReprContext) -> None: ...
 def _get_indent(self, ctx: ReprContext, /) -> tuple[AnyString, AnyString]: ...
+def _default_width(self) -> int | None: ...
 ```
 
 `_print` is where a channel writes to its destination. `_get_indent` returns
 only the channel's own prefix for the first and the following lines, read
 before the message's scope opens (`("", "")` by default); `raw()` adds the
-message's marker after it.
+message's marker after it. `_default_width` returns the width for messages when
+the channel wasn't given one (`None` is unlimited).
 `MessageChannelBase._print` raises `NotImplementedError`: derive from
 `MessageChannelBase` and implement it (as `LogTask.channel` does), or derive
 from `MessageChannel` to inherit the direct write to `term.ostream`.

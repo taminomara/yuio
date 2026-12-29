@@ -66,6 +66,7 @@ import selectors
 import subprocess
 import threading
 
+import yuio._typing_ext as _tx
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -181,6 +182,7 @@ def with_prefix(handler: Handler, prefix: str = "-> ") -> _t.Callable[..., None]
     return wrapped
 
 
+@_t.final
 @dataclasses.dataclass
 class ExecResult(_t.Generic[T]):
     """Result of a captured :func:`exec` call.
@@ -201,6 +203,7 @@ class ExecResult(_t.Generic[T]):
     stderr: T
 
 
+@_tx.open
 class ExecError(subprocess.CalledProcessError):
     """
     Raised when executed command returns a non-zero status.
@@ -228,7 +231,8 @@ class ExecError(subprocess.CalledProcessError):
 
     """
 
-    def __str__(self):
+    @_t.override
+    def __str__(self) -> str:
         res = super().__str__()
         if stderr := getattr(self, "stderr", None):
             if isinstance(stderr, bytes):

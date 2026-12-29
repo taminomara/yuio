@@ -120,6 +120,7 @@ from dataclasses import dataclass
 import yuio
 from yuio.util import dedent as _dedent
 
+import yuio._typing_ext as _tx
 from typing import TYPE_CHECKING
 from typing import ClassVar as _ClassVar
 
@@ -177,6 +178,7 @@ else:  # pragma: no cover
     JsonValue: _t.TypeAlias = _JsonValue  # type: ignore
 
 
+@_t.final
 class JsonSchemaContext:
     """
     Context for building schema.
@@ -258,6 +260,7 @@ class JsonSchemaContext:
         return schema
 
 
+@_tx.sealed
 @dataclass(frozen=True, slots=True, init=False)
 class JsonSchemaType(abc.ABC):
     """
@@ -299,10 +302,12 @@ class JsonSchemaType(abc.ABC):
 
         raise NotImplementedError()
 
+    @_t.override
     def __str__(self) -> str:
         return self.pprint()
 
 
+@_t.final
 @dataclass(frozen=True, slots=True)
 class Ref(JsonSchemaType):
     """
@@ -330,13 +335,16 @@ class Ref(JsonSchemaType):
 
     """
 
+    @_t.override
     def render(self) -> dict[str, JsonValue]:
         return {"$ref": self.ref}
 
+    @_t.override
     def pprint(self) -> str:
         return self.name or self.ref.removeprefix("#/$defs/")
 
 
+@_t.final
 @dataclass(frozen=True, slots=True)
 class Array(JsonSchemaType):
     """
@@ -356,16 +364,19 @@ class Array(JsonSchemaType):
 
     """
 
+    @_t.override
     def render(self) -> dict[str, JsonValue]:
         schema: dict[str, JsonValue] = {"type": "array", "items": self.item.render()}
         if self.unique_items:
             schema["uniqueItems"] = True
         return schema
 
+    @_t.override
     def remove_opaque(self) -> JsonSchemaType | None:
         item = self.item.remove_opaque()
         return Array(item, self.unique_items) if item is not None else None
 
+    @_t.override
     def pprint(self) -> str:
         if self.item.precedence >= self.precedence:
             return f"{self.item.pprint()}[]"
@@ -373,6 +384,7 @@ class Array(JsonSchemaType):
             return f"({self.item.pprint()})[]"
 
 
+@_t.final
 @dataclass(frozen=True, slots=True)
 class Tuple(JsonSchemaType):
     """
@@ -386,6 +398,7 @@ class Tuple(JsonSchemaType):
 
     """
 
+    @_t.override
     def render(self) -> dict[str, JsonValue]:
         return {
             "type": "array",
@@ -395,6 +408,7 @@ class Tuple(JsonSchemaType):
             "additionalItems": False,
         }
 
+    @_t.override
     def remove_opaque(self) -> JsonSchemaType | None:
         return Tuple(
             [
@@ -404,10 +418,12 @@ class Tuple(JsonSchemaType):
             ]
         )
 
+    @_t.override
     def pprint(self) -> str:
         return f"[{', '.join(item.pprint() for item in self.items)}]"
 
 
+@_t.final
 @dataclass(frozen=True, slots=True)
 class Dict(JsonSchemaType):
     """
@@ -428,6 +444,7 @@ class Dict(JsonSchemaType):
 
     """
 
+    @_t.override
     def render(self) -> dict[str, JsonValue]:
         schema: dict[str, JsonValue] = Array(Tuple([self.key, self.value])).render()
 
@@ -459,6 +476,7 @@ class Dict(JsonSchemaType):
             schema["additionalProperties"] = False
         return schema
 
+    @_t.override
     def remove_opaque(self) -> JsonSchemaType | None:
         key = self.key.remove_opaque()
         value = self.value.remove_opaque()
@@ -467,6 +485,7 @@ class Dict(JsonSchemaType):
         else:
             return None
 
+    @_t.override
     def pprint(self) -> str:
         return f"{{[{self.key.pprint()}]: {self.value.pprint()}}}"
 
@@ -479,6 +498,7 @@ def _is_string_like(schema: JsonSchemaType):
     )
 
 
+@_t.final
 @dataclass(frozen=True, slots=True)
 class Null(JsonSchemaType):
     """
@@ -486,13 +506,16 @@ class Null(JsonSchemaType):
 
     """
 
+    @_t.override
     def render(self) -> dict[str, JsonValue]:
         return {"type": "null"}
 
+    @_t.override
     def pprint(self) -> str:
         return "null"
 
 
+@_t.final
 @dataclass(frozen=True, slots=True)
 class Boolean(JsonSchemaType):
     """
@@ -500,13 +523,16 @@ class Boolean(JsonSchemaType):
 
     """
 
+    @_t.override
     def render(self) -> dict[str, JsonValue]:
         return {"type": "boolean"}
 
+    @_t.override
     def pprint(self) -> str:
         return "boolean"
 
 
+@_tx.sealed
 @dataclass(frozen=True, slots=True)
 class Number(JsonSchemaType):
     """
@@ -514,13 +540,16 @@ class Number(JsonSchemaType):
 
     """
 
+    @_t.override
     def render(self) -> dict[str, JsonValue]:
         return {"type": "number"}
 
+    @_t.override
     def pprint(self) -> str:
         return "number"
 
 
+@_t.final
 @dataclass(frozen=True, slots=True)
 class Integer(Number):
     """
@@ -528,13 +557,16 @@ class Integer(Number):
 
     """
 
+    @_t.override
     def render(self) -> dict[str, JsonValue]:
         return {"type": "integer"}
 
+    @_t.override
     def pprint(self) -> str:
         return "integer"
 
 
+@_t.final
 @dataclass(frozen=True, slots=True)
 class String(JsonSchemaType):
     """
@@ -548,16 +580,19 @@ class String(JsonSchemaType):
 
     """
 
+    @_t.override
     def render(self) -> dict[str, JsonValue]:
         schema: dict[str, JsonValue] = {"type": "string"}
         if self.pattern is not None:
             schema["pattern"] = self.pattern
         return schema
 
+    @_t.override
     def pprint(self) -> str:
         return "string"
 
 
+@_t.final
 @dataclass(frozen=True, slots=True)
 class Any(JsonSchemaType):
     """
@@ -565,13 +600,16 @@ class Any(JsonSchemaType):
 
     """
 
+    @_t.override
     def render(self) -> dict[str, JsonValue]:
         return {}
 
+    @_t.override
     def pprint(self) -> str:
         return "any"
 
 
+@_t.final
 @dataclass(frozen=True, slots=True)
 class Never(JsonSchemaType):
     """
@@ -579,13 +617,16 @@ class Never(JsonSchemaType):
 
     """
 
+    @_t.override
     def render(self) -> dict[str, JsonValue]:
         return {"allOf": [False]}
 
+    @_t.override
     def pprint(self) -> str:
         return "never"
 
 
+@_t.final
 @dataclass(frozen=True, slots=True, init=False)
 class OneOf(JsonSchemaType):
     """
@@ -618,9 +659,11 @@ class OneOf(JsonSchemaType):
         object.__setattr__(self, "items", flatten)
         return self
 
+    @_t.override
     def render(self) -> dict[str, JsonValue]:
         return {"oneOf": [item.render() for item in self.items]}
 
+    @_t.override
     def remove_opaque(self) -> JsonSchemaType | None:
         items = [
             clear for item in self.items if (clear := item.remove_opaque()) is not None
@@ -630,6 +673,7 @@ class OneOf(JsonSchemaType):
         else:
             return None
 
+    @_t.override
     def pprint(self) -> str:
         return " | ".join(
             f"{item}" if item.precedence >= self.precedence else f"({item})"
@@ -637,6 +681,7 @@ class OneOf(JsonSchemaType):
         )
 
 
+@_t.final
 @dataclass(frozen=True, slots=True, init=False)
 class AllOf(JsonSchemaType):
     """
@@ -669,9 +714,11 @@ class AllOf(JsonSchemaType):
         object.__setattr__(self, "items", flatten)
         return self
 
+    @_t.override
     def render(self) -> dict[str, JsonValue]:
         return {"allOf": [item.render() for item in self.items]}
 
+    @_t.override
     def remove_opaque(self) -> JsonSchemaType | None:
         items = [
             clear for item in self.items if (clear := item.remove_opaque()) is not None
@@ -681,6 +728,7 @@ class AllOf(JsonSchemaType):
         else:
             return None
 
+    @_t.override
     def pprint(self) -> str:
         return " & ".join(
             f"{item}" if item.precedence >= self.precedence else f"({item})"
@@ -688,6 +736,7 @@ class AllOf(JsonSchemaType):
         )
 
 
+@_t.final
 @dataclass(frozen=True, slots=True, init=False)
 class AnyOf(JsonSchemaType):
     """
@@ -720,9 +769,11 @@ class AnyOf(JsonSchemaType):
         object.__setattr__(self, "items", flatten)
         return self
 
+    @_t.override
     def render(self) -> dict[str, JsonValue]:
         return {"anyOf": [item.render() for item in self.items]}
 
+    @_t.override
     def remove_opaque(self) -> JsonSchemaType | None:
         items = [
             clear for item in self.items if (clear := item.remove_opaque()) is not None
@@ -732,6 +783,7 @@ class AnyOf(JsonSchemaType):
         else:
             return None
 
+    @_t.override
     def pprint(self) -> str:
         return " | ".join(
             f"{item}" if item.precedence >= self.precedence else f"({item})"
@@ -739,6 +791,7 @@ class AnyOf(JsonSchemaType):
         )
 
 
+@_t.final
 @dataclass(frozen=True, slots=True)
 class Enum(JsonSchemaType):
     """
@@ -761,6 +814,7 @@ class Enum(JsonSchemaType):
 
     """
 
+    @_t.override
     def render(self) -> dict[str, JsonValue]:
         if self.descriptions is None:
             return {"enum": list(self.constants)}
@@ -776,10 +830,12 @@ class Enum(JsonSchemaType):
                 ]
             }
 
+    @_t.override
     def pprint(self) -> str:
         return " | ".join(f"{json.dumps(item)}" for item in self.constants)
 
 
+@_t.final
 @dataclass(frozen=True, slots=True)
 class Object(JsonSchemaType):
     """
@@ -793,6 +849,7 @@ class Object(JsonSchemaType):
 
     """
 
+    @_t.override
     def render(self) -> dict[str, JsonValue]:
         return {
             "type": "object",
@@ -802,6 +859,7 @@ class Object(JsonSchemaType):
             "additionalProperties": False,
         }
 
+    @_t.override
     def remove_opaque(self) -> JsonSchemaType | None:
         properties = {
             name: clear
@@ -813,6 +871,7 @@ class Object(JsonSchemaType):
         else:
             return None
 
+    @_t.override
     def pprint(self) -> str:
         items = ", ".join(
             f"{name}: {item.pprint()}" for name, item in self.properties.items()
@@ -820,6 +879,7 @@ class Object(JsonSchemaType):
         return f"{{{items}}}"
 
 
+@_t.final
 @dataclass(frozen=True, slots=True)
 class Opaque(JsonSchemaType):
     """
@@ -835,16 +895,20 @@ class Opaque(JsonSchemaType):
 
     """
 
+    @_t.override
     def render(self) -> dict[str, JsonValue]:
         return self.schema
 
+    @_t.override
     def remove_opaque(self) -> JsonSchemaType | None:
         return None
 
+    @_t.override
     def pprint(self) -> str:
         return "..."
 
 
+@_t.final
 @dataclass(frozen=True, slots=True)
 class Meta(JsonSchemaType):
     """
@@ -877,9 +941,11 @@ class Meta(JsonSchemaType):
     """
 
     @property
-    def precedence(self):  # pyright: ignore[reportIncompatibleVariableOverride]  # ty: ignore[incompatible-property-override]
+    @_t.override
+    def precedence(self) -> int:  # pyright: ignore[reportIncompatibleVariableOverride]  # ty: ignore[incompatible-property-override]
         return 3 if self.title else self.item.precedence
 
+    @_t.override
     def render(self) -> dict[str, JsonValue]:
         schema = self.item.render()
         if self.title is not None:
@@ -890,6 +956,7 @@ class Meta(JsonSchemaType):
             schema["default"] = self.default
         return schema
 
+    @_t.override
     def remove_opaque(self) -> JsonSchemaType | None:
         item = self.item.remove_opaque()
         if item is not None:
@@ -897,5 +964,6 @@ class Meta(JsonSchemaType):
         else:
             return None
 
+    @_t.override
     def pprint(self) -> str:
         return self.title or self.item.pprint()

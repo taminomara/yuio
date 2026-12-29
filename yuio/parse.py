@@ -444,6 +444,12 @@ does the matching:
 
 .. autofunction:: register_type_hint_conversion_for(ty: Any, cb: Cb) -> Cb
 
+.. type:: FromTypeHintCallback
+    :canonical: typing.Callable[[type, type | None, tuple[object, ...]], Parser[object] | None]
+
+    Builds a parser from a type hint, its origin and its arguments, or returns
+    :data:`None` if it does not handle this hint.
+
 When implementing a callback, you might need to specify a delimiter
 for a collection parser. Use :func:`suggest_delim_for_type_hint_conversion`:
 
@@ -529,6 +535,7 @@ __all__ = [
     "File",
     "Float",
     "Fraction",
+    "FromTypeHintCallback",
     "FrozenSet",
     "Ge",
     "GitRepo",
@@ -596,6 +603,7 @@ TU = _t.TypeVar("TU", bound=tuple[object, ...])
 Params = _t.ParamSpec("Params")
 
 
+@_tx.open
 class ParsingError(yuio.PrettyException, ValueError, argparse.ArgumentTypeError):
     """PrettyException(msg: typing.LiteralString, /, *args: typing.Any, ctx: ConfigParsingContext | StrParsingContext | None = None, fallback_msg: typing.LiteralString | None = None, **kwargs)
     PrettyException(msg: str, /, *, ctx: ConfigParsingContext | StrParsingContext | None = None, fallback_msg: typing.LiteralString | None = None, **kwargs)
@@ -635,7 +643,7 @@ class ParsingError(yuio.PrettyException, ValueError, argparse.ArgumentTypeError)
         self,
         msg: _t.LiteralString,
         /,
-        *args,
+        *args: _t.Any,
         fallback_msg: _t.LiteralString | None = None,
         ctx: ConfigParsingContext | StrParsingContext | None = None,
         raw: str | None = None,
@@ -726,7 +734,7 @@ class ParsingError(yuio.PrettyException, ValueError, argparse.ArgumentTypeError)
         pos: tuple[int, int] | None = None,
         n_arg: int | None = None,
         path: list[tuple[_t.Any, str | None]] | None = None,
-    ):
+    ) -> _t.Self:
         """type_mismatch(value: _t.Any, /, *expected: type | str, **kwargs)
 
         Make an error with a standard message "expected type X, got type Y".
@@ -775,6 +783,7 @@ class ParsingError(yuio.PrettyException, ValueError, argparse.ArgumentTypeError)
             self.pos = (ctx.start, ctx.end)
             self.n_arg = ctx.n_arg
 
+    @_t.override
     def to_colorable(self) -> yuio.string.Colorable:
         colorable = super().to_colorable()
         if self.path:
@@ -796,6 +805,7 @@ class ParsingError(yuio.PrettyException, ValueError, argparse.ArgumentTypeError)
 _MAX_LISTED_VALUES = 10
 
 
+@_tx.open
 class PartialParser(abc.ABC):
     """
     An interface of a partial parser.
@@ -803,11 +813,14 @@ class PartialParser(abc.ABC):
     """
 
     def __init__(self):
-        self.__orig_traceback = traceback.extract_stack()
-        while self.__orig_traceback and self.__orig_traceback[-1].filename.endswith(
-            "yuio/parse.py"
+        self._yuio_internal__orig_traceback = traceback.extract_stack()
+        while (
+            self._yuio_internal__orig_traceback
+            and self._yuio_internal__orig_traceback[-1].filename.endswith(
+                "yuio/parse.py"
+            )
         ):
-            self.__orig_traceback.pop()
+            self._yuio_internal__orig_traceback.pop()
         super().__init__()
 
     def _get_orig_traceback(self) -> traceback.StackSummary:
@@ -816,10 +829,10 @@ class PartialParser(abc.ABC):
 
         """
 
-        return self.__orig_traceback  # pragma: no cover
+        return self._yuio_internal__orig_traceback  # pragma: no cover
 
     @contextlib.contextmanager
-    def _patch_stack_summary(self):
+    def _patch_stack_summary(self) -> _t.Iterator[None]:
         """
         Attach original traceback to any exception that's raised
         within this context manager.
@@ -830,7 +843,7 @@ class PartialParser(abc.ABC):
             yield
         except Exception as e:
             stack_summary_text = "Traceback (most recent call last):\n" + "".join(
-                self.__orig_traceback.format()
+                self._yuio_internal__orig_traceback.format()
             )
             e.args = (
                 (
@@ -877,6 +890,7 @@ class PartialParser(abc.ABC):
         return _copy(self)  # pyright: ignore[reportReturnType]  # ty: ignore[invalid-explicit-return] # pyrefly: ignore[bad-return]
 
 
+@_tx.open
 class Parser(PartialParser, _t.Generic[T_co]):
     """
     Base class for parsers.
@@ -884,7 +898,7 @@ class Parser(PartialParser, _t.Generic[T_co]):
     """
 
     # Original type hint from which this parser was derived.
-    __typehint: _t.Any = None
+    _yuio_internal__typehint: _t.Any = None
 
     __wrapped_parser__: Parser[object] | None = None
     """
@@ -1319,10 +1333,12 @@ class Parser(PartialParser, _t.Generic[T_co]):
 
         raise NotImplementedError()
 
-    def __repr__(self):
+    @_t.override
+    def __repr__(self) -> str:
         return self.__class__.__name__
 
 
+@_tx.open
 class ValueParser(Parser[T], PartialParser, _t.Generic[T]):
     """
     Base implementation for a parser that returns a single value.
@@ -1372,17 +1388,18 @@ class ValueParser(Parser[T], PartialParser, _t.Generic[T]):
 
     """
 
-    def __init__(self, ty: type[T], /, *args, **kwargs):
+    def __init__(self, ty: type[T], /, *args: _t.Any, **kwargs: _t.Any):
         super().__init__(*args, **kwargs)
 
-        self._value_type = ty
+        self._value_type: type[T] = ty
         """
         Type of the produced value, used in :meth:`~Parser.check_type`.
 
         """
 
+    @_t.override
     def wrap(self, parser: Parser[_t.Any]) -> _t.Self:
-        typehint = getattr(parser, "_Parser__typehint", None)
+        typehint = parser._yuio_internal__typehint
         if typehint is None:
             with self._patch_stack_summary():
                 raise TypeError(
@@ -1414,34 +1431,43 @@ class ValueParser(Parser[T], PartialParser, _t.Generic[T]):
                 )
         return super().wrap(parser)  # pyright: ignore[reportReturnType]  # ty: ignore[invalid-explicit-return] # pyrefly: ignore[bad-return]
 
+    @_t.override
     def parse_many_with_ctx(self, ctxs: _t.Sequence[StrParsingContext], /) -> T:
         raise RuntimeError("unable to parse multiple values")
 
+    @_t.override
     def supports_parse_many(self) -> bool:
         return False
 
+    @_t.override
     def get_nargs(self) -> _t.Literal["+", "*"] | int:
         return 1
 
+    @_t.override
     def check_type(self, value: object, /) -> _t.TypeGuard[T]:
         return isinstance(value, self._value_type)
 
+    @_t.override
     def describe(self) -> yuio.desc.Desc:
         return yuio.desc.Metavar(
             f"<{_to_dash_case(self.__class__.__name__)}>", discardable=True
         )
 
+    @_t.override
     def describe_value(self, value: object, /) -> str:
         if not self.check_type(value):
             raise self._type_error(value)
         return str(value) or "<empty>"
 
+    @_t.override
     def options(self) -> _t.Collection[yuio.widget.Option[T]] | None:
         return None
 
+    @_t.override
     def completer(self) -> yuio.complete.Completer | None:
         return None
 
+    @_t.override
     def widget(
         self,
         default: object | yuio.Missing,
@@ -1466,15 +1492,18 @@ class ValueParser(Parser[T], PartialParser, _t.Generic[T]):
             ),
         )
 
+    @_t.override
     def is_secret(self) -> bool:
         return False
 
+    @_t.override
     def post_validate_with_ctx(
         self, ctx: ConfigParsingContext, value: object, /
     ) -> None:
         pass
 
 
+@_tx.open
 class WrappingParser(Parser[T], _t.Generic[T, U]):
     """
     A base for a parser that wraps another parser and alters its output.
@@ -1511,8 +1540,8 @@ class WrappingParser(Parser[T], _t.Generic[T, U]):
 
         def __new__(cls, *args, **kwargs) -> _t.Any: ...
 
-    def __init__(self, inner: U | None, /, *args, **kwargs):
-        self.__inner = inner
+    def __init__(self, inner: U | None, /, *args: _t.Any, **kwargs: _t.Any):
+        self._yuio_internal__inner = inner
         super().__init__(*args, **kwargs)
 
     @property
@@ -1530,14 +1559,14 @@ class WrappingParser(Parser[T], _t.Generic[T, U]):
 
         """
 
-        if self.__inner is None:
+        if self._yuio_internal__inner is None:
             with self._patch_stack_summary():
                 raise TypeError(f"{self.__class__.__name__} requires an inner parser")
-        return self.__inner
+        return self._yuio_internal__inner
 
     @_inner.setter
     def _inner(self, inner: U):
-        if self.__inner is not None:
+        if self._yuio_internal__inner is not None:
             with self._patch_stack_summary():
                 raise TypeError(
                     f"don't provide inner parser when using {self.__class__.__name__}"
@@ -1551,7 +1580,7 @@ class WrappingParser(Parser[T], _t.Generic[T, U]):
                     "    field: typing.Annotated[list[str], List(delimiter=';')]\n"
                     "                                       ^^^^^^^^^^^^^^^^^^^"
                 )
-        self.__inner = inner
+        self._yuio_internal__inner = inner
 
     @property
     def _inner_raw(self) -> U | None:
@@ -1560,9 +1589,10 @@ class WrappingParser(Parser[T], _t.Generic[T, U]):
 
         """
 
-        return self.__inner
+        return self._yuio_internal__inner
 
 
+@_tx.open
 class MappingParser(WrappingParser[T, Parser[U]], _t.Generic[T, U]):
     """
     This is base abstraction for :class:`Map` and :class:`Optional`.
@@ -1590,39 +1620,49 @@ class MappingParser(WrappingParser[T, Parser[U]], _t.Generic[T, U]):
     def __init__(self, inner: Parser[U] | None, /):
         super().__init__(inner)
 
+    @_t.override
     def wrap(self, parser: Parser[_t.Any]) -> Parser[_t.Any]:
         result = super().wrap(parser)
         result._inner = parser  # pyright: ignore[reportAttributeAccessIssue]  # ty: ignore[missing-attribute] # pyrefly: ignore[missing-attribute]
         return result
 
+    @_t.override
     def supports_parse_many(self) -> bool:
         return self._inner.supports_parse_many()
 
+    @_t.override
     def get_nargs(self) -> _t.Literal["+", "*"] | int:
         return self._inner.get_nargs()
 
+    @_t.override
     def describe(self) -> yuio.desc.Desc:
         return self._inner.describe()
 
+    @_t.override
     def completer(self) -> yuio.complete.Completer | None:
         return self._inner.completer()
 
+    @_t.override
     def to_json_schema(
         self, ctx: yuio.json_schema.JsonSchemaContext, /
     ) -> yuio.json_schema.JsonSchemaType:
         return self._inner.to_json_schema(ctx)
 
+    @_t.override
     def is_secret(self) -> bool:
         return self._inner.is_secret()
 
-    def __repr__(self):
+    @_t.override
+    def __repr__(self) -> str:
         return f"{self.__class__.__name__}({self._inner_raw!r})"
 
     @property
-    def __wrapped_parser__(self):  # pyright: ignore[reportIncompatibleVariableOverride]  # ty: ignore[incompatible-property-override]
+    @_t.override
+    def __wrapped_parser__(self) -> Parser[U] | None:  # pyright: ignore[reportIncompatibleVariableOverride]  # ty: ignore[incompatible-property-override]
         return self._inner_raw
 
 
+@_tx.sealed
 class Map(MappingParser[T, U], _t.Generic[T, U]):
     """Map(inner: Parser[U], fn: typing.Callable[[U], T], rev: typing.Callable[[T | object], U] | None = None, /)
 
@@ -1684,7 +1724,7 @@ class Map(MappingParser[T, U], _t.Generic[T, U]):
 
         def __new__(cls, *args, **kwargs) -> _t.Any: ...
 
-    def __init__(self, *args):
+    def __init__(self, *args: _t.Any):
         inner: Parser[U] | None = None
         fn: _t.Callable[[U], T]
         rev: _t.Callable[[T | object], U] | None = None
@@ -1705,6 +1745,7 @@ class Map(MappingParser[T, U], _t.Generic[T, U]):
         self._rev = rev
         super().__init__(inner)
 
+    @_t.override
     def parse_with_ctx(self, ctx: StrParsingContext, /) -> T:
         res = self._inner.parse_with_ctx(ctx)
         try:
@@ -1713,9 +1754,11 @@ class Map(MappingParser[T, U], _t.Generic[T, U]):
             e.set_ctx(ctx)
             raise
 
+    @_t.override
     def parse_many_with_ctx(self, ctxs: _t.Sequence[StrParsingContext], /) -> T:
         return self._fn(self._inner.parse_many_with_ctx(ctxs))
 
+    @_t.override
     def parse_config_with_ctx(self, ctx: ConfigParsingContext, /) -> T:
         res = self._inner.parse_config_with_ctx(ctx)
         try:
@@ -1724,14 +1767,17 @@ class Map(MappingParser[T, U], _t.Generic[T, U]):
             e.set_ctx(ctx)
             raise
 
+    @_t.override
     def check_type(self, value: object, /) -> _t.TypeGuard[T]:
         return True
 
+    @_t.override
     def describe_value(self, value: object, /) -> str:
         if self._rev:
             value = self._rev(value)
         return self._inner.describe_value(value)
 
+    @_t.override
     def options(self) -> _t.Collection[yuio.widget.Option[T]] | None:
         options = self._inner.options()
         if options is not None:
@@ -1745,6 +1791,7 @@ class Map(MappingParser[T, U], _t.Generic[T, U]):
         else:
             return None
 
+    @_t.override
     def widget(
         self,
         default: object | yuio.Missing,
@@ -1757,11 +1804,13 @@ class Map(MappingParser[T, U], _t.Generic[T, U]):
             lambda v: self._fn(v) if v is not yuio.MISSING else yuio.MISSING,
         )
 
+    @_t.override
     def to_json_value(self, value: object, /) -> yuio.json_schema.JsonValue:
         if self._rev:
             value = self._rev(value)
         return self._inner.to_json_value(value)
 
+    @_t.override
     def post_validate_with_ctx(
         self, ctx: ConfigParsingContext, value: object, /
     ) -> None:
@@ -1902,6 +1951,7 @@ def Regex(*args, group: int | str = 0) -> _t.Any:
     return Map(inner, mapper)  # type: ignore
 
 
+@_tx.open
 class Apply(MappingParser[T, T], _t.Generic[T]):
     """Apply(inner: Parser[T], fn: typing.Callable[[T], None], /)
 
@@ -1935,7 +1985,7 @@ class Apply(MappingParser[T, T], _t.Generic[T]):
 
         def __new__(cls, *args, **kwargs) -> _t.Any: ...
 
-    def __init__(self, *args):
+    def __init__(self, *args: _t.Any):
         inner: Parser[T] | None
         fn: _t.Callable[[T], None]
         if len(args) == 1:
@@ -1945,44 +1995,52 @@ class Apply(MappingParser[T, T], _t.Generic[T]):
         else:
             raise TypeError(f"expected 1 or 2 positional arguments, got {len(args)}")
 
-        self._fn = fn
+        self._yuio_internal__fn = fn
         super().__init__(inner)
 
+    @_t.override
     def parse_with_ctx(self, ctx: StrParsingContext, /) -> T:
         result = self._inner.parse_with_ctx(ctx)
         try:
-            self._fn(result)
+            self._yuio_internal__fn(result)
         except ParsingError as e:
             e.set_ctx(ctx)
             raise
         return result
 
+    @_t.override
     def parse_many_with_ctx(self, ctxs: _t.Sequence[StrParsingContext], /) -> T:
         result = self._inner.parse_many_with_ctx(ctxs)
-        self._fn(result)
+        self._yuio_internal__fn(result)
         return result
 
+    @_t.override
     def parse_config_with_ctx(self, ctx: ConfigParsingContext, /) -> T:
         result = self._inner.parse_config_with_ctx(ctx)
         try:
-            self._fn(result)
+            self._yuio_internal__fn(result)
         except ParsingError as e:
             e.set_ctx(ctx)
             raise
         return result
 
+    @_t.override
     def check_type(self, value: object, /) -> _t.TypeGuard[T]:
         return True
 
+    @_t.override
     def describe_value(self, value: object, /) -> str:
         return self._inner.describe_value(value)
 
+    @_t.override
     def options(self) -> _t.Collection[yuio.widget.Option[T]] | None:
         return self._inner.options()
 
+    @_t.override
     def completer(self) -> yuio.complete.Completer | None:
         return self._inner.completer()
 
+    @_t.override
     def widget(
         self,
         default: object | yuio.Missing,
@@ -1992,23 +2050,27 @@ class Apply(MappingParser[T, T], _t.Generic[T]):
     ) -> yuio.widget.Widget[T | yuio.Missing]:
         return yuio.widget.Apply(
             self._inner.widget(default, input_description, default_description),
-            lambda v: self._fn(v) if v is not yuio.MISSING else None,
+            lambda v: self._yuio_internal__fn(v) if v is not yuio.MISSING else None,
         )
 
+    @_t.override
     def to_json_schema(
         self, ctx: yuio.json_schema.JsonSchemaContext, /
     ) -> yuio.json_schema.JsonSchemaType:
         return self._inner.to_json_schema(ctx)
 
+    @_t.override
     def to_json_value(self, value: object, /) -> yuio.json_schema.JsonValue:
         return self._inner.to_json_value(value)
 
+    @_t.override
     def post_validate_with_ctx(
         self, ctx: ConfigParsingContext, value: object, /
     ) -> None:
         self._inner.post_validate_with_ctx(ctx, value)
 
 
+@_tx.open
 class ValidatingParser(Apply[T], _t.Generic[T]):
     """
     Base implementation for a parser that validates result of another parser.
@@ -2067,6 +2129,7 @@ class ValidatingParser(Apply[T], _t.Generic[T]):
         raise NotImplementedError()
 
 
+@_tx.sealed
 class Str(ValueParser[str]):
     """
     Parser for str values.
@@ -2076,25 +2139,30 @@ class Str(ValueParser[str]):
     def __init__(self):
         super().__init__(str)
 
+    @_t.override
     def parse_with_ctx(self, ctx: StrParsingContext, /) -> str:
         return str(ctx.value)
 
+    @_t.override
     def parse_config_with_ctx(self, ctx: ConfigParsingContext, /) -> str:
         if not isinstance(ctx.value, str):
             raise ParsingError.type_mismatch(ctx.value, str, ctx=ctx)
         return str(ctx.value)
 
+    @_t.override
     def to_json_schema(
         self, ctx: yuio.json_schema.JsonSchemaContext, /
     ) -> yuio.json_schema.JsonSchemaType:
         return yuio.json_schema.String()
 
+    @_t.override
     def to_json_value(self, value: object, /) -> yuio.json_schema.JsonValue:
         if not self.check_type(value):
             raise self._type_error(value)
         return value
 
 
+@_t.final
 class Int(ValueParser[int]):
     """
     Parser for int values.
@@ -2104,6 +2172,7 @@ class Int(ValueParser[int]):
     def __init__(self):
         super().__init__(int)
 
+    @_t.override
     def parse_with_ctx(self, ctx: StrParsingContext, /) -> int:
         ctx = ctx.strip_if_non_space()
         try:
@@ -2138,6 +2207,7 @@ class Int(ValueParser[int]):
                 fallback_msg="Can't parse value as `int`",
             ) from None
 
+    @_t.override
     def parse_config_with_ctx(self, ctx: ConfigParsingContext, /) -> int:
         value = ctx.value
         if isinstance(value, float):
@@ -2148,17 +2218,20 @@ class Int(ValueParser[int]):
             raise ParsingError.type_mismatch(value, int, ctx=ctx)
         return value
 
+    @_t.override
     def to_json_schema(
         self, ctx: yuio.json_schema.JsonSchemaContext, /
     ) -> yuio.json_schema.JsonSchemaType:
         return yuio.json_schema.Integer()
 
+    @_t.override
     def to_json_value(self, value: object, /) -> yuio.json_schema.JsonValue:
         if not self.check_type(value):
             raise self._type_error(value)
         return value
 
 
+@_t.final
 class Float(ValueParser[float]):
     """
     Parser for float values.
@@ -2168,6 +2241,7 @@ class Float(ValueParser[float]):
     def __init__(self):
         super().__init__(float)
 
+    @_t.override
     def parse_with_ctx(self, ctx: StrParsingContext, /) -> float:
         ctx = ctx.strip_if_non_space()
         try:
@@ -2180,23 +2254,27 @@ class Float(ValueParser[float]):
                 fallback_msg="Can't parse value as `float`",
             ) from None
 
+    @_t.override
     def parse_config_with_ctx(self, ctx: ConfigParsingContext, /) -> float:
         value = ctx.value
         if not isinstance(value, (float, int)):
             raise ParsingError.type_mismatch(value, float, ctx=ctx)
         return value
 
+    @_t.override
     def to_json_schema(
         self, ctx: yuio.json_schema.JsonSchemaContext, /
     ) -> yuio.json_schema.JsonSchemaType:
         return yuio.json_schema.Number()
 
+    @_t.override
     def to_json_value(self, value: object, /) -> yuio.json_schema.JsonValue:
         if not self.check_type(value):
             raise self._type_error(value)
         return value
 
 
+@_t.final
 class Bool(ValueParser[bool]):
     """
     Parser for bool values, such as ``"yes"`` or ``"no"``.
@@ -2206,6 +2284,7 @@ class Bool(ValueParser[bool]):
     def __init__(self):
         super().__init__(bool)
 
+    @_t.override
     def parse_with_ctx(self, ctx: StrParsingContext, /) -> bool:
         ctx = ctx.strip_if_non_space()
         value = ctx.value.casefold()
@@ -2221,26 +2300,31 @@ class Bool(ValueParser[bool]):
                 fallback_msg="Can't parse value as `bool`",
             )
 
+    @_t.override
     def parse_config_with_ctx(self, ctx: ConfigParsingContext, /) -> bool:
         value = ctx.value
         if not isinstance(value, bool):
             raise ParsingError.type_mismatch(value, bool, ctx=ctx)
         return value
 
+    @_t.override
     def describe(self) -> yuio.desc.Desc:
         return yuio.desc.Choice(("yes", "no"))
 
+    @_t.override
     def describe_value(self, value: object, /) -> str:
         if not self.check_type(value):
             raise self._type_error(value)
         return "yes" if value else "no"
 
+    @_t.override
     def options(self) -> _t.Collection[yuio.widget.Option[bool]] | None:
         return [
             yuio.widget.Option(True, display_text="yes"),
             yuio.widget.Option(False, display_text="no"),
         ]
 
+    @_t.override
     def completer(self) -> yuio.complete.Completer | None:
         return yuio.complete.Choice(
             [
@@ -2249,6 +2333,7 @@ class Bool(ValueParser[bool]):
             ]
         )
 
+    @_t.override
     def widget(
         self,
         default: object | yuio.Missing,
@@ -2273,11 +2358,13 @@ class Bool(ValueParser[bool]):
 
         return yuio.widget.Choice(options, default_index=default_index)
 
+    @_t.override
     def to_json_schema(
         self, ctx: yuio.json_schema.JsonSchemaContext, /
     ) -> yuio.json_schema.JsonSchemaType:
         return yuio.json_schema.Boolean()
 
+    @_t.override
     def to_json_value(self, value: object, /) -> yuio.json_schema.JsonValue:
         if not self.check_type(value):
             raise self._type_error(value)
@@ -2288,6 +2375,7 @@ class _EnumBase(WrappingParser[T, U], ValueParser[T], _t.Generic[T, U]):
     def __init__(self, inner: U | None = None, ty: type[T] | None = None, /):
         super().__init__(inner, ty)
 
+    @_t.override
     def wrap(self, parser: Parser[_t.Any]) -> _t.Self:
         result = super().wrap(parser)
         result._inner = parser._inner  # type: ignore
@@ -2324,6 +2412,7 @@ class _EnumBase(WrappingParser[T, U], ValueParser[T], _t.Generic[T, U]):
     def _get_desc(self) -> str:
         return repr(self)
 
+    @_t.override
     def parse_with_ctx(self, ctx: StrParsingContext, /) -> T:
         ctx = ctx.strip_if_non_space()
 
@@ -2355,6 +2444,7 @@ class _EnumBase(WrappingParser[T, U], ValueParser[T], _t.Generic[T, U]):
                 ctx=ctx,
             )
 
+    @_t.override
     def parse_config_with_ctx(self, ctx: ConfigParsingContext, /) -> T:
         value = ctx.value
 
@@ -2371,14 +2461,17 @@ class _EnumBase(WrappingParser[T, U], ValueParser[T], _t.Generic[T, U]):
             ctx=ctx,
         )
 
+    @_t.override
     def describe(self) -> yuio.desc.Desc:
         return yuio.desc.Choice(tuple(self._value_to_str(e) for e in self._get_items()))
 
+    @_t.override
     def describe_value(self, value: object, /) -> str:
         if not self.check_type(value):
             raise self._type_error(value)
         return self._value_to_str(value)
 
+    @_t.override
     def options(self) -> _t.Collection[yuio.widget.Option[T]]:
         docs = self._get_docs()
         options = []
@@ -2399,6 +2492,7 @@ class _EnumBase(WrappingParser[T, U], ValueParser[T], _t.Generic[T, U]):
             )
         return options
 
+    @_t.override
     def completer(self) -> yuio.complete.Completer | None:
         return yuio.complete.Choice(
             [
@@ -2407,6 +2501,7 @@ class _EnumBase(WrappingParser[T, U], ValueParser[T], _t.Generic[T, U]):
             ]
         )
 
+    @_t.override
     def widget(
         self,
         default: object | yuio.Missing,
@@ -2433,6 +2528,7 @@ class _EnumBase(WrappingParser[T, U], ValueParser[T], _t.Generic[T, U]):
 
         return yuio.widget.Choice(options, default_index=default_index)
 
+    @_t.override
     def to_json_schema(
         self, ctx: yuio.json_schema.JsonSchemaContext, /
     ) -> yuio.json_schema.JsonSchemaType:
@@ -2445,18 +2541,21 @@ class _EnumBase(WrappingParser[T, U], ValueParser[T], _t.Generic[T, U]):
 
         return yuio.json_schema.Enum(items, descriptions)  # type: ignore
 
+    @_t.override
     def to_json_value(self, value: object, /) -> yuio.json_schema.JsonValue:
         if not self.check_type(value):
             raise self._type_error(value)
         return self._value_to_json(value)
 
-    def __repr__(self):
+    @_t.override
+    def __repr__(self) -> str:
         if self._inner_raw is not None:
             return f"{self.__class__.__name__}({self._inner_raw!r})"
         else:
             return self.__class__.__name__
 
 
+@_t.final
 class Enum(_EnumBase[E, type[E]], _t.Generic[E]):
     """Enum(enum_type: typing.Type[E], /, *, by_name: bool | None = None, to_dash_case: bool | None = None, doc_inline: bool = False)
 
@@ -2520,29 +2619,29 @@ class Enum(_EnumBase[E, type[E]], _t.Generic[E]):
         to_dash_case: bool | None = None,
         doc_inline: bool | None = None,
     ):
-        self.__by_name = by_name
-        self.__to_dash_case = to_dash_case
-        self.__doc_inline = doc_inline
-        self.__docs = None
+        self._by_name_arg = by_name
+        self._to_dash_case_arg = to_dash_case
+        self._doc_inline_arg = doc_inline
+        self._docs = None
         super().__init__(enum_type, enum_type)
 
     @functools.cached_property
     def _by_name(self) -> bool:
-        by_name = self.__by_name
+        by_name = self._by_name_arg
         if by_name is None:
             by_name = getattr(self._inner, "__yuio_by_name__", False)
         return by_name
 
     @functools.cached_property
     def _to_dash_case(self) -> bool:
-        to_dash_case = self.__to_dash_case
+        to_dash_case = self._to_dash_case_arg
         if to_dash_case is None:
             to_dash_case = getattr(self._inner, "__yuio_to_dash_case__", False)
         return to_dash_case
 
     @functools.cached_property
     def _doc_inline(self) -> bool:
-        doc_inline = self.__doc_inline
+        doc_inline = self._doc_inline_arg
         if doc_inline is None:
             doc_inline = getattr(self._inner, "__yuio_doc_inline__", False)
         return doc_inline
@@ -2560,12 +2659,15 @@ class Enum(_EnumBase[E, type[E]], _t.Generic[E]):
             items[e] = name
         return items
 
+    @_t.override
     def _get_items(self) -> _t.Iterable[E]:
         return self._inner
 
+    @_t.override
     def _value_to_str(self, value: E) -> str:
         return self._map_cache[value]
 
+    @_t.override
     def _str_value_matches(self, value: E, given: str) -> bool:
         expected = self._map_cache[value]
 
@@ -2588,12 +2690,14 @@ class Enum(_EnumBase[E, type[E]], _t.Generic[E]):
         else:
             return False
 
+    @_t.override
     def _str_value_matches_prefix(self, value: E, given: str) -> bool:
         expected = self._map_cache[value]
         return isinstance(expected, str) and expected.casefold().startswith(
             given.casefold()
         )
 
+    @_t.override
     def _config_value_matches(self, value: E, given: object) -> bool:
         if given is value:
             return True
@@ -2605,6 +2709,7 @@ class Enum(_EnumBase[E, type[E]], _t.Generic[E]):
 
         return expected == given
 
+    @_t.override
     def _value_to_json(self, value: E) -> JsonValue:
         if self._by_name:
             res = value.name
@@ -2614,9 +2719,10 @@ class Enum(_EnumBase[E, type[E]], _t.Generic[E]):
             res = _to_dash_case(res)
         return res
 
+    @_t.override
     def _get_docs(self) -> dict[E, str | None]:
-        if self.__docs is not None:
-            return self.__docs
+        if self._docs is not None:
+            return self._docs
         docs = _find_docs(self._inner)
         res = {}
         for e in self._inner:
@@ -2629,9 +2735,11 @@ class Enum(_EnumBase[E, type[E]], _t.Generic[E]):
                 res[e] = text
         return res  # pyrefly: ignore[bad-return]
 
+    @_t.override
     def _get_desc(self) -> str:
         return self._inner.__name__
 
+    @_t.override
     def to_json_schema(
         self, ctx: yuio.json_schema.JsonSchemaContext, /
     ) -> yuio.json_schema.JsonSchemaType:
@@ -2650,7 +2758,8 @@ class Enum(_EnumBase[E, type[E]], _t.Generic[E]):
                 ),
             )
 
-    def __repr__(self):
+    @_t.override
+    def __repr__(self) -> str:
         if self._inner_raw is not None:
             return f"{self.__class__.__name__}({self._inner_raw!r})"
         else:
@@ -2671,6 +2780,7 @@ class _LiteralType:
         return instance in self._allowed_values
 
 
+@_t.final
 class Literal(_EnumBase[L, tuple[L, ...]], _t.Generic[L]):
     """
     Parser for literal values.
@@ -2721,16 +2831,20 @@ class Literal(_EnumBase[L, tuple[L, ...]], _t.Generic[L]):
             _LiteralType(literal_values),  # type: ignore
         )
 
+    @_t.override
     def wrap(self, parser: Parser[_t.Any]) -> _t.Self:
         with self._patch_stack_summary():
             raise TypeError(f"annotating a type with {self} is not supported")
 
+    @_t.override
     def _get_items(self) -> _t.Iterable[L]:
         return self._inner
 
+    @_t.override
     def _value_to_str(self, value: L) -> str:
         return str(self._converted_values.get(value, value))
 
+    @_t.override
     def _str_value_matches(self, value: L, given: str) -> bool:
         value = self._converted_values.get(value, value)
         if isinstance(value, str):
@@ -2752,18 +2866,22 @@ class Literal(_EnumBase[L, tuple[L, ...]], _t.Generic[L]):
         else:
             return False
 
+    @_t.override
     def _str_value_matches_prefix(self, value: L, given: str) -> bool:
         value = self._converted_values.get(value, value)
         return isinstance(value, str) and value.casefold().startswith(given.casefold())
 
+    @_t.override
     def _config_value_matches(self, value: L, given: object) -> bool:
         value = self._converted_values.get(value, value)
         return value == given
 
+    @_t.override
     def _value_to_json(self, value: L) -> JsonValue:
         return self._converted_values.get(value, value)
 
-    def __repr__(self):
+    @_t.override
+    def __repr__(self) -> str:
         if self._inner_raw is not None:
             values = map(self._value_to_str, self._inner_raw)
             return f"{self.__class__.__name__}({yuio.string.JoinRepr(values)})"
@@ -2771,6 +2889,7 @@ class Literal(_EnumBase[L, tuple[L, ...]], _t.Generic[L]):
             return self.__class__.__name__
 
 
+@_t.final
 class Decimal(ValueParser[decimal.Decimal]):
     """
     Parser for :class:`decimal.Decimal`.
@@ -2780,6 +2899,7 @@ class Decimal(ValueParser[decimal.Decimal]):
     def __init__(self):
         super().__init__(decimal.Decimal)
 
+    @_t.override
     def parse_with_ctx(self, ctx: StrParsingContext, /) -> decimal.Decimal:
         ctx = ctx.strip_if_non_space()
         try:
@@ -2792,6 +2912,7 @@ class Decimal(ValueParser[decimal.Decimal]):
                 fallback_msg="Can't parse value as `decimal`",
             ) from None
 
+    @_t.override
     def parse_config_with_ctx(self, ctx: ConfigParsingContext, /) -> decimal.Decimal:
         value = ctx.value
         if not isinstance(value, (int, float, str, decimal.Decimal)):
@@ -2806,6 +2927,7 @@ class Decimal(ValueParser[decimal.Decimal]):
                 fallback_msg="Can't parse value as `decimal`",
             ) from None
 
+    @_t.override
     def to_json_schema(
         self, ctx: yuio.json_schema.JsonSchemaContext, /
     ) -> yuio.json_schema.JsonSchemaType:
@@ -2826,12 +2948,14 @@ class Decimal(ValueParser[decimal.Decimal]):
             ),
         )
 
+    @_t.override
     def to_json_value(self, value: object, /) -> yuio.json_schema.JsonValue:
         if not self.check_type(value):
             raise self._type_error(value)
         return str(value)
 
 
+@_t.final
 class Fraction(ValueParser[fractions.Fraction]):
     """
     Parser for :class:`fractions.Fraction`.
@@ -2841,6 +2965,7 @@ class Fraction(ValueParser[fractions.Fraction]):
     def __init__(self):
         super().__init__(fractions.Fraction)
 
+    @_t.override
     def parse_with_ctx(self, ctx: StrParsingContext, /) -> fractions.Fraction:
         ctx = ctx.strip_if_non_space()
         try:
@@ -2860,6 +2985,7 @@ class Fraction(ValueParser[fractions.Fraction]):
                 fallback_msg="Can't parse value as `fraction`",
             ) from None
 
+    @_t.override
     def parse_config_with_ctx(self, ctx: ConfigParsingContext, /) -> fractions.Fraction:
         value = ctx.value
         if (
@@ -2906,6 +3032,7 @@ class Fraction(ValueParser[fractions.Fraction]):
             value, int, float, str, "a tuple of two ints", ctx=ctx
         )
 
+    @_t.override
     def to_json_schema(
         self, ctx: yuio.json_schema.JsonSchemaContext, /
     ) -> yuio.json_schema.JsonSchemaType:
@@ -2929,12 +3056,14 @@ class Fraction(ValueParser[fractions.Fraction]):
             ),
         )
 
+    @_t.override
     def to_json_value(self, value: object, /) -> yuio.json_schema.JsonValue:
         if not self.check_type(value):
             raise self._type_error(value)
         return str(value)
 
 
+@_t.final
 class Json(WrappingParser[T, Parser[T]], ValueParser[T], _t.Generic[T]):
     """Json(inner: Parser[T] | None = None, /)
 
@@ -2966,11 +3095,13 @@ class Json(WrappingParser[T, Parser[T]], ValueParser[T], _t.Generic[T]):
     ):
         super().__init__(inner, object)
 
+    @_t.override
     def wrap(self, parser: Parser[_t.Any]) -> _t.Self:
         result = _copy(self)
         result._inner = parser
         return result
 
+    @_t.override
     def parse_with_ctx(self, ctx: StrParsingContext, /) -> T:
         ctx = ctx.strip_if_non_space()
         try:
@@ -2993,15 +3124,18 @@ class Json(WrappingParser[T, Parser[T]], ValueParser[T], _t.Generic[T]):
                 fallback_msg="Error in parsed json value",
             ) from None
 
+    @_t.override
     def parse_config_with_ctx(self, ctx: ConfigParsingContext, /) -> T:
         if self._inner_raw is not None:
             return self._inner_raw.parse_config_with_ctx(ctx)
         else:
             return _t.cast(T, ctx.value)
 
+    @_t.override
     def check_type(self, value: object, /) -> _t.TypeGuard[T]:
         return True
 
+    @_t.override
     def to_json_schema(
         self, ctx: yuio.json_schema.JsonSchemaContext, /
     ) -> yuio.json_schema.JsonSchemaType:
@@ -3010,6 +3144,7 @@ class Json(WrappingParser[T, Parser[T]], ValueParser[T], _t.Generic[T]):
         else:
             return yuio.json_schema.Any()
 
+    @_t.override
     def to_json_value(self, value: object, /) -> yuio.json_schema.JsonValue:
         if not self.check_type(value):
             raise self._type_error(value)
@@ -3017,13 +3152,15 @@ class Json(WrappingParser[T, Parser[T]], ValueParser[T], _t.Generic[T]):
             return self._inner_raw.to_json_value(value)
         return value  # type: ignore
 
+    @_t.override
     def post_validate_with_ctx(
         self, ctx: ConfigParsingContext, value: object, /
     ) -> None:
         if self._inner_raw is not None:
             self._inner_raw.post_validate_with_ctx(ctx, value)
 
-    def __repr__(self):
+    @_t.override
+    def __repr__(self) -> str:
         if self._inner_raw is not None:
             return f"{self.__class__.__name__}({self._inner_raw!r})"
         else:
@@ -3039,7 +3176,7 @@ _DATE_DESC = yuio.desc.Concat(
         yuio.desc.Metavar("DD"),
     )
 )
-_TIME_DESC = yuio.desc.Concat(
+_TIME_DESC: _t.Final[yuio.desc.Concat] = yuio.desc.Concat(
     (
         yuio.desc.Metavar("HH"),
         yuio.desc.Text(":"),
@@ -3050,6 +3187,7 @@ _TIME_DESC = yuio.desc.Concat(
 )
 
 
+@_t.final
 class DateTime(ValueParser[datetime.datetime]):
     """
     Parse a datetime in ISO ('YYYY-MM-DD HH:MM:SS') format.
@@ -3059,10 +3197,12 @@ class DateTime(ValueParser[datetime.datetime]):
     def __init__(self):
         super().__init__(datetime.datetime)
 
+    @_t.override
     def parse_with_ctx(self, ctx: StrParsingContext, /) -> datetime.datetime:
         ctx = ctx.strip_if_non_space()
         return self._parse(ctx.value, ctx)
 
+    @_t.override
     def parse_config_with_ctx(self, ctx: ConfigParsingContext, /) -> datetime.datetime:
         value = ctx.value
         if isinstance(value, datetime.datetime):
@@ -3084,6 +3224,7 @@ class DateTime(ValueParser[datetime.datetime]):
                 fallback_msg="Can't parse value as `datetime`",
             ) from None
 
+    @_t.override
     def describe(self) -> yuio.desc.Desc:
         return yuio.desc.Concat(
             (
@@ -3092,6 +3233,7 @@ class DateTime(ValueParser[datetime.datetime]):
             )
         )
 
+    @_t.override
     def to_json_schema(
         self, ctx: yuio.json_schema.JsonSchemaContext, /
     ) -> yuio.json_schema.JsonSchemaType:
@@ -3121,12 +3263,14 @@ class DateTime(ValueParser[datetime.datetime]):
             ),
         )
 
+    @_t.override
     def to_json_value(self, value: object, /) -> yuio.json_schema.JsonValue:
         if not self.check_type(value):
             raise self._type_error(value)
         return str(value)
 
 
+@_t.final
 class Date(ValueParser[datetime.date]):
     """
     Parse a date in ISO ('YYYY-MM-DD') format.
@@ -3136,10 +3280,12 @@ class Date(ValueParser[datetime.date]):
     def __init__(self):
         super().__init__(datetime.date)
 
+    @_t.override
     def parse_with_ctx(self, ctx: StrParsingContext, /) -> datetime.date:
         ctx = ctx.strip_if_non_space()
         return self._parse(ctx.value, ctx)
 
+    @_t.override
     def parse_config_with_ctx(self, ctx: ConfigParsingContext, /) -> datetime.date:
         value = ctx.value
         if isinstance(value, datetime.datetime):
@@ -3163,9 +3309,11 @@ class Date(ValueParser[datetime.date]):
                 fallback_msg="Can't parse value as `date`",
             ) from None
 
+    @_t.override
     def describe(self) -> yuio.desc.Desc:
         return _DATE_DESC
 
+    @_t.override
     def to_json_schema(
         self, ctx: yuio.json_schema.JsonSchemaContext, /
     ) -> yuio.json_schema.JsonSchemaType:
@@ -3190,12 +3338,14 @@ class Date(ValueParser[datetime.date]):
             ),
         )
 
+    @_t.override
     def to_json_value(self, value: object, /) -> yuio.json_schema.JsonValue:
         if not self.check_type(value):
             raise self._type_error(value)
         return str(value)
 
 
+@_t.final
 class Time(ValueParser[datetime.time]):
     """
     Parse a time in ISO ('HH:MM:SS') format.
@@ -3205,10 +3355,12 @@ class Time(ValueParser[datetime.time]):
     def __init__(self):
         super().__init__(datetime.time)
 
+    @_t.override
     def parse_with_ctx(self, ctx: StrParsingContext, /) -> datetime.time:
         ctx = ctx.strip_if_non_space()
         return self._parse(ctx.value, ctx)
 
+    @_t.override
     def parse_config_with_ctx(self, ctx: ConfigParsingContext, /) -> datetime.time:
         value = ctx.value
         if isinstance(value, datetime.datetime):
@@ -3232,9 +3384,11 @@ class Time(ValueParser[datetime.time]):
                 fallback_msg="Can't parse value as `time`",
             ) from None
 
+    @_t.override
     def describe(self) -> yuio.desc.Desc:
         return _TIME_DESC
 
+    @_t.override
     def to_json_schema(
         self, ctx: yuio.json_schema.JsonSchemaContext, /
     ) -> yuio.json_schema.JsonSchemaType:
@@ -3255,6 +3409,7 @@ class Time(ValueParser[datetime.time]):
             ),
         )
 
+    @_t.override
     def to_json_value(self, value: object, /) -> yuio.json_schema.JsonValue:
         if not self.check_type(value):
             raise self._type_error(value)
@@ -3288,6 +3443,7 @@ _TIMEDELTA_RE = re.compile(
 _COMPONENT_RE = re.compile(r"(\d+)\s*([a-z]+)\s*")
 
 
+@_tx.sealed
 class TimeDelta(ValueParser[datetime.timedelta]):
     """
     Parse a time delta.
@@ -3297,10 +3453,12 @@ class TimeDelta(ValueParser[datetime.timedelta]):
     def __init__(self):
         super().__init__(datetime.timedelta)
 
+    @_t.override
     def parse_with_ctx(self, ctx: StrParsingContext, /) -> datetime.timedelta:
         ctx = ctx.strip_if_non_space()
         return self._parse(ctx.value, ctx)
 
+    @_t.override
     def parse_config_with_ctx(self, ctx: ConfigParsingContext, /) -> datetime.timedelta:
         value = ctx.value
         if isinstance(value, datetime.timedelta):
@@ -3380,11 +3538,13 @@ class TimeDelta(ValueParser[datetime.timedelta]):
 
         return timedelta
 
+    @_t.override
     def describe(self) -> yuio.desc.Desc:
         return yuio.desc.Concat(
             (yuio.desc.Optional(yuio.desc.Choice(("+", "-"))), _TIME_DESC)
         )
 
+    @_t.override
     def to_json_schema(
         self, ctx: yuio.json_schema.JsonSchemaContext, /
     ) -> yuio.json_schema.JsonSchemaType:
@@ -3412,12 +3572,14 @@ class TimeDelta(ValueParser[datetime.timedelta]):
             ),
         )
 
+    @_t.override
     def to_json_value(self, value: object, /) -> yuio.json_schema.JsonValue:
         if not self.check_type(value):
             raise self._type_error(value)
         return str(value)
 
 
+@_t.final
 class Seconds(TimeDelta):
     """
     Parse a float and convert it to a time delta as a number of seconds.
@@ -3425,6 +3587,7 @@ class Seconds(TimeDelta):
     """
 
     @staticmethod
+    @_t.override
     def _parse(value: str, ctx: ConfigParsingContext | StrParsingContext):
         try:
             seconds = float(value)
@@ -3437,25 +3600,30 @@ class Seconds(TimeDelta):
             ) from None
         return datetime.timedelta(seconds=seconds)
 
+    @_t.override
     def describe(self) -> yuio.desc.Desc:
         return yuio.desc.Metavar("<seconds>")
 
+    @_t.override
     def describe_value(self, value: object) -> str:
         if not self.check_type(value):
             raise self._type_error(value)
         return str(value.total_seconds())
 
+    @_t.override
     def to_json_schema(
         self, ctx: yuio.json_schema.JsonSchemaContext, /
     ) -> yuio.json_schema.JsonSchemaType:
         return yuio.json_schema.Meta(yuio.json_schema.Number(), description="seconds")
 
+    @_t.override
     def to_json_value(self, value: object, /) -> yuio.json_schema.JsonValue:
         if not self.check_type(value):
             raise self._type_error(value)
         return value.total_seconds()
 
 
+@_tx.sealed
 class Path(ValueParser[pathlib.Path]):
     """
     Parse a file system path, return a :class:`pathlib.Path`.
@@ -3474,10 +3642,12 @@ class Path(ValueParser[pathlib.Path]):
         self._extensions = [extensions] if isinstance(extensions, str) else extensions
         super().__init__(pathlib.Path)
 
+    @_t.override
     def parse_with_ctx(self, ctx: StrParsingContext, /) -> pathlib.Path:
         ctx = ctx.strip_if_non_space()
         return self._parse(ctx.value, ctx)
 
+    @_t.override
     def parse_config_with_ctx(self, ctx: ConfigParsingContext, /) -> pathlib.Path:
         value = ctx.value
         if not isinstance(value, str):
@@ -3493,6 +3663,7 @@ class Path(ValueParser[pathlib.Path]):
             raise
         return res
 
+    @_t.override
     def describe(self) -> yuio.desc.Desc:
         if self._extensions is not None:
             return yuio.desc.Choice(
@@ -3511,20 +3682,24 @@ class Path(ValueParser[pathlib.Path]):
                 yuio.string.Or(self._extensions),
             )
 
+    @_t.override
     def completer(self) -> yuio.complete.Completer | None:
         return yuio.complete.File(extensions=self._extensions)
 
+    @_t.override
     def to_json_schema(
         self, ctx: yuio.json_schema.JsonSchemaContext, /
     ) -> yuio.json_schema.JsonSchemaType:
         return yuio.json_schema.String()
 
+    @_t.override
     def to_json_value(self, value: object, /) -> yuio.json_schema.JsonValue:
         if not self.check_type(value):
             raise self._type_error(value)
         return str(value)
 
 
+@_t.final
 class NonExistentPath(Path):
     """
     Parse a file system path and verify that it doesn't exist.
@@ -3534,6 +3709,7 @@ class NonExistentPath(Path):
 
     """
 
+    @_t.override
     def _validate(self, value: pathlib.Path, /):
         super()._validate(value)
 
@@ -3541,6 +3717,7 @@ class NonExistentPath(Path):
             raise ParsingError("<c path>%s</c> already exists", value)
 
 
+@_t.final
 class ExistingPath(Path):
     """
     Parse a file system path and verify that it exists.
@@ -3550,6 +3727,7 @@ class ExistingPath(Path):
 
     """
 
+    @_t.override
     def _validate(self, value: pathlib.Path, /):
         super()._validate(value)
 
@@ -3557,6 +3735,7 @@ class ExistingPath(Path):
             raise ParsingError("<c path>%s</c> doesn't exist", value)
 
 
+@_tx.sealed
 class File(Path):
     """
     Parse a file system path and verify that, if it exists, it points
@@ -3567,6 +3746,7 @@ class File(Path):
 
     """
 
+    @_t.override
     def _validate(self, value: pathlib.Path, /):
         super()._validate(value)
 
@@ -3574,6 +3754,7 @@ class File(Path):
             raise ParsingError("<c path>%s</c> is not a file", value)
 
 
+@_t.final
 class ExistingFile(File):
     """
     Parse a file system path and verify that it points to an existing regular file.
@@ -3583,6 +3764,7 @@ class ExistingFile(File):
 
     """
 
+    @_t.override
     def _validate(self, value: pathlib.Path, /):
         super()._validate(value)
 
@@ -3590,6 +3772,7 @@ class ExistingFile(File):
             raise ParsingError("<c path>%s</c> doesn't exist", value)
 
 
+@_t.final
 class NonExistentFile(File):
     """
     Parse a file system path and verify that it doesn't exist yet.
@@ -3599,6 +3782,7 @@ class NonExistentFile(File):
 
     """
 
+    @_t.override
     def _validate(self, value: pathlib.Path, /):
         super()._validate(value)
 
@@ -3606,6 +3790,7 @@ class NonExistentFile(File):
             raise ParsingError("<c path>%s</c> already exists", value)
 
 
+@_tx.sealed
 class Dir(Path):
     """
     Parse a file system path and verify that, if it exists, it points
@@ -3617,22 +3802,26 @@ class Dir(Path):
         # Disallow passing `extensions`.
         super().__init__()
 
+    @_t.override
     def _validate(self, value: pathlib.Path, /):
         super()._validate(value)
 
         if value.exists() and not value.is_dir():
             raise ParsingError("<c path>%s</c> is not a directory", value)
 
+    @_t.override
     def completer(self) -> yuio.complete.Completer | None:
         return yuio.complete.Dir()
 
 
+@_tx.sealed
 class ExistingDir(Dir):
     """
     Parse a file system path and verify that it points to an existing directory.
 
     """
 
+    @_t.override
     def _validate(self, value: pathlib.Path, /):
         super()._validate(value)
 
@@ -3640,6 +3829,7 @@ class ExistingDir(Dir):
             raise ParsingError("<c path>%s</c> doesn't exist", value)
 
 
+@_t.final
 class NonExistentDir(Dir):
     """
     Parse a file system path and verify that it doesn't exist yet.
@@ -3648,6 +3838,7 @@ class NonExistentDir(Dir):
 
     """
 
+    @_t.override
     def _validate(self, value: pathlib.Path, /):
         super()._validate(value)
 
@@ -3655,6 +3846,7 @@ class NonExistentDir(Dir):
             raise ParsingError("<c path>%s</c> already exists", value)
 
 
+@_t.final
 class GitRepo(ExistingDir):
     """
     Parse a file system path and verify that it points to a git repository.
@@ -3664,6 +3856,7 @@ class GitRepo(ExistingDir):
 
     """
 
+    @_t.override
     def _validate(self, value: pathlib.Path, /):
         super()._validate(value)
 
@@ -3671,6 +3864,7 @@ class GitRepo(ExistingDir):
             raise ParsingError("<c path>%s</c> is not a git repository root", value)
 
 
+@_t.final
 class Secret(Map[SecretValue[T], T], _t.Generic[T]):
     """Secret(inner: Parser[U], /)
 
@@ -3697,20 +3891,24 @@ class Secret(Map[SecretValue[T], T], _t.Generic[T]):
     def __init__(self, inner: Parser[U] | None = None, /):
         super().__init__(inner, SecretValue, lambda x: x.data)
 
+    @_t.override
     def parse_with_ctx(self, ctx: StrParsingContext, /) -> SecretValue[T]:
         with self._replace_error():
             return super().parse_with_ctx(ctx)
 
+    @_t.override
     def parse_many_with_ctx(
         self, ctxs: _t.Sequence[StrParsingContext], /
     ) -> SecretValue[T]:
         with self._replace_error():
             return super().parse_many_with_ctx(ctxs)
 
+    @_t.override
     def parse_config_with_ctx(self, ctx: ConfigParsingContext, /) -> SecretValue[T]:
         with self._replace_error():
             return super().parse_config_with_ctx(ctx)
 
+    @_t.override
     def post_validate_with_ctx(
         self, ctx: ConfigParsingContext, value: object, /
     ) -> None:
@@ -3734,18 +3932,23 @@ class Secret(Map[SecretValue[T], T], _t.Generic[T]):
                 # Omit raw value.
             ) from None
 
+    @_t.override
     def describe_value(self, value: object, /) -> str:
         return "***"
 
+    @_t.override
     def completer(self) -> yuio.complete.Completer | None:
         return None
 
+    @_t.override
     def options(self) -> _t.Collection[yuio.widget.Option[SecretValue[T]]] | None:
         return None
 
+    @_t.override
     def describe(self) -> yuio.desc.Desc:
         return yuio.desc.Metavar("<secret>", discardable=True)
 
+    @_t.override
     def widget(
         self,
         default: object | yuio.Missing,
@@ -3755,10 +3958,12 @@ class Secret(Map[SecretValue[T], T], _t.Generic[T]):
     ) -> yuio.widget.Widget[SecretValue[T] | yuio.Missing]:
         return _secret_widget(self, default, input_description, default_description)
 
+    @_t.override
     def is_secret(self) -> bool:
         return True
 
 
+@_tx.open
 class CollectionParser(
     WrappingParser[C, Parser[T]], ValueParser[C], PartialParser, _t.Generic[C, T]
 ):
@@ -3848,32 +4053,65 @@ class CollectionParser(
         if delimiter == "":
             raise ValueError("empty delimiter")
 
-        #: See class parameters for more details.
-        self._ty = ty
-        self._ctor = ctor
-        self._iter = iter
-        self._config_type = config_type  # pyrefly: ignore[invalid-type-var]
-        self._config_type_iter = config_type_iter  # pyrefly: ignore[invalid-type-var]
-        self._delimiter = delimiter
+        self._ty: type[C] = ty
+        """
+        See class parameters for more details.
+
+        """
+
+        self._ctor: _t.Callable[[_t.Iterable[T]], C] = ctor
+        """
+        See class parameters for more details.
+
+        """
+
+        self._iter: _t.Callable[[C], _t.Iterable[T]] = iter
+        """
+        See class parameters for more details.
+
+        """
+
+        self._config_type: type[_t.Any] | tuple[type[_t.Any], ...] = config_type
+        """
+        See class parameters for more details.
+
+        """
+
+        self._config_type_iter: _t.Callable[[_t.Any], _t.Iterable[T]] = config_type_iter
+        """
+        See class parameters for more details.
+
+        """
+
+        self._delimiter: str | None = delimiter
+        """
+        See class parameters for more details.
+
+        """
 
         super().__init__(inner, ty)
 
+    @_t.override
     def wrap(self, parser: Parser[_t.Any]) -> _t.Self:
         result = super().wrap(parser)
         result._inner = parser._inner  # type: ignore
         return result  # pyrefly: ignore[bad-return]
 
+    @_t.override
     def parse_with_ctx(self, ctx: StrParsingContext, /) -> C:
         return self._ctor(
             self._inner.parse_with_ctx(item) for item in ctx.split(self._delimiter)
         )
 
+    @_t.override
     def parse_many_with_ctx(self, ctxs: _t.Sequence[StrParsingContext], /) -> C:
         return self._ctor(self._inner.parse_with_ctx(item) for item in ctxs)
 
+    @_t.override
     def supports_parse_many(self) -> bool:
         return True
 
+    @_t.override
     def parse_config_with_ctx(self, ctx: ConfigParsingContext, /) -> C:
         value = ctx.value
         if not isinstance(value, self._config_type):
@@ -3887,6 +4125,7 @@ class CollectionParser(
             for i, item in enumerate(self._config_type_iter(value))
         )
 
+    @_t.override
     def post_validate_with_ctx(
         self, ctx: ConfigParsingContext, value: object, /
     ) -> None:
@@ -3895,14 +4134,17 @@ class CollectionParser(
         for i, item in enumerate(self._iter(value)):
             self._inner.post_validate_with_ctx(ctx.descend(item, i), item)
 
+    @_t.override
     def get_nargs(self) -> _t.Literal["+", "*"] | int:
         return "*"
 
+    @_t.override
     def describe(self) -> yuio.desc.Desc:
         return yuio.desc.List(
             yuio.desc.Desc.of(self._inner.describe()), self._delimiter
         )
 
+    @_t.override
     def describe_value(self, value: object, /) -> str:
         if not self.check_type(value):
             raise self._type_error(value)
@@ -3911,9 +4153,11 @@ class CollectionParser(
             self._inner.describe_value(item) for item in self._iter(value)
         )
 
+    @_t.override
     def options(self) -> _t.Collection[yuio.widget.Option[C]] | None:
         return None
 
+    @_t.override
     def completer(self) -> yuio.complete.Completer | None:
         completer = self._inner.completer()
         return (
@@ -3926,6 +4170,7 @@ class CollectionParser(
             else None
         )
 
+    @_t.override
     def widget(
         self,
         default: object | yuio.Missing,
@@ -3950,16 +4195,19 @@ class CollectionParser(
             ),
         )
 
+    @_t.override
     def is_secret(self) -> bool:
         return self._inner.is_secret()
 
-    def __repr__(self):
+    @_t.override
+    def __repr__(self) -> str:
         if self._inner_raw is not None:
             return f"{self.__class__.__name__}({self._inner_raw!r})"
         else:
             return self.__class__.__name__
 
 
+@_t.final
 class List(CollectionParser[list[T], T], _t.Generic[T]):
     """List(inner: Parser[T], /, *, delimiter: str | None = None)
 
@@ -3996,17 +4244,20 @@ class List(CollectionParser[list[T], T], _t.Generic[T]):
     ):
         super().__init__(inner, ty=list, ctor=list, delimiter=delimiter)
 
+    @_t.override
     def to_json_schema(
         self, ctx: yuio.json_schema.JsonSchemaContext, /
     ) -> yuio.json_schema.JsonSchemaType:
         return yuio.json_schema.Array(self._inner.to_json_schema(ctx))
 
+    @_t.override
     def to_json_value(self, value: object, /) -> yuio.json_schema.JsonValue:
         if not self.check_type(value):
             raise self._type_error(value)
         return [self._inner.to_json_value(item) for item in value]
 
 
+@_t.final
 class Set(CollectionParser[set[T], T], _t.Generic[T]):
     """Set(inner: Parser[T], /, *, delimiter: str | None = None)
 
@@ -4045,6 +4296,7 @@ class Set(CollectionParser[set[T], T], _t.Generic[T]):
     ):
         super().__init__(inner, ty=set, ctor=set, delimiter=delimiter)
 
+    @_t.override
     def widget(
         self,
         default: object | yuio.Missing,
@@ -4058,6 +4310,7 @@ class Set(CollectionParser[set[T], T], _t.Generic[T]):
         else:
             return super().widget(default, input_description, default_description)
 
+    @_t.override
     def to_json_schema(
         self, ctx: yuio.json_schema.JsonSchemaContext, /
     ) -> yuio.json_schema.JsonSchemaType:
@@ -4065,12 +4318,14 @@ class Set(CollectionParser[set[T], T], _t.Generic[T]):
             self._inner.to_json_schema(ctx), unique_items=True
         )
 
+    @_t.override
     def to_json_value(self, value: object, /) -> yuio.json_schema.JsonValue:
         if not self.check_type(value):
             raise self._type_error(value)
         return [self._inner.to_json_value(item) for item in value]
 
 
+@_t.final
 class FrozenSet(CollectionParser[frozenset[T], T], _t.Generic[T]):
     """FrozenSet(inner: Parser[T], /, *, delimiter: str | None = None)
 
@@ -4109,6 +4364,7 @@ class FrozenSet(CollectionParser[frozenset[T], T], _t.Generic[T]):
     ):
         super().__init__(inner, ty=frozenset, ctor=frozenset, delimiter=delimiter)
 
+    @_t.override
     def to_json_schema(
         self, ctx: yuio.json_schema.JsonSchemaContext, /
     ) -> yuio.json_schema.JsonSchemaType:
@@ -4116,12 +4372,14 @@ class FrozenSet(CollectionParser[frozenset[T], T], _t.Generic[T]):
             self._inner.to_json_schema(ctx), unique_items=True
         )
 
+    @_t.override
     def to_json_value(self, value: object, /) -> yuio.json_schema.JsonValue:
         if not self.check_type(value):
             raise self._type_error(value)
         return [self._inner.to_json_value(item) for item in value]
 
 
+@_t.final
 class Dict(CollectionParser[dict[K, V], tuple[K, V]], _t.Generic[K, V]):
     """Dict(key: Parser[K], value: Parser[V], /, *, delimiter: str | None = None, pair_delimiter: str = ":")
 
@@ -4187,22 +4445,24 @@ class Dict(CollectionParser[dict[K, V], tuple[K, V]], _t.Generic[K, V]):
             ctor=dict,
             iter=dict.items,
             config_type=(dict, list),
-            config_type_iter=self.__config_type_iter,
+            config_type_iter=self._iter_config,
             delimiter=delimiter,
         )
 
+    @_t.override
     def wrap(self, parser: Parser[_t.Any]) -> _t.Self:
         result = super().wrap(parser)
         result._inner._delimiter = self._pair_delimiter  # pyright: ignore[reportAttributeAccessIssue]  # ty: ignore[missing-attribute] # pyrefly: ignore[missing-attribute]
         return result
 
     @staticmethod
-    def __config_type_iter(x) -> _t.Iterator[tuple[K, V]]:
+    def _iter_config(x) -> _t.Iterator[tuple[K, V]]:
         if isinstance(x, dict):
             return iter(x.items())
         else:
             return iter(x)
 
+    @_t.override
     def to_json_schema(
         self, ctx: yuio.json_schema.JsonSchemaContext, /
     ) -> yuio.json_schema.JsonSchemaType:
@@ -4210,6 +4470,7 @@ class Dict(CollectionParser[dict[K, V], tuple[K, V]], _t.Generic[K, V]):
         value_schema = self._inner._inner[1].to_json_schema(ctx)  # type: ignore
         return yuio.json_schema.Dict(key_schema, value_schema)
 
+    @_t.override
     def to_json_value(self, value: object, /) -> yuio.json_schema.JsonValue:
         if not self.check_type(value):
             raise self._type_error(value)
@@ -4224,6 +4485,7 @@ class Dict(CollectionParser[dict[K, V], tuple[K, V]], _t.Generic[K, V]):
             return items
 
 
+@_tx.sealed
 class Tuple(
     WrappingParser[TU, tuple[Parser[object], ...]],
     ValueParser[TU],
@@ -4429,11 +4691,13 @@ class Tuple(
         self._delimiter = delimiter
         super().__init__(parsers or None, tuple)
 
+    @_t.override
     def wrap(self, parser: Parser[_t.Any]) -> _t.Self:
         result = super().wrap(parser)
         result._inner = parser._inner  # type: ignore
         return result
 
+    @_t.override
     def parse_with_ctx(self, ctx: StrParsingContext, /) -> TU:
         items = list(ctx.split(self._delimiter, maxsplit=len(self._inner) - 1))
 
@@ -4454,6 +4718,7 @@ class Tuple(
             ),
         )
 
+    @_t.override
     def parse_many_with_ctx(self, ctxs: _t.Sequence[StrParsingContext], /) -> TU:
         if len(ctxs) != len(self._inner):
             raise ParsingError(
@@ -4471,6 +4736,7 @@ class Tuple(
             ),
         )
 
+    @_t.override
     def parse_config_with_ctx(self, ctx: ConfigParsingContext, /) -> TU:
         value = ctx.value
         if not isinstance(value, (list, tuple)):
@@ -4493,18 +4759,22 @@ class Tuple(
             ),
         )
 
+    @_t.override
     def supports_parse_many(self) -> bool:
         return True
 
+    @_t.override
     def get_nargs(self) -> _t.Literal["+", "*"] | int:
         return len(self._inner)
 
+    @_t.override
     def describe(self) -> yuio.desc.Desc:
         return yuio.desc.Tuple(
             tuple(yuio.desc.Desc.of(parser.describe()) for parser in self._inner),
             self._delimiter or " ",
         )
 
+    @_t.override
     def describe_value(self, value: object, /) -> str:
         if not self.check_type(value):
             raise self._type_error(value)
@@ -4514,15 +4784,18 @@ class Tuple(
 
         return delimiter.join(desc)
 
+    @_t.override
     def options(self) -> _t.Collection[yuio.widget.Option[TU]] | None:
         return None
 
+    @_t.override
     def completer(self) -> yuio.complete.Completer | None:
         return yuio.complete.Tuple(
             *[parser.completer() or yuio.complete.Empty() for parser in self._inner],
             delimiter=self._delimiter,
         )
 
+    @_t.override
     def widget(
         self,
         default: object | yuio.Missing,
@@ -4548,6 +4821,7 @@ class Tuple(
             ),
         )
 
+    @_t.override
     def to_json_schema(
         self, ctx: yuio.json_schema.JsonSchemaContext, /
     ) -> yuio.json_schema.JsonSchemaType:
@@ -4555,11 +4829,13 @@ class Tuple(
             [parser.to_json_schema(ctx) for parser in self._inner]
         )
 
+    @_t.override
     def to_json_value(self, value: object, /) -> yuio.json_schema.JsonValue:
         if not self.check_type(value):
             raise self._type_error(value)
         return [parser.to_json_value(item) for parser, item in zip(self._inner, value)]
 
+    @_t.override
     def post_validate_with_ctx(
         self, ctx: ConfigParsingContext, value: object, /
     ) -> None:
@@ -4568,10 +4844,12 @@ class Tuple(
         for i, (parser, item) in enumerate(zip(self._inner, value)):
             parser.post_validate_with_ctx(ctx.descend(item, i), item)
 
+    @_t.override
     def is_secret(self) -> bool:
         return any(parser.is_secret() for parser in self._inner)
 
-    def __repr__(self):
+    @_t.override
+    def __repr__(self) -> str:
         if self._inner_raw is not None:
             return f"{self.__class__.__name__}{self._inner_raw!r}"
         else:
@@ -4582,6 +4860,7 @@ class _DictElementParser(Tuple[tuple[K, V]], _t.Generic[K, V]):
     def __init__(self, k: Parser[K], v: Parser[V], delimiter: str | None = None):
         super().__init__(k, v, delimiter=delimiter)
 
+    @_t.override
     def parse_config_with_ctx(self, ctx: ConfigParsingContext, /) -> tuple[K, V]:
         if not isinstance(ctx.value, (list, tuple)):
             raise ParsingError.type_mismatch(ctx.value, list, tuple, ctx=ctx)
@@ -4611,6 +4890,7 @@ class _DictElementParser(Tuple[tuple[K, V]], _t.Generic[K, V]):
 
         return _t.cast(tuple[K, V], (key, value))
 
+    @_t.override
     def post_validate_with_ctx(
         self, ctx: ConfigParsingContext, value: object, /
     ) -> None:
@@ -4636,6 +4916,7 @@ class _DictElementParser(Tuple[tuple[K, V]], _t.Generic[K, V]):
         )
 
 
+@_t.final
 class Optional(MappingParser[T | None, T], _t.Generic[T]):
     """Optional(inner: Parser[T], /)
 
@@ -4662,28 +4943,35 @@ class Optional(MappingParser[T | None, T], _t.Generic[T]):
     def __init__(self, inner: Parser[T] | None = None, /):
         super().__init__(inner)
 
+    @_t.override
     def parse_with_ctx(self, ctx: StrParsingContext, /) -> T | None:
         return self._inner.parse_with_ctx(ctx)
 
+    @_t.override
     def parse_many_with_ctx(self, ctxs: _t.Sequence[StrParsingContext], /) -> T | None:
         return self._inner.parse_many_with_ctx(ctxs)
 
+    @_t.override
     def parse_config_with_ctx(self, ctx: ConfigParsingContext, /) -> T | None:
         if ctx.value is None:
             return None
         return self._inner.parse_config_with_ctx(ctx)
 
+    @_t.override
     def check_type(self, value: object, /) -> _t.TypeGuard[T | None]:
         return True
 
+    @_t.override
     def describe_value(self, value: object, /) -> str:
         if value is None:
             return "<none>"
         return self._inner.describe_value(value)
 
+    @_t.override
     def options(self) -> _t.Collection[yuio.widget.Option[T | None]] | None:
         return self._inner.options()
 
+    @_t.override
     def widget(
         self,
         default: object | yuio.Missing,
@@ -4693,6 +4981,7 @@ class Optional(MappingParser[T | None, T], _t.Generic[T]):
     ) -> yuio.widget.Widget[T | yuio.Missing]:
         return self._inner.widget(default, input_description, default_description)
 
+    @_t.override
     def to_json_schema(
         self, ctx: yuio.json_schema.JsonSchemaContext, /
     ) -> yuio.json_schema.JsonSchemaType:
@@ -4700,12 +4989,14 @@ class Optional(MappingParser[T | None, T], _t.Generic[T]):
             [self._inner.to_json_schema(ctx), yuio.json_schema.Null()]
         )
 
+    @_t.override
     def to_json_value(self, value: object, /) -> yuio.json_schema.JsonValue:
         if value is None:
             return None
         else:
             return self._inner.to_json_value(value)
 
+    @_t.override
     def post_validate_with_ctx(
         self, ctx: ConfigParsingContext, value: object, /
     ) -> None:
@@ -4714,6 +5005,7 @@ class Optional(MappingParser[T | None, T], _t.Generic[T]):
         self._inner.post_validate_with_ctx(ctx, value)
 
 
+@_t.final
 class Union(WrappingParser[T, tuple[Parser[T], ...]], ValueParser[T], _t.Generic[T]):
     """Union(*parsers: Parser[T])
 
@@ -4899,11 +5191,13 @@ class Union(WrappingParser[T, tuple[Parser[T], ...]], ValueParser[T], _t.Generic
     def __init__(self, *parsers: Parser[_t.Any]):
         super().__init__(parsers or None, object)
 
+    @_t.override
     def wrap(self, parser: Parser[_t.Any]) -> _t.Self:
         result = super().wrap(parser)
         result._inner = parser._inner  # type: ignore
         return result
 
+    @_t.override
     def parse_with_ctx(self, ctx: StrParsingContext, /) -> T:
         errors: list[tuple[Parser[object], ParsingError]] = []
         for parser in self._inner:
@@ -4913,6 +5207,7 @@ class Union(WrappingParser[T, tuple[Parser[T], ...]], ValueParser[T], _t.Generic
                 errors.append((parser, e))
         raise self._make_error(errors, ctx)
 
+    @_t.override
     def parse_config_with_ctx(self, ctx: ConfigParsingContext, /) -> T:
         errors: list[tuple[Parser[object], ParsingError]] = []
         for parser in self._inner:
@@ -4942,9 +5237,11 @@ class Union(WrappingParser[T, tuple[Parser[T], ...]], ValueParser[T], _t.Generic
             "Can't parse `%r`:\n%s", ctx.value, yuio.string.Stack(*msgs), ctx=ctx
         )
 
+    @_t.override
     def check_type(self, value: object, /) -> _t.TypeGuard[T]:
         return True
 
+    @_t.override
     def describe(self) -> yuio.desc.Desc:
         if len(self._inner) == 1:
             return self._inner[0].describe()
@@ -4953,6 +5250,7 @@ class Union(WrappingParser[T, tuple[Parser[T], ...]], ValueParser[T], _t.Generic
                 tuple(yuio.desc.Desc.of(parser.describe()) for parser in self._inner)
             )
 
+    @_t.override
     def describe_value(self, value: object, /) -> str:
         for parser in self._inner:
             try:
@@ -4964,6 +5262,7 @@ class Union(WrappingParser[T, tuple[Parser[T], ...]], ValueParser[T], _t.Generic
             f"parser {self} can't handle value of type {_tx.type_repr(type(value))}"
         )
 
+    @_t.override
     def options(self) -> _t.Collection[yuio.widget.Option[T]] | None:
         result = []
         got_options = False
@@ -4979,6 +5278,7 @@ class Union(WrappingParser[T, tuple[Parser[T], ...]], ValueParser[T], _t.Generic
         else:
             return None
 
+    @_t.override
     def completer(self) -> yuio.complete.Completer | None:
         completers = []
         for parser in self._inner:
@@ -4991,6 +5291,7 @@ class Union(WrappingParser[T, tuple[Parser[T], ...]], ValueParser[T], _t.Generic
         else:
             return yuio.complete.Alternative(completers)  # pyrefly: ignore[bad-argument-type]
 
+    @_t.override
     def widget(
         self,
         default: object | yuio.Missing,
@@ -5020,6 +5321,7 @@ class Union(WrappingParser[T, tuple[Parser[T], ...]], ValueParser[T], _t.Generic
 
         return yuio.widget.Choice(options, default_index=default_index)
 
+    @_t.override
     def to_json_schema(
         self, ctx: yuio.json_schema.JsonSchemaContext, /
     ) -> yuio.json_schema.JsonSchemaType:
@@ -5027,6 +5329,7 @@ class Union(WrappingParser[T, tuple[Parser[T], ...]], ValueParser[T], _t.Generic
             [parser.to_json_schema(ctx) for parser in self._inner]
         )
 
+    @_t.override
     def to_json_value(self, value: object, /) -> yuio.json_schema.JsonValue:
         for parser in self._inner:
             try:
@@ -5038,6 +5341,7 @@ class Union(WrappingParser[T, tuple[Parser[T], ...]], ValueParser[T], _t.Generic
             f"parser {self} can't handle value of type {_tx.type_repr(type(value))}"
         )
 
+    @_t.override
     def post_validate_with_ctx(
         self, ctx: ConfigParsingContext, value: object, /
     ) -> None:
@@ -5050,10 +5354,12 @@ class Union(WrappingParser[T, tuple[Parser[T], ...]], ValueParser[T], _t.Generic
             f"parser {self} can't handle value of type {_tx.type_repr(type(value))}"
         )
 
+    @_t.override
     def is_secret(self) -> bool:
         return any(parser.is_secret() for parser in self._inner)
 
-    def __repr__(self):
+    @_t.override
+    def __repr__(self) -> str:
         return f"{self.__class__.__name__}{self._inner_raw!r}"
 
 
@@ -5099,24 +5405,25 @@ class _BoundImpl(ValidatingParser[T], _t.Generic[T, Cmp]):
             self._upper_bound = upper_inclusive
             self._upper_bound_is_inclusive = True
 
-        self.__mapper = mapper
-        self.__desc = desc
+        self._mapper = mapper
+        self._desc = desc
 
+    @_t.override
     def _validate(self, value: T, /):
-        mapped = self.__mapper(value)
+        mapped = self._mapper(value)
 
         if self._lower_bound is not None:
             if self._lower_bound_is_inclusive and mapped < self._lower_bound:
                 raise ParsingError(
                     "%s should be greater than or equal to `%s`: `%r`",
-                    self.__desc,
+                    self._desc,
                     self._lower_bound,
                     value,
                 )
             elif not self._lower_bound_is_inclusive and not self._lower_bound < mapped:
                 raise ParsingError(
                     "%s should be greater than `%s`: `%r`",
-                    self.__desc,
+                    self._desc,
                     self._lower_bound,
                     value,
                 )
@@ -5125,24 +5432,25 @@ class _BoundImpl(ValidatingParser[T], _t.Generic[T, Cmp]):
             if self._upper_bound_is_inclusive and self._upper_bound < mapped:
                 raise ParsingError(
                     "%s should be lesser than or equal to `%s`: `%r`",
-                    self.__desc,
+                    self._desc,
                     self._upper_bound,
                     value,
                 )
             elif not self._upper_bound_is_inclusive and not mapped < self._upper_bound:
                 raise ParsingError(
                     "%s should be lesser than `%s`: `%r`",
-                    self.__desc,
+                    self._desc,
                     self._upper_bound,
                     value,
                 )
 
-    def __repr__(self):
+    @_t.override
+    def __repr__(self) -> str:
         desc = ""
         if self._lower_bound is not None:
             desc += repr(self._lower_bound)
             desc += " <= " if self._lower_bound_is_inclusive else " < "
-        mapper_name = getattr(self.__mapper, "__name__")  # noqa: B009
+        mapper_name = getattr(self._mapper, "__name__")  # noqa: B009
         if mapper_name and mapper_name != "<lambda>":
             desc += mapper_name
         else:
@@ -5153,6 +5461,7 @@ class _BoundImpl(ValidatingParser[T], _t.Generic[T, Cmp]):
         return f"{self.__class__.__name__}({self.__wrapped_parser__!r}, {desc})"
 
 
+@_t.final
 class Bound(_BoundImpl[Cmp, Cmp], _t.Generic[Cmp]):
     """Bound(inner: Parser[Cmp], /, *, lower: Cmp | None = None, lower_inclusive: Cmp | None = None, upper: Cmp | None = None, upper_inclusive: Cmp | None = None)
 
@@ -5227,6 +5536,7 @@ class Bound(_BoundImpl[Cmp, Cmp], _t.Generic[Cmp]):
             desc="Value",
         )
 
+    @_t.override
     def to_json_schema(
         self, ctx: yuio.json_schema.JsonSchemaContext, /
     ) -> yuio.json_schema.JsonSchemaType:
@@ -5343,6 +5653,7 @@ def Le(*args) -> _t.Any:
         raise TypeError(f"expected 1 or 2 positional arguments, got {len(args)}")
 
 
+@_t.final
 class LenBound(_BoundImpl[Sz, int], _t.Generic[Sz]):
     """LenBound(inner: Parser[Sz], /, *, lower: int | None = None, lower_inclusive: int | None = None, upper: int | None = None, upper_inclusive: int | None = None)
 
@@ -5420,6 +5731,7 @@ class LenBound(_BoundImpl[Sz, int], _t.Generic[Sz]):
             desc="Length of value",
         )
 
+    @_t.override
     def get_nargs(self) -> _t.Literal["+", "*"] | int:
         if not self._inner.supports_parse_many():
             # somebody bound len of a string?
@@ -5439,6 +5751,7 @@ class LenBound(_BoundImpl[Sz, int], _t.Generic[Sz]):
         else:
             return "*"
 
+    @_t.override
     def to_json_schema(
         self, ctx: yuio.json_schema.JsonSchemaContext, /
     ) -> yuio.json_schema.JsonSchemaType:
@@ -5557,6 +5870,7 @@ def LenLe(*args) -> _t.Any:
         raise TypeError(f"expected 1 or 2 positional arguments, got {len(args)}")
 
 
+@_t.final
 class OneOf(ValidatingParser[T], _t.Generic[T]):
     """OneOf(inner: Parser[T], values: typing.Collection[T], /)
 
@@ -5590,7 +5904,7 @@ class OneOf(ValidatingParser[T], _t.Generic[T]):
 
         def __new__(cls, *args) -> _t.Any: ...
 
-    def __init__(self, *args):
+    def __init__(self, *args: _t.Any):
         inner: Parser[T] | None
         values: _t.Collection[T]
         if len(args) == 1:
@@ -5604,6 +5918,7 @@ class OneOf(ValidatingParser[T], _t.Generic[T]):
 
         self._allowed_values = values
 
+    @_t.override
     def _validate(self, value: T, /):
         if value not in self._allowed_values:
             raise ParsingError(
@@ -5614,21 +5929,25 @@ class OneOf(ValidatingParser[T], _t.Generic[T]):
                 ),
             )
 
+    @_t.override
     def describe(self) -> yuio.desc.Desc:
         return yuio.desc.Choice(
             tuple(self.describe_value(e) for e in self._allowed_values)
         )
 
+    @_t.override
     def options(self) -> _t.Collection[yuio.widget.Option[T]] | None:
         return [
             yuio.widget.Option(e, self.describe_value(e)) for e in self._allowed_values
         ]
 
+    @_t.override
     def completer(self) -> yuio.complete.Completer | None:
         return yuio.complete.Choice(
             [yuio.complete.Option(self.describe_value(e)) for e in self._allowed_values]
         )
 
+    @_t.override
     def widget(
         self,
         default: object | yuio.Missing,
@@ -5656,6 +5975,7 @@ class OneOf(ValidatingParser[T], _t.Generic[T]):
         return yuio.widget.Choice(options, default_index=default_index)
 
 
+@_t.final
 class WithMeta(MappingParser[T, T], _t.Generic[T]):
     """WithMeta(inner: Parser[T], /, *, desc: str | yuio.desc.Desc, completer: yuio.complete.Completer | None | ~yuio.MISSING = MISSING)
 
@@ -5698,7 +6018,7 @@ class WithMeta(MappingParser[T, T], _t.Generic[T]):
 
     def __init__(
         self,
-        *args,
+        *args: _t.Any,
         desc: str | yuio.desc.Desc | None = None,
         completer: yuio.complete.Completer | yuio.Missing | None = yuio.MISSING,
     ):
@@ -5714,33 +6034,42 @@ class WithMeta(MappingParser[T, T], _t.Generic[T]):
         self._completer = completer
         super().__init__(inner)
 
+    @_t.override
     def check_type(self, value: object, /) -> _t.TypeGuard[T]:
         return True
 
+    @_t.override
     def describe(self) -> yuio.desc.Desc:
         return yuio.desc.Desc.of(self._desc) if self._desc else self._inner.describe()
 
+    @_t.override
     def describe_value(self, value: object, /) -> str:
         return self._inner.describe_value(value)
 
+    @_t.override
     def parse_with_ctx(self, ctx: StrParsingContext, /) -> T:
         return self._inner.parse_with_ctx(ctx)
 
+    @_t.override
     def parse_many_with_ctx(self, ctxs: _t.Sequence[StrParsingContext], /) -> T:
         return self._inner.parse_many_with_ctx(ctxs)
 
+    @_t.override
     def parse_config_with_ctx(self, ctx: ConfigParsingContext, /) -> T:
         return self._inner.parse_config_with_ctx(ctx)
 
+    @_t.override
     def options(self) -> _t.Collection[yuio.widget.Option[T]] | None:
         return self._inner.options()
 
+    @_t.override
     def completer(self) -> yuio.complete.Completer | None:
         if self._completer is not yuio.MISSING:
             return self._completer  # type: ignore
         else:
             return self._inner.completer()
 
+    @_t.override
     def widget(
         self,
         default: object | yuio.Missing,
@@ -5750,9 +6079,11 @@ class WithMeta(MappingParser[T, T], _t.Generic[T]):
     ) -> yuio.widget.Widget[T | yuio.Missing]:
         return self._inner.widget(default, input_description, default_description)
 
+    @_t.override
     def to_json_value(self, value: object) -> yuio.json_schema.JsonValue:
         return self._inner.to_json_value(value)
 
+    @_t.override
     def post_validate_with_ctx(
         self, ctx: ConfigParsingContext, value: object, /
     ) -> None:
@@ -5798,7 +6129,8 @@ class _WidgetResultMapper(yuio.widget.Map[T | yuio.Missing, str]):
             raise
 
     @property
-    def help_data(self):
+    @_t.override
+    def help_data(self) -> yuio.widget.WidgetHelp:
         return super().help_data.with_action(
             group="Input Format",
             msg=self._input_description,
@@ -5826,6 +6158,7 @@ def _secret_widget(
     )
 
 
+@_t.final
 class StrParsingContext:
     """StrParsingContext(content: str, /, *, n_arg: int | None = None)
 
@@ -5969,6 +6302,7 @@ class StrParsingContext:
     # For now, `split` and `strip` is enough.
 
 
+@_t.final
 class ConfigParsingContext:
     """
     Config parsing context tracks path in the config, similar to JSON path.
@@ -6261,12 +6595,17 @@ def _repr_and_adjust_pos(s: str, pos: tuple[int, int]):
     return left + center + right, (len(left), len(left) + len(center))
 
 
-_FromTypeHintCallback: _t.TypeAlias = _t.Callable[
+FromTypeHintCallback: _t.TypeAlias = _t.Callable[
     [type, type | None, tuple[object, ...]], Parser[object] | None
 ]
+"""
+Builds a parser from a type hint, its origin and its arguments, or returns
+:data:`None` if it does not handle this hint.
+
+"""
 
 
-_FROM_TYPE_HINT_CALLBACKS: list[tuple[_FromTypeHintCallback, bool]] = []
+_FROM_TYPE_HINT_CALLBACKS: list[tuple[FromTypeHintCallback, bool]] = []
 _FROM_TYPE_HINT_DELIM_SUGGESTIONS: list[str | None] = [
     None,
     ",",
@@ -6279,7 +6618,7 @@ _FROM_TYPE_HINT_DELIM_SUGGESTIONS: list[str | None] = [
 class _FromTypeHintState(threading.local):
     def __init__(self):
         self.depth: int = 0
-        self.uses_delim = False
+        self.uses_delim: bool = False
         self.hints: list[_t.Any] = []
 
 
@@ -6322,7 +6661,7 @@ def from_type_hint(ty: _t.Any, /) -> Parser[object]:
         result = _from_type_hint(ty)
     finally:
         hints.pop()
-    setattr(result, "_Parser__typehint", ty)  # noqa: B010
+    result._yuio_internal__typehint = ty
     return result
 
 
@@ -6377,24 +6716,22 @@ def _from_type_hint(ty: _t.Any, /) -> Parser[object]:
 
 @_t.overload
 def register_type_hint_conversion(
-    cb: _FromTypeHintCallback,
+    cb: FromTypeHintCallback,
     /,
     *,
     uses_delim: bool = False,
-) -> _FromTypeHintCallback: ...
+) -> FromTypeHintCallback: ...
 @_t.overload
 def register_type_hint_conversion(
     *,
     uses_delim: bool = False,
-) -> _t.Callable[[_FromTypeHintCallback], _FromTypeHintCallback]: ...
+) -> _t.Callable[[FromTypeHintCallback], FromTypeHintCallback]: ...
 def register_type_hint_conversion(
-    cb: _FromTypeHintCallback | None = None,
+    cb: FromTypeHintCallback | None = None,
     /,
     *,
     uses_delim: bool = False,
-) -> (
-    _FromTypeHintCallback | _t.Callable[[_FromTypeHintCallback], _FromTypeHintCallback]
-):
+) -> FromTypeHintCallback | _t.Callable[[FromTypeHintCallback], FromTypeHintCallback]:
     """
     Register a new converter from a type hint to a parser.
 
@@ -6450,7 +6787,7 @@ def register_type_hint_conversion(
 
     """
 
-    def registrar(cb: _FromTypeHintCallback):
+    def registrar(cb: FromTypeHintCallback):
         _FROM_TYPE_HINT_CALLBACKS.append((cb, uses_delim))
         return cb
 
@@ -6460,27 +6797,25 @@ def register_type_hint_conversion(
 @_t.overload
 def register_type_hint_conversion_for(
     ty: _t.Any,
-    cb: _FromTypeHintCallback,
+    cb: FromTypeHintCallback,
     /,
     *,
     uses_delim: bool = False,
-) -> _FromTypeHintCallback: ...
+) -> FromTypeHintCallback: ...
 @_t.overload
 def register_type_hint_conversion_for(
     ty: _t.Any,
     /,
     *,
     uses_delim: bool = False,
-) -> _t.Callable[[_FromTypeHintCallback], _FromTypeHintCallback]: ...
+) -> _t.Callable[[FromTypeHintCallback], FromTypeHintCallback]: ...
 def register_type_hint_conversion_for(
     ty: _t.Any,
-    cb: _FromTypeHintCallback | None = None,
+    cb: FromTypeHintCallback | None = None,
     /,
     *,
     uses_delim: bool = False,
-) -> (
-    _FromTypeHintCallback | _t.Callable[[_FromTypeHintCallback], _FromTypeHintCallback]
-):
+) -> FromTypeHintCallback | _t.Callable[[FromTypeHintCallback], FromTypeHintCallback]:
     """
     Register a converter for a single type.
 
@@ -6529,7 +6864,7 @@ def register_type_hint_conversion_for(
 
     """
 
-    def registrar(cb: _FromTypeHintCallback, /) -> _FromTypeHintCallback:
+    def registrar(cb: FromTypeHintCallback, /) -> FromTypeHintCallback:
         def converter(hint: _t.Any, origin: _t.Any, args: tuple[_t.Any, ...]):
             if hint is ty or origin is ty:
                 return cb(hint, origin, args)
@@ -6640,7 +6975,7 @@ register_type_hint_conversion_for(
 
 
 @register_type_hint_conversion_for(list, uses_delim=True)
-def __list(ty, origin, args):
+def _list(ty, origin, args):
     _check_type_args(ty, args, 1)
     return List(
         from_type_hint(args[0]), delimiter=suggest_delim_for_type_hint_conversion()
@@ -6648,7 +6983,7 @@ def __list(ty, origin, args):
 
 
 @register_type_hint_conversion_for(set, uses_delim=True)
-def __set(ty, origin, args):
+def _set(ty, origin, args):
     _check_type_args(ty, args, 1)
     return Set(
         from_type_hint(args[0]), delimiter=suggest_delim_for_type_hint_conversion()
@@ -6656,7 +6991,7 @@ def __set(ty, origin, args):
 
 
 @register_type_hint_conversion_for(frozenset, uses_delim=True)
-def __frozenset(ty, origin, args):
+def _frozenset(ty, origin, args):
     _check_type_args(ty, args, 1)
     return FrozenSet(
         from_type_hint(args[0]), delimiter=suggest_delim_for_type_hint_conversion()
@@ -6664,7 +6999,7 @@ def __frozenset(ty, origin, args):
 
 
 @register_type_hint_conversion_for(dict, uses_delim=True)
-def __dict(ty, origin, args):
+def _dict(ty, origin, args):
     _check_type_args(ty, args, 2)
     return Dict(
         from_type_hint(args[0]),
@@ -6674,7 +7009,7 @@ def __dict(ty, origin, args):
 
 
 @register_type_hint_conversion_for(tuple, uses_delim=True)
-def __tuple(ty, origin, args):
+def _tuple(ty, origin, args):
     if ty is tuple:
         raise TypeError("tuple requires type arguments")
     if ... in args:
@@ -6686,14 +7021,14 @@ def __tuple(ty, origin, args):
 
 
 @register_type_hint_conversion_for(_t.Literal)
-def __literal(ty, origin, args):
+def _literal(ty, origin, args):
     if ty is _t.Literal:
         raise TypeError(f"{_tx.type_repr(ty)} requires arguments")
     return Literal(*_t.cast(tuple[_t.Any, ...], args))
 
 
 @register_type_hint_conversion_for(SecretValue)
-def __secret(ty, origin, args):
+def _secret(ty, origin, args):
     if ty is SecretValue:
         raise TypeError("yuio.secret.SecretValue requires type arguments")
     if len(args) == 1:

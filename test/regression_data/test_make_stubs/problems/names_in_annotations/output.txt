@@ -1,0 +1,7 @@
+pkg/m.py:13: not-a-type: pkg.m.load: _Key
+pkg/m.py:13: not-a-type: pkg.m.load: _PREFIX
+pkg/m.py:21: not-a-type: pkg.m.Event.date: date
+pkg/m.py:32: hidden-name: pkg.m.Task.go: _go
+pkg/m.py:35: hidden-name: pkg.m.Task.Item: _Base
+pkg/m.py:37: hidden-name: pkg.m.Task.state: _State
+pkg/m.py:40: hidden-name: pkg.m.wait: Task._State

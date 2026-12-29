@@ -1,0 +1,6 @@
+pkg/m.py:11: missing-type: pkg.m._Formatter.LIMIT
+pkg/m.py:14: missing-type: pkg.m._Formatter.__init__: parser
+pkg/m.py:15: missing-type: pkg.m._Formatter.parser
+pkg/m.py:18: missing-type: pkg.m._Formatter.width: return
+pkg/m.py:27: missing-type: pkg.m.Hook._run: x
+pkg/m.py:27: missing-type: pkg.m.Hook._run: return

@@ -731,14 +731,14 @@ def run_on_a_terminal(
 Diagnostic = tuple[int, str]
 
 
-def _pyright_diagnostics(workdir: pathlib.Path) -> set[Diagnostic]:
+def _pyright_diagnostics(workdir: pathlib.Path, root: pathlib.Path) -> set[Diagnostic]:
     exe = shutil.which("pyright")
     if exe is None:
         pytest.skip("pyright is not installed")
     # A local pyrightconfig makes pyright check the snippet with defaults and
-    # resolve `yuio` from source, ignoring the repo's own `[tool.pyright]`.
+    # resolve `yuio` from `root`, ignoring the repo's own `[tool.pyright]`.
     (workdir / "pyrightconfig.json").write_text(
-        json.dumps({"extraPaths": [str(_REPO_ROOT)], "pythonVersion": _TYPE_CHECK_PY})
+        json.dumps({"extraPaths": [str(root)], "pythonVersion": _TYPE_CHECK_PY})
     )
     proc = subprocess.run(
         [exe, "--outputjson", "snippet.py"],
@@ -756,7 +756,7 @@ def _pyright_diagnostics(workdir: pathlib.Path) -> set[Diagnostic]:
     }
 
 
-def _ty_diagnostics(workdir: pathlib.Path) -> set[Diagnostic]:
+def _ty_diagnostics(workdir: pathlib.Path, root: pathlib.Path) -> set[Diagnostic]:
     exe = shutil.which("ty")
     if exe is None:
         pytest.skip("ty is not installed")
@@ -767,7 +767,7 @@ def _ty_diagnostics(workdir: pathlib.Path) -> set[Diagnostic]:
             "--python-version",
             _TYPE_CHECK_PY,
             "--extra-search-path",
-            str(_REPO_ROOT),
+            str(root),
             "--output-format",
             "concise",
             "snippet.py",
@@ -785,7 +785,7 @@ def _ty_diagnostics(workdir: pathlib.Path) -> set[Diagnostic]:
     }
 
 
-def _pyrefly_diagnostics(workdir: pathlib.Path) -> set[Diagnostic]:
+def _pyrefly_diagnostics(workdir: pathlib.Path, root: pathlib.Path) -> set[Diagnostic]:
     exe = shutil.which("pyrefly")
     if exe is None:
         pytest.skip("pyrefly is not installed")
@@ -800,7 +800,7 @@ def _pyrefly_diagnostics(workdir: pathlib.Path) -> set[Diagnostic]:
             "--python-version",
             _TYPE_CHECK_PY + ".0",
             "--search-path",
-            str(_REPO_ROOT),
+            str(root),
             "--output-format",
             "json",
             "snippet.py",
@@ -858,6 +858,7 @@ def assert_types(request: pytest.FixtureRequest, tmp_path: pathlib.Path):
 
     Snippets are self-contained (include their own imports); ``yuio`` resolves
     from source, so tests run against the working tree, not an installed build.
+    Pass ``root`` to use ``yuio`` from another folder.
 
     """
 
@@ -868,6 +869,7 @@ def assert_types(request: pytest.FixtureRequest, tmp_path: pathlib.Path):
         code: str,
         *,
         expect: _t.Mapping[str, _t.Iterable[Diagnostic]] | None = None,
+        root: pathlib.Path = _REPO_ROOT,
     ):
         expect = expect or {}
         unknown = expect.keys() - _TYPE_CHECKERS.keys()
@@ -877,7 +879,7 @@ def assert_types(request: pytest.FixtureRequest, tmp_path: pathlib.Path):
         (tmp_path / "snippet.py").write_text(source)
 
         expected = {(int(line), rule) for line, rule in expect.get(name, ())}
-        actual = run(tmp_path)
+        actual = run(tmp_path, root)
         if actual != expected:
             detail = []
             if missing := expected - actual:

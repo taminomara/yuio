@@ -36,6 +36,12 @@ in a :class:`Theme` object:
 
     .. automethod:: check
 
+.. type:: RuleValue
+    :canonical: str | ~yuio.color.Color | SlotValue[~typing.Any, ~typing.Any] | ~typing.Sequence[str | ~yuio.color.Color | SlotValue[~typing.Any, ~typing.Any]]
+
+    What a rule in :attr:`Theme.rules` can set: one value, or several.
+    A plain string or a :class:`~yuio.color.Color` sets the color slot.
+
 
 Default theme
 -------------
@@ -906,6 +912,7 @@ import yuio.color
 import yuio.term
 import yuio.util
 
+import yuio._typing_ext as _tx
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -940,6 +947,7 @@ __all__ = [
     "GradientSlot",
     "InheritingSlot",
     "RecursiveThemeWarning",
+    "RuleValue",
     "RulerParts",
     "RulerSlot",
     "Scope",
@@ -961,6 +969,7 @@ K = _t.TypeVar("K")
 V = _t.TypeVar("V")
 
 
+@_tx.open
 class ThemeWarning(yuio.YuioWarning):
     """
     A problem in a theme or a theme file that doesn't stop the program.
@@ -968,6 +977,7 @@ class ThemeWarning(yuio.YuioWarning):
     """
 
 
+@_tx.open
 class RecursiveThemeWarning(ThemeWarning):
     """
     Color names of a theme refer to each other in a loop.
@@ -975,6 +985,7 @@ class RecursiveThemeWarning(ThemeWarning):
     """
 
 
+@_tx.open
 class ThemeError(ValueError):
     """
     A mistake in a theme, raised where the theme is written, by :meth:`~Theme.check`
@@ -1118,6 +1129,7 @@ def _parse_colors(*colors: object) -> tuple[yuio.color.Color | str, ...]:
 
 
 @_t.final
+@_tx.internal_init
 class ThemeResolver:
     """
     What a slot can look up to resolve a value: colors of the theme, and whether
@@ -1163,6 +1175,7 @@ class ThemeResolver:
         return color
 
 
+@_tx.open
 class Slot(abc.ABC, _t.Generic[V, T]):
     """
     A typed property that theme rules set on scopes, such as a marker glyph.
@@ -1243,14 +1256,17 @@ class Slot(abc.ABC, _t.Generic[V, T]):
 
         raise NotImplementedError()
 
+    @_t.override
     def __repr__(self) -> str:
         return f"<{type(self).__name__} {self.name}>"
 
     @_t.final
+    @_t.override
     def __eq__(self, other: object, /) -> bool:
         return self is other
 
     @_t.final
+    @_t.override
     def __hash__(self) -> int:
         return object.__hash__(self)
 
@@ -1260,10 +1276,12 @@ class Slot(abc.ABC, _t.Generic[V, T]):
     def __deepcopy__(self, memo: dict[int, object], /) -> _t.Self:
         return self
 
+    @_t.override
     def __reduce__(self) -> _t.NoReturn:
         raise TypeError(f"cannot pickle {self!r}: slots can't be pickled")
 
 
+@_tx.open
 class StackingSlot(Slot[V, T], _t.Generic[V, T]):
     """
     A slot that combines the values of every rule that matches a scope.
@@ -1290,6 +1308,7 @@ class StackingSlot(Slot[V, T], _t.Generic[V, T]):
         raise NotImplementedError()
 
 
+@_tx.open
 class InheritingSlot(Slot[V, T], _t.Generic[V, T]):
     """
     A slot whose value on a scope combines with its value on the enclosing scope.
@@ -1382,6 +1401,7 @@ class _TextVariantsSlot(StackingSlot[TextVariants[T], T], _t.Generic[T]):
     # Reads as the text for the terminal. A value takes the text it lacks
     # from lower rules.
 
+    @_t.override
     def resolve(
         self,
         value: TextVariants[T],
@@ -1391,6 +1411,7 @@ class _TextVariantsSlot(StackingSlot[TextVariants[T], T], _t.Generic[T]):
         text = value.get(resolver.is_unicode)
         return self.unset if text is None else text
 
+    @_t.override
     def stack(
         self, lower: TextVariants[T], higher: TextVariants[T], /
     ) -> TextVariants[T]:
@@ -1400,6 +1421,7 @@ class _TextVariantsSlot(StackingSlot[TextVariants[T], T], _t.Generic[T]):
         )
 
 
+@_t.final
 class TextSlot(_TextVariantsSlot[str]):
     """
     A slot that holds one line of text, such as a marker before a heading.
@@ -1409,9 +1431,11 @@ class TextSlot(_TextVariantsSlot[str]):
     """
 
     @property
+    @_t.override
     def unset(self) -> str:
         return ""
 
+    @_t.override
     def __call__(
         self, value: str | None, /, *, ascii: str | None = None
     ) -> SlotValue[TextVariants[str], str]:
@@ -1442,6 +1466,7 @@ class TextSlot(_TextVariantsSlot[str]):
         return SlotValue(self, TextVariants(value, ascii))
 
 
+@_t.final
 class CharSlot(_TextVariantsSlot[str]):
     """
     A slot that holds one character cell or nothing, such as the symbol
@@ -1452,9 +1477,11 @@ class CharSlot(_TextVariantsSlot[str]):
     """
 
     @property
+    @_t.override
     def unset(self) -> str:
         return ""
 
+    @_t.override
     def __call__(
         self, value: str | None, /, *, ascii: str | None = None
     ) -> SlotValue[TextVariants[str], str]:
@@ -1486,6 +1513,7 @@ class CharSlot(_TextVariantsSlot[str]):
         return SlotValue(self, TextVariants(value, ascii))
 
 
+@_t.final
 class FramesSlot(_TextVariantsSlot[_t.Sequence[str]]):
     """
     A slot that holds frames of an animation, such as a spinner.
@@ -1504,9 +1532,11 @@ class FramesSlot(_TextVariantsSlot[_t.Sequence[str]]):
         self._width = width
 
     @property
+    @_t.override
     def unset(self) -> _t.Sequence[str]:
         return ()
 
+    @_t.override
     def __call__(
         self,
         value: _t.Sequence[str] | None,
@@ -1559,6 +1589,7 @@ class FramesSlot(_TextVariantsSlot[_t.Sequence[str]]):
         return frames
 
 
+@_t.final
 @dataclass(frozen=True, slots=True)
 class RulerParts:
     """
@@ -1631,6 +1662,7 @@ class RulerParts:
     """
 
 
+@_t.final
 class RulerSlot(_TextVariantsSlot[RulerParts]):
     """
     A slot that holds parts of a horizontal ruler.
@@ -1640,9 +1672,11 @@ class RulerSlot(_TextVariantsSlot[RulerParts]):
     """
 
     @property
+    @_t.override
     def unset(self) -> RulerParts:
         return RulerParts()
 
+    @_t.override
     def __call__(
         self, value: RulerParts | None, /, *, ascii: RulerParts | None = None
     ) -> SlotValue[TextVariants[RulerParts], RulerParts]:
@@ -1675,6 +1709,7 @@ class RulerSlot(_TextVariantsSlot[RulerParts]):
         return SlotValue(self, TextVariants(value, ascii))
 
 
+@_t.final
 class GradientSlot(
     Slot[
         tuple[tuple[yuio.color.Color | str, ...], tuple[yuio.color.Color | str, ...]],
@@ -1689,9 +1724,11 @@ class GradientSlot(
     """
 
     @property
+    @_t.override
     def unset(self) -> tuple[yuio.color.Color, yuio.color.Color]:
         return yuio.color.Color.NONE, yuio.color.Color.NONE
 
+    @_t.override
     def __call__(
         self, start: str | yuio.color.Color, end: str | yuio.color.Color, /
     ) -> SlotValue[
@@ -1714,6 +1751,7 @@ class GradientSlot(
 
         return SlotValue(self, (_parse_colors(start), _parse_colors(end)))
 
+    @_t.override
     def resolve(
         self,
         value: tuple[
@@ -1740,9 +1778,11 @@ class ColorSlot(
     """
 
     @property
+    @_t.override
     def unset(self) -> yuio.color.Color:
         return yuio.color.Color.NONE
 
+    @_t.override
     def __call__(
         self, *colors: str | yuio.color.Color
     ) -> SlotValue[tuple[yuio.color.Color | str, ...], yuio.color.Color]:
@@ -1764,6 +1804,7 @@ class ColorSlot(
 
         return SlotValue(self, _parse_colors(*colors))
 
+    @_t.override
     def resolve(
         self,
         value: tuple[yuio.color.Color | str, ...],
@@ -1772,6 +1813,7 @@ class ColorSlot(
     ) -> yuio.color.Color:
         return resolver.resolve_color(value)
 
+    @_t.override
     def stack(
         self,
         lower: tuple[yuio.color.Color | str, ...],
@@ -1780,6 +1822,7 @@ class ColorSlot(
     ) -> tuple[yuio.color.Color | str, ...]:
         return lower + higher
 
+    @_t.override
     def inherit(
         self,
         outer: tuple[yuio.color.Color | str, ...],
@@ -1889,9 +1932,17 @@ Parts of a horizontal ruler.
 """
 
 
-# A plain string or a `Color` sets the color slot.
-_Declaration: _t.TypeAlias = str | yuio.color.Color | SlotValue[_t.Any, _t.Any]
-_RuleValue: _t.TypeAlias = _Declaration | _t.Sequence[_Declaration]
+RuleValue: _t.TypeAlias = (
+    str
+    | yuio.color.Color
+    | SlotValue[_t.Any, _t.Any]
+    | _t.Sequence[str | yuio.color.Color | SlotValue[_t.Any, _t.Any]]
+)
+"""
+What a rule in :attr:`Theme.rules` can set: one value, or several.
+A plain string or a :class:`~yuio.color.Color` sets the color slot.
+
+"""
 
 
 @dataclass(frozen=True, slots=True)
@@ -1968,6 +2019,7 @@ class _RankedRule(_t.NamedTuple):
     order: int
     rule: _Rule
 
+    @_t.override
     def __hash__(self) -> int:
         return self.order
 
@@ -2023,9 +2075,11 @@ class _CompiledTheme:
         for block in blocks:
             texts.update(block.colors)
             rules += block.rules
+        self.colors: dict[str, yuio.color.Color]
+        self.loops: list[str]
         self.colors, self.loops = _resolve_color_names(texts, strict)
         # For terminals without Unicode and with it, by `is_unicode`.
-        self.resolvers = (
+        self.resolvers: tuple[ThemeResolver, ThemeResolver] = (
             ThemeResolver(self.colors, False),
             ThemeResolver(self.colors, True),
         )
@@ -2046,9 +2100,9 @@ class _CompiledTheme:
                 self.rules_by_name.setdefault(name, []).append((ranked, 0))
         # The scope that a name or a tint opens in another scope; without arguments,
         # the scope of a context that has none open.
-        self.get_scope = functools.lru_cache(maxsize=_SCOPE_CACHE_SIZE)(
-            functools.partial(_CompiledScope, self)
-        )
+        self.get_scope: _t.Callable[..., _CompiledScope] = functools.lru_cache(
+            maxsize=_SCOPE_CACHE_SIZE
+        )(functools.partial(_CompiledScope, self))
 
     def __deepcopy__(self, memo: dict[int, object], /) -> _t.Self:
         # Nothing in it changes, so copies of a theme share it.
@@ -2169,7 +2223,7 @@ class _CompiledScope:
         item: _PathItem | None = None,
         /,
     ) -> None:
-        self.compiled = compiled
+        self.compiled: _CompiledTheme = compiled
         self.path: _Path
         # The scope that slots inherit from, `None` when no scope is open. A tint has
         # the parent of the scope it is laid over.
@@ -2205,11 +2259,13 @@ class _CompiledScope:
     # Equal paths make equal scopes, so one made again after it left the cache
     # still finds its cached children.
 
+    @_t.override
     def __eq__(self, other: object, /) -> bool:
         if not isinstance(other, _CompiledScope):
             return NotImplemented
         return self.compiled is other.compiled and self.path == other.path
 
+    @_t.override
     def __hash__(self) -> int:
         return hash(self.path)
 
@@ -2287,6 +2343,7 @@ def _compound_matches(compound: _Compound, name: str | None, attrs: _Attrs, /) -
 
 
 @_t.final
+@_tx.internal_init
 class Scope:
     """
     A scope of a theme, made by the ``scope`` method of a context.
@@ -2365,7 +2422,7 @@ class _StyleContext:
     # are shared.
 
     def __init__(self, theme: Theme, is_unicode: bool, /) -> None:
-        compiled: _CompiledTheme = getattr(theme, "_Theme__get_compiled")()  # noqa: B009
+        compiled: _CompiledTheme = theme._yuio_internal__get_compiled()
         self._scope = compiled.get_scope()
         self._is_unicode = is_unicode
 
@@ -2488,58 +2545,68 @@ _COLOR_NAMES = [
 @_t.final
 class _ImmutableDict(_t.Mapping[K, V], _t.Generic[K, V]):
     def __init__(self, data: dict[K, V], attr: str):
-        self.__data = data
-        self.__attr = attr
+        self._data = data
+        self._attr = attr
 
+    @_t.override
     def items(self) -> _t.ItemsView[K, V]:
-        return self.__data.items()
+        return self._data.items()
 
+    @_t.override
     def keys(self) -> _t.KeysView[K]:
-        return self.__data.keys()
+        return self._data.keys()
 
+    @_t.override
     def values(self) -> _t.ValuesView[V]:
-        return self.__data.values()
+        return self._data.values()
 
-    def __len__(self):
-        return len(self.__data)
+    @_t.override
+    def __len__(self) -> int:
+        return len(self._data)
 
-    def __getitem__(self, key):
-        return self.__data[key]
+    @_t.override
+    def __getitem__(self, key: K) -> V:
+        return self._data[key]
 
-    def __iter__(self):
-        return iter(self.__data)
+    @_t.override
+    def __iter__(self) -> _t.Iterator[K]:
+        return iter(self._data)
 
-    def __contains__(self, key):
-        return key in self.__data
+    @_t.override
+    def __contains__(self, key: object) -> bool:
+        return key in self._data
 
-    def __repr__(self):
-        return repr(self.__data)
+    @_t.override
+    def __repr__(self) -> str:
+        return repr(self._data)
 
-    def __setitem__(self, key, item):
-        raise TypeError(f"Theme.{self.__attr} is immutable")
+    def __setitem__(self, key: K, item: V) -> _t.NoReturn:
+        raise TypeError(f"Theme.{self._attr} is immutable")
 
-    def __delitem__(self, key):
-        raise TypeError(f"Theme.{self.__attr} is immutable")
+    def __delitem__(self, key: K) -> _t.NoReturn:
+        raise TypeError(f"Theme.{self._attr} is immutable")
 
 
 @_t.final
 class _ReadOnlyDescriptor:
     def __set_name__(self, owner: object, attr: str):
-        self.__attr = attr
-        self.__private_name = f"_Theme__{attr}"
+        self._attr = attr
+        self._private_name = f"_yuio_internal__{attr}"
 
-    def __get__(self, instance: object | None, owner: type[object] | None = None):
+    def __get__(
+        self, instance: object | None, owner: type[object] | None = None
+    ) -> _t.Any:
         if instance is None:  # pragma: no cover
             return self
         # Read on a theme class, `instance` is that class.
         cls = instance if isinstance(instance, type) else type(instance)
-        return cls.__dict__[self.__private_name]
+        return cls.__dict__[self._private_name]
 
-    def __set__(self, instance: object, value: _t.Any):
-        raise TypeError(f"Theme.{self.__attr} is immutable")
+    def __set__(self, instance: object, value: _t.Any) -> _t.NoReturn:
+        raise TypeError(f"Theme.{self._attr} is immutable")
 
-    def __delete__(self, instance: object):
-        raise TypeError(f"Theme.{self.__attr} is immutable")
+    def __delete__(self, instance: object) -> _t.NoReturn:
+        raise TypeError(f"Theme.{self._attr} is immutable")
 
 
 # The theme class whose `__init__` or `for_term` runs in this context.
@@ -2565,14 +2632,16 @@ def _running_as(
 class _ThemeMeta(type):
     # `Theme.colors` goes through `_ThemeMeta.__dict__["colors"]`, and
     # `theme.colors` through `Theme.__dict__["colors"]`, which `__new__` puts
-    # into every theme class. Both return `Theme.__dict__["_Theme__colors"]`:
+    # into every theme class. Both return `Theme.__dict__["_yuio_internal__colors"]`:
     # the table written in that class's namespace. `rules` works the same way.
-    # `Theme.__dict__["_Theme__block"]` is a `_Block` with both tables parsed.
+    # `Theme.__dict__["_yuio_internal__block"]` is a `_Block` with both tables parsed.
 
     locals()["colors"] = _ReadOnlyDescriptor()
     locals()["rules"] = _ReadOnlyDescriptor()
 
-    def __new__(mcs, name, bases, ns, **kwargs):
+    def __new__(
+        mcs, name: str, bases: tuple[type, ...], ns: dict[str, _t.Any], **kwargs: _t.Any
+    ) -> _ThemeMeta:
         # Parse the class's tables, so a mistake fails where the class is written.
         qualname = ns.get("__qualname__", name)
         block = _Block()
@@ -2599,9 +2668,9 @@ class _ThemeMeta(type):
                 block.rules.append(_parse_rule(where, selector, value))
             except ThemeError as e:
                 raise ThemeError(f"{where}: {e}") from None
-        ns["_Theme__block"] = block
-        ns["_Theme__colors"] = _ImmutableDict(dict(colors), "colors")
-        ns["_Theme__rules"] = _ImmutableDict(dict(rules), "rules")
+        ns["_yuio_internal__block"] = block
+        ns["_yuio_internal__colors"] = _ImmutableDict(dict(colors), "colors")
+        ns["_yuio_internal__rules"] = _ImmutableDict(dict(rules), "rules")
         ns["colors"] = _ReadOnlyDescriptor()
         ns["rules"] = _ReadOnlyDescriptor()
 
@@ -2629,6 +2698,7 @@ class _ThemeMeta(type):
         return cls
 
 
+@_tx.open
 class Theme(metaclass=_ThemeMeta):
     """
     Base class for Yuio themes.
@@ -2683,7 +2753,7 @@ class Theme(metaclass=_ThemeMeta):
 
     """
 
-    rules: _t.Mapping[str, _RuleValue] = {}
+    rules: _t.Mapping[str, RuleValue] = {}
     """
     Rules of this theme class, each mapping a selector to what the scopes
     it matches get: color text, a :class:`~yuio.color.Color`,
@@ -2700,9 +2770,9 @@ class Theme(metaclass=_ThemeMeta):
 
     # Colors and rules set on this object, under the class whose `__init__`
     # or `for_term` set them, or under `None` when set from anywhere else.
-    __added: dict[type[Theme] | None, _Block] | None = None
+    _yuio_internal__added: dict[type[Theme] | None, _Block] | None = None
 
-    __compiled: _CompiledTheme | None = None
+    _yuio_internal__compiled: _CompiledTheme | None = None
 
     def __copy__(self) -> _t.Self:
         """
@@ -2717,10 +2787,10 @@ class Theme(metaclass=_ThemeMeta):
 
         theme = object.__new__(type(self))
         vars(theme).update(vars(self))
-        if self.__added is not None:
-            theme.__added = {
+        if self._yuio_internal__added is not None:
+            theme._yuio_internal__added = {
                 cls: _Block(dict(block.colors), list(block.rules))
-                for cls, block in self.__added.items()
+                for cls, block in self._yuio_internal__added.items()
             }
         return theme
 
@@ -2786,10 +2856,10 @@ class Theme(metaclass=_ThemeMeta):
             text = _parse_named_color(name, color)
         except ThemeError as e:
             raise ThemeError(f"set_color({name!r}): {e}") from None
-        self.__added_block().colors[name] = text
-        self.__compiled = None
+        self._yuio_internal__added_block().colors[name] = text
+        self._yuio_internal__compiled = None
 
-    def add_rule(self, selector: str, value: _RuleValue, /) -> None:
+    def add_rule(self, selector: str, value: RuleValue, /) -> None:
         """
         Add a rule to this theme object, as if it were written in :attr:`~Theme.rules`.
 
@@ -2812,8 +2882,8 @@ class Theme(metaclass=_ThemeMeta):
             rule = _parse_rule(where, selector, value)
         except ThemeError as e:
             raise ThemeError(f"{where}: {e}") from None
-        self.__added_block().rules.append(rule)
-        self.__compiled = None
+        self._yuio_internal__added_block().rules.append(rule)
+        self._yuio_internal__compiled = None
 
     def resolve_color(self, color: str, /) -> yuio.color.Color:
         """
@@ -2836,25 +2906,25 @@ class Theme(metaclass=_ThemeMeta):
         """
 
         # A color doesn't depend on the terminal, so either resolver will do.
-        resolver, _ = self.__get_compiled().resolvers
+        resolver, _ = self._yuio_internal__get_compiled().resolvers
         return resolver.resolve_color(_parse_color_text(color))
 
-    def __added_block(self) -> _Block:
+    def _yuio_internal__added_block(self) -> _Block:
         cls = _running_class.get()
         if cls is not None and not isinstance(self, cls):
             cls = None
-        if self.__added is None:
-            self.__added = {}
-        return self.__added.setdefault(cls, _Block())
+        if self._yuio_internal__added is None:
+            self._yuio_internal__added = {}
+        return self._yuio_internal__added.setdefault(cls, _Block())
 
-    def __blocks(self) -> list[_Block]:
+    def _yuio_internal__blocks(self) -> list[_Block]:
         # In compile order: for each theme class, base first, its table and then
         # what its methods set on this object; last, what was set from elsewhere.
-        added = self.__added or {}
+        added = self._yuio_internal__added or {}
         blocks: list[_Block | None] = []
         for base in reversed(type(self).__mro__):
             if issubclass(base, Theme):
-                blocks += [base.__dict__["_Theme__block"], added.get(base)]
+                blocks += [base.__dict__["_yuio_internal__block"], added.get(base)]
         blocks.append(added.get(None))
         return [
             block
@@ -2862,12 +2932,12 @@ class Theme(metaclass=_ThemeMeta):
             if block is not None and (block.colors or block.rules)
         ]
 
-    def __get_compiled(self) -> _CompiledTheme:
-        if (compiled := self.__compiled) is None:
-            blocks = self.__blocks()
+    def _yuio_internal__get_compiled(self) -> _CompiledTheme:
+        if (compiled := self._yuio_internal__compiled) is None:
+            blocks = self._yuio_internal__blocks()
             compiled = _CompiledTheme(blocks) if blocks else _EMPTY_THEME
             # Stored first, so code that shows a warning can use this theme.
-            self.__compiled = compiled
+            self._yuio_internal__compiled = compiled
             for loop in compiled.loops:
                 warnings.warn(
                     f"color names refer to each other in a loop: {loop}",
@@ -2889,9 +2959,10 @@ class Theme(metaclass=_ThemeMeta):
 
         """
 
-        _CompiledTheme(self.__blocks(), strict=True)
+        _CompiledTheme(self._yuio_internal__blocks(), strict=True)
 
 
+@_tx.open
 class BaseTheme(Theme):
     """
     This theme defines :ref:`common colors <common-tags>` that are commonly used
@@ -2943,6 +3014,7 @@ class BaseTheme(Theme):
     }
 
 
+@_tx.open
 class DefaultTheme(BaseTheme):
     """
     Default Yuio theme. Adapts for terminal background color,
@@ -2954,7 +3026,7 @@ class DefaultTheme(BaseTheme):
 
     """
 
-    colors = {
+    colors: _t.Mapping[str, str | yuio.color.Color] = {
         "note": "accent_color_2",
         #
         # Main settings
@@ -3366,6 +3438,7 @@ class DefaultTheme(BaseTheme):
         ),
     }
 
+    @_t.override
     def for_term(
         self,
         term: yuio.term.Term,
@@ -3509,6 +3582,7 @@ class TableJunction(IntFlag):
     NORTH_ALT = 1 << 7
     ALT_STYLE = 1 << 8
 
+    @_t.override
     def __repr__(self) -> str:
         res = "".join(
             [

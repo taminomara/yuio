@@ -1,3 +1,7 @@
+import inspect
+import sys
+
+from sphinx.addnodes import desc_annotation, desc_sig_keyword, desc_sig_space
 from sphinx.application import Sphinx
 
 
@@ -42,8 +46,35 @@ def _hide_private_parameters(
     return f"({', '.join(public)})" if public else "", return_annotation
 
 
+def _has_marker(cls: object, marker: str) -> bool:
+    return inspect.isclass(cls) and marker in vars(cls)
+
+
+def _hide_internal_constructor(
+    app, what, name, obj, options, signature, return_annotation
+):
+    if _has_marker(obj, "__yuio_internal_init__"):
+        return "", return_annotation
+    return None
+
+
+def _annotate_sealed_class(app, domain, objtype, content):
+    if (domain, objtype) != ("py", "class"):
+        return
+    *signatures, _ = content.parent.children
+    for signature in signatures:
+        cls = sys.modules.get(signature.get("module"))
+        for name in signature.get("fullname", "").split("."):
+            cls = getattr(cls, name, None)
+        if _has_marker(cls, "__yuio_sealed__"):
+            prefix = signature.next_node(desc_annotation)
+            prefix[:0] = [desc_sig_keyword("", "sealed"), desc_sig_space()]
+
+
 def setup(app: Sphinx):
+    app.connect("autodoc-process-signature", _hide_internal_constructor)
     app.connect("autodoc-process-signature", _hide_private_parameters)
+    app.connect("object-description-transform", _annotate_sealed_class)
 
     return {
         "version": "1.0.0",

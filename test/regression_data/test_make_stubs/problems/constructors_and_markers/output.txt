@@ -1,0 +1,11 @@
+pkg/_base.py:5: class-marker: pkg._base.Base: sealed in a private module
+pkg/m.py:20: extra-field: pkg.m.Opts.upper
+pkg/m.py:26: extra-field: pkg.m.Settings.path
+pkg/m.py:35: inherited-internal-init: pkg.m.Child: pkg.m.Built
+pkg/m.py:39: class-marker: pkg.m.Named: sealed Protocol or TypedDict
+pkg/m.py:44: class-marker: pkg.m.Box.Item: none
+pkg/m.py:50: missing-type: pkg.m.File.size
+pkg/m.py:51: missing-type: pkg.m.File.file
+pkg/m.py:53: missing-type: pkg.m.File.line
+pkg/m.py:55: missing-type: pkg.m.File.first
+pkg/m.py:55: missing-type: pkg.m.File.rest

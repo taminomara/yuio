@@ -465,6 +465,7 @@ from yuio.util import dedent as _dedent
 from yuio.util import find_docs as _find_docs
 from yuio.util import to_dash_case as _to_dash_case
 
+import yuio._typing_ext as _tx
 from typing import TYPE_CHECKING
 from typing import ClassVar as _ClassVar
 
@@ -504,6 +505,7 @@ C2 = _t.TypeVar("C2", bound=_t.Callable[..., None | bool])
 CB = _t.TypeVar("CB", bound="App[_t.Any]")
 
 
+@_tx.open
 class AppError(yuio.PrettyException, Exception):
     """
     An error that you can throw from an app to finish its execution without printing
@@ -628,6 +630,7 @@ def app(
 
 
 @_t.final
+@_tx.internal_init
 class CommandInfo:
     """
     Data about the invoked command.
@@ -640,7 +643,7 @@ class CommandInfo:
         command: App[_t.Any],
         namespace: yuio.cli.ConfigNamespace[_CommandConfig],
     ):
-        self.name = name
+        self.name: str = name
         """
         Name of the current command.
 
@@ -651,10 +654,10 @@ class CommandInfo:
 
         """
 
-        self.__namespace = namespace
-        self.__command = command
-        self.__subcommand: CommandInfo | None | yuio.Missing = yuio.MISSING
-        self.__executed: bool = False
+        self._namespace = namespace
+        self._command = command
+        self._subcommand: CommandInfo | None | yuio.Missing = yuio.MISSING
+        self._executed: bool = False
 
     @property
     def subcommand(self) -> CommandInfo | None:
@@ -663,9 +666,9 @@ class CommandInfo:
 
         """
 
-        if self.__subcommand is yuio.MISSING:
-            self.__subcommand = self.__command._get_subcommand(self.__namespace)
-        return self.__subcommand
+        if self._subcommand is yuio.MISSING:
+            self._subcommand = self._command._get_subcommand(self._namespace)
+        return self._subcommand
 
     def __call__(self) -> _t.Literal[False]:
         """
@@ -673,11 +676,11 @@ class CommandInfo:
 
         """
 
-        if self.__executed:
+        if self._executed:
             return False
-        self.__executed = True
+        self._executed = True
 
-        should_invoke_subcommand = self.__command._invoke(self.__namespace, self)
+        should_invoke_subcommand = self._command._invoke(self._namespace, self)
         if should_invoke_subcommand is None:
             should_invoke_subcommand = True
 
@@ -698,14 +701,15 @@ class _SubcommandData:
             self.command = self.command.load()
         return self.command
 
-    def make_cli_command(self):
+    def make_cli_command(self) -> yuio.cli.Command[_t.Any]:
         return self.load()._make_cli_command(self.name, self.help)
 
     @property
-    def name(self):
+    def name(self) -> str:
         return self.names[0]
 
 
+@_t.final
 class SubcommandRegistrar(_t.Protocol):
     """
     Type for a callback returned from :meth:`App.subcommand`.
@@ -1061,7 +1065,7 @@ class App(_t.Generic[C]):
 
             return CommandInfo("__main__", self, namespace)()
 
-        self.__wrapped__ = _t.cast(C, wrapped_command)
+        self.__wrapped__: C = _t.cast(C, wrapped_command)
 
     @property
     def wrapped(self) -> C:
@@ -1327,7 +1331,9 @@ class App(_t.Generic[C]):
     def _make_cli_command(
         self, name: str, help: str | yuio.Disabled | None = None, is_root: bool = False
     ):
-        options: list[yuio.cli.Option[_t.Any]] = self._config_type._build_options()
+        options: list[yuio.cli.Option[_t.Any]] = (
+            self._config_type._yuio_internal__build_options()
+        )
 
         if is_root:
             options.append(yuio.cli.HelpOption())
@@ -1671,6 +1677,7 @@ class _PreScannedOption(yuio.cli.Option[_t.Never]):
     @abc.abstractmethod
     def _parse(value: str) -> _ScannedSetting | None: ...
 
+    @_t.override
     def process(
         self,
         cli_parser: yuio.cli.CliParser[yuio.cli.Namespace],
@@ -1697,9 +1704,10 @@ class _PreScannedOption(yuio.cli.Option[_t.Never]):
         return None
 
     @functools.cached_property
-    def primary_long_flags(self):
+    def primary_long_flags(self) -> list[str] | None:
         return [self._FLAG, self._NEGATIVE_FLAG]
 
+    @_t.override
     def format_alias_flags(
         self,
         ctx: yuio.string.ReprContext,
@@ -1723,6 +1731,7 @@ class _PreScannedOption(yuio.cli.Option[_t.Never]):
         res.append_colorized_str(ctx.str(values))
         return [res]
 
+    @_t.override
     def get_completer(self) -> tuple[yuio.complete.Completer | None, bool]:
         return yuio.complete.Choice(
             [
@@ -1748,6 +1757,7 @@ class _ColorOption(_PreScannedOption):
     )
 
     @staticmethod
+    @_t.override
     def _parse(value: str) -> _ScannedSetting | None:
         return _parse_color_setting(value)
 
@@ -1765,5 +1775,6 @@ class _InteractiveOption(_PreScannedOption):
     )
 
     @staticmethod
+    @_t.override
     def _parse(value: str) -> _ScannedSetting | None:
         return _parse_interactive_setting(value)

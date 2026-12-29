@@ -1,0 +1,6 @@
+pkg/m.py:11: unknown-decorator: pkg.m.size: functools.lru_cache
+pkg/m.py:16: unknown-decorator: pkg.m.start: pkg._tools.inject
+pkg/m.py:20: class-marker: pkg.m.NotFinal: none
+pkg/m.py:20: unknown-decorator: pkg.m.NotFinal: pkg._tools.final
+pkg/m.py:28: unknown-decorator: pkg.m.stop
+pkg/m.py:32: unknown-decorator: pkg.m.wait

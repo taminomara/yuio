@@ -1,0 +1,18 @@
+pkg/_inner.py:1: double-underscore: __value
+pkg/_inner.py:2: double-underscore: __value
+pkg/_inner.py:8: double-underscore: __hidden
+pkg/_inner.py:11: double-underscore: __hidden
+pkg/m.py:15: missing-type: pkg.m.BARE
+pkg/m.py:16: not-final: pkg.m.LIMIT
+pkg/m.py:17: not-final: pkg.m.count
+pkg/m.py:32: class-marker: pkg.m.NoMarker: none
+pkg/m.py:37: class-marker: pkg.m.TwoMarkers: final, open
+pkg/m.py:45: open-below-closed: pkg.m.Below: pkg.m.Closed
+pkg/m.py:50: internal-init-on-open: pkg.m.Both
+pkg/m.py:57: class-marker: pkg.m.Choice: none
+pkg/m.py:62: class-marker: pkg.m.Proto.Closed: none
+pkg/m.py:65: undocumented-protected: pkg.m.Proto._size
+pkg/m.py:67: double-underscore: __old
+pkg/m.py:67: undocumented-protected: pkg.m.Proto.__old
+pkg/m.py:69: undocumented-protected: pkg.m.Proto._draw
+pkg/m.py:84: open-below-closed: pkg.m.BaseChild: pkg.m._Base

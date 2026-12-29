@@ -113,6 +113,7 @@ __all__ = [
 ]
 
 
+@_t.final
 @dataclass(frozen=True, slots=True)
 @functools.total_ordering
 class Completion:
@@ -198,6 +199,8 @@ class Completion:
         )
 
 
+@_tx.sealed
+@_tx.internal_init
 @dataclass(init=False, eq=False, repr=False, match_args=False)
 class CompletionCollector:
     """
@@ -388,7 +391,7 @@ class CompletionCollector:
         return self.prefix + self.suffix
 
     @contextlib.contextmanager
-    def save_state(self):
+    def save_state(self) -> _t.Iterator[None]:
         """
         Save current state of the collector, i.e. prefixes,
         suffixes, etc., upon entering this context manager,
@@ -632,6 +635,7 @@ class _CorrectingCollector(CompletionCollector):
 
         self._has_corrections = False
 
+    @_t.override
     def add(
         self,
         completion: str,
@@ -680,6 +684,7 @@ class _CorrectingCollector(CompletionCollector):
                 )
                 self._has_corrections = True
 
+    @_t.override
     def finalize(self, *, derive_common_prefix: bool = True) -> list[Completion]:
         if self._has_corrections:
             c0 = self._completions[0]
@@ -741,6 +746,7 @@ def _corrections(a: str, b: str) -> float:
     return d[-1][-1]
 
 
+@_tx.open
 class Completer(abc.ABC):
     """
     An interface for text completion providers.
@@ -811,7 +817,7 @@ class Completer(abc.ABC):
 
         raise NotImplementedError()
 
-    def _get_completion_model(
+    def _yuio_internal__get_completion_model(
         self, *, is_many: bool = False
     ) -> _OptionSerializer.Model:
         """
@@ -822,21 +828,25 @@ class Completer(abc.ABC):
         return _OptionSerializer.CustomCompleter(self)
 
 
+@_t.final
 class Empty(Completer):
     """
     An empty completer that returns no values.
 
     """
 
+    @_t.override
     def _process(self, collector: CompletionCollector):
         pass  # nothing to do
 
-    def _get_completion_model(
+    @_t.override
+    def _yuio_internal__get_completion_model(
         self, *, is_many: bool = False
     ) -> _OptionSerializer.Model:
         return _OptionSerializer.Model()
 
 
+@_t.final
 @dataclass(frozen=True, slots=True)
 class Option:
     """
@@ -857,6 +867,7 @@ class Option:
     """
 
 
+@_t.final
 class Choice(Completer):
     """
     Completes input from a predefined list of completions.
@@ -869,11 +880,13 @@ class Choice(Completer):
     def __init__(self, choices: _t.Collection[Option], /):
         self._choices: _t.Collection[Option] = choices
 
+    @_t.override
     def _process(self, collector: CompletionCollector, /):
         for choice in self._choices:
             collector.add(choice.completion, comment=choice.comment)
 
-    def _get_completion_model(
+    @_t.override
+    def _yuio_internal__get_completion_model(
         self, *, is_many: bool = False
     ) -> _OptionSerializer.Model:
         if any(option.comment for option in self._choices):
@@ -886,6 +899,7 @@ class Choice(Completer):
             )
 
 
+@_t.final
 class Alternative(Completer):
     """
     Joins outputs from multiple completers.
@@ -903,23 +917,26 @@ class Alternative(Completer):
     def __init__(self, completers: list[tuple[str, Completer]], /):
         self._completers = completers
 
+    @_t.override
     def _process(self, collector: CompletionCollector, /):
         for _, completer in self._completers:
             with collector.save_state():
                 collector.add_group()
                 completer._process(collector)
 
-    def _get_completion_model(
+    @_t.override
+    def _yuio_internal__get_completion_model(
         self, *, is_many: bool = False
     ) -> _OptionSerializer.Model:
         return _OptionSerializer.Alternative(
             [
-                (name, completer._get_completion_model(is_many=is_many))
+                (name, completer._yuio_internal__get_completion_model(is_many=is_many))
                 for name, completer in self._completers
             ]
         )
 
 
+@_tx.sealed
 class List(Completer):
     """
     Completes a value-separated list of elements.
@@ -948,6 +965,7 @@ class List(Completer):
         self._delimiter = delimiter
         self._allow_duplicates = allow_duplicates
 
+    @_t.override
     def _process(self, collector: CompletionCollector, /):
         collector.split_off_prefix(self._delimiter)
         collector.split_off_suffix(self._delimiter)
@@ -966,19 +984,23 @@ class List(Completer):
 
         self._inner._process(collector)
 
-    def _get_completion_model(
+    @_t.override
+    def _yuio_internal__get_completion_model(
         self, *, is_many: bool = False
     ) -> _OptionSerializer.Model:
         if is_many:
             return _OptionSerializer.ListMany(
-                self._delimiter or " ", self._inner._get_completion_model()
+                self._delimiter or " ",
+                self._inner._yuio_internal__get_completion_model(),
             )
         else:
             return _OptionSerializer.List(
-                self._delimiter or " ", self._inner._get_completion_model()
+                self._delimiter or " ",
+                self._inner._yuio_internal__get_completion_model(),
             )
 
 
+@_tx.sealed
 class Tuple(Completer):
     """
     Completes a value-separated tuple of elements.
@@ -997,6 +1019,7 @@ class Tuple(Completer):
             raise ValueError("empty delimiter")
         self._delimiter = delimiter
 
+    @_t.override
     def _process(self, collector: CompletionCollector, /):
         pos = len(collector.prefix.split(self._delimiter))
         if (
@@ -1020,21 +1043,23 @@ class Tuple(Completer):
 
         self._inner[pos]._process(collector)
 
-    def _get_completion_model(
+    @_t.override
+    def _yuio_internal__get_completion_model(
         self, *, is_many: bool = False
     ) -> _OptionSerializer.Model:
         if is_many:
             return _OptionSerializer.TupleMany(
                 self._delimiter or " ",
-                [inner._get_completion_model() for inner in self._inner],
+                [inner._yuio_internal__get_completion_model() for inner in self._inner],
             )
         else:
             return _OptionSerializer.Tuple(
                 self._delimiter or " ",
-                [inner._get_completion_model() for inner in self._inner],
+                [inner._yuio_internal__get_completion_model() for inner in self._inner],
             )
 
 
+@_tx.sealed
 class File(Completer):
     """
     Completes file paths.
@@ -1052,6 +1077,7 @@ class File(Completer):
         else:
             self._extensions = None
 
+    @_t.override
     def _process(self, collector: CompletionCollector, /):
         base, name = os.path.split(collector.prefix)
         if base and not base.endswith(os.path.sep):
@@ -1115,7 +1141,8 @@ class File(Completer):
             except PermissionError:
                 return
 
-    def _get_completion_model(
+    @_t.override
+    def _yuio_internal__get_completion_model(
         self, *, is_many: bool = False
     ) -> _OptionSerializer.Model:
         return _OptionSerializer.File(
@@ -1123,6 +1150,7 @@ class File(Completer):
         )
 
 
+@_t.final
 class Dir(File):
     """
     Completes directories.
@@ -1132,7 +1160,8 @@ class Dir(File):
     def __init__(self):
         super().__init__([])
 
-    def _get_completion_model(
+    @_t.override
+    def _yuio_internal__get_completion_model(
         self, *, is_many: bool = False
     ) -> _OptionSerializer.Model:
         return _OptionSerializer.Dir()
@@ -1167,7 +1196,7 @@ class _OptionSerializer(_CustomCompleterRegistrar):
         self._metavar = metavar if isinstance(metavar, tuple) else (metavar,)
         self._help: str | yuio.Disabled = help
 
-    def dump(self, model: _OptionSerializer.Model):
+    def dump(self, model: _OptionSerializer.Model) -> str:
         if self._help is yuio.DISABLED:
             desc = "__yuio_hide__"
         else:
@@ -1237,7 +1266,7 @@ class _OptionSerializer(_CustomCompleterRegistrar):
     class Model:
         tag: typing.ClassVar[str] = "-"
 
-        def __init_subclass__(cls, tag: str = "-", **kwargs):
+        def __init_subclass__(cls, tag: str = "-", **kwargs: _t.Any):
             super().__init_subclass__(**kwargs)
             cls.tag = tag
 
@@ -1264,6 +1293,7 @@ class _OptionSerializer(_CustomCompleterRegistrar):
     class Choice(Model, tag="c"):
         choices: list[str]
 
+        @_t.override
         def dump(self, s: _OptionSerializer) -> list[str]:
             return [self.tag, str(len(self.choices)), *self.choices]
 
@@ -1271,6 +1301,7 @@ class _OptionSerializer(_CustomCompleterRegistrar):
     class ChoiceWithDesc(Model, tag="cd"):
         choices: list[tuple[str, str]]
 
+        @_t.override
         def dump(self, s: _OptionSerializer) -> list[str]:
             return [
                 self.tag,
@@ -1288,6 +1319,7 @@ class _OptionSerializer(_CustomCompleterRegistrar):
         delim: str
         inner: _OptionSerializer.Model
 
+        @_t.override
         def get_completer_at_index(
             self, s: _CustomCompleterRegistrar, index: int
         ) -> Completer | None:
@@ -1302,6 +1334,7 @@ class _OptionSerializer(_CustomCompleterRegistrar):
         delim: str
         inner: list[_OptionSerializer.Model]
 
+        @_t.override
         def get_completer_at_index(
             self, s: _CustomCompleterRegistrar, index: int
         ) -> Completer | None:
@@ -1318,6 +1351,7 @@ class _OptionSerializer(_CustomCompleterRegistrar):
     class Alternative(Model, tag="a"):
         alternatives: list[tuple[str, _OptionSerializer.Model]]
 
+        @_t.override
         def get_completer_at_index(
             self, s: _CustomCompleterRegistrar, index: int
         ) -> Completer | None:
@@ -1330,6 +1364,7 @@ class _OptionSerializer(_CustomCompleterRegistrar):
     class CustomCompleter(Model, tag="cc"):
         completer: Completer
 
+        @_t.override
         def dump(self, s: _OptionSerializer) -> list[str]:
             return [
                 self.tag,
@@ -1343,6 +1378,7 @@ class _OptionSerializer(_CustomCompleterRegistrar):
                 ),
             ]
 
+        @_t.override
         def get_completer_at_index(
             self, s: _CustomCompleterRegistrar, index: int
         ) -> Completer | None:
@@ -1377,7 +1413,7 @@ class _ProgramSerializer:
         if completer is None:
             model = _OptionSerializer.Model()
         else:
-            model = completer._get_completion_model(is_many=is_many)
+            model = completer._yuio_internal__get_completion_model(is_many=is_many)
         self._add_option(flags, nargs, metavar, help, model)
 
     def _add_option(
@@ -1397,7 +1433,7 @@ class _ProgramSerializer:
         name: str,
         is_alias: bool,
         help: str | yuio.Disabled,
-    ):
+    ) -> _ProgramSerializer:
         serializer = _ProgramSerializer(f"{self._path}/{name}")
         self._subcommands[name] = (serializer, is_alias, help)
         return serializer
@@ -1423,7 +1459,7 @@ class _ProgramSerializer:
 
         return self._lines
 
-    def dump(self):
+    def dump(self) -> str:
         return "\n".join(self._dump())
 
 
@@ -1435,7 +1471,7 @@ _PROG_ESCAPE = str.maketrans(
 
 def _run_completer_at_index(completer: Completer, is_many: bool, index: int, word: str):
     registrar = _CustomCompleterRegistrar()
-    model = completer._get_completion_model(is_many=is_many)
+    model = completer._yuio_internal__get_completion_model(is_many=is_many)
     completer_at_index = model.get_completer_at_index(registrar, index)
     if completer_at_index:
         # It's up to user's shell to do corrections and derive common prefix.

@@ -18,6 +18,7 @@ import os as _os
 import sys as _sys
 import warnings
 
+import yuio._typing_ext as _tx
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -62,9 +63,11 @@ class _Placeholders(_enum.Enum):
     def __bool__(self) -> _t.Literal[False]:
         return False  # pragma: no cover
 
-    def __repr__(self):
+    @_t.override
+    def __repr__(self) -> str:
         return f"yuio.{self.name}"  # pragma: no cover
 
+    @_t.override
     def __str__(self) -> str:
         return self.value  # pragma: no cover
 
@@ -75,7 +78,7 @@ Type of the :data:`DISABLED` placeholder.
 
 """
 
-DISABLED: Disabled = _Placeholders.DISABLED
+DISABLED: _t.Final[Disabled] = _Placeholders.DISABLED
 """
 Indicates that some functionality is disabled.
 
@@ -88,7 +91,7 @@ Type of the :data:`MISSING` placeholder.
 
 """
 
-MISSING: Missing = _Placeholders.MISSING
+MISSING: _t.Final[Missing] = _Placeholders.MISSING
 """
 Indicates that some value is missing.
 
@@ -101,7 +104,7 @@ Type of the :data:`POSITIONAL` placeholder.
 
 """
 
-POSITIONAL: Positional = _Placeholders.POSITIONAL
+POSITIONAL: _t.Final[Positional] = _Placeholders.POSITIONAL
 """
 Used with :func:`yuio.app.field` to enable positional arguments.
 
@@ -114,7 +117,7 @@ Type of the :data:`COLLAPSE` placeholder.
 
 """
 
-COLLAPSE: Collapse = _Placeholders.COLLAPSE
+COLLAPSE: _t.Final[Collapse] = _Placeholders.COLLAPSE
 """
 Used with :func:`yuio.app.field` to omit arguments from CLI usage
 and to collapse argument groups.
@@ -124,6 +127,7 @@ and to collapse argument groups.
 GROUP = COLLAPSE  # Deprecated.
 
 
+@_tx.open
 class YuioWarning(RuntimeWarning):
     """
     Base class for all runtime warnings.
@@ -131,6 +135,7 @@ class YuioWarning(RuntimeWarning):
     """
 
 
+@_tx.open
 class YuioDeprecationWarning(YuioWarning, DeprecationWarning):
     """
     Base class for deprecation warnings.
@@ -138,6 +143,7 @@ class YuioDeprecationWarning(YuioWarning, DeprecationWarning):
     """
 
 
+@_tx.open
 class YuioPendingDeprecationWarning(YuioWarning, PendingDeprecationWarning):
     """
     Base class for pending deprecation warnings.
@@ -145,6 +151,7 @@ class YuioPendingDeprecationWarning(YuioWarning, PendingDeprecationWarning):
     """
 
 
+@_tx.open
 class PrettyException(Exception):
     """PrettyException(msg: typing.LiteralString, /, *args: typing.Any)
     PrettyException(msg: ~string.templatelib.Template, /)
@@ -177,15 +184,16 @@ class PrettyException(Exception):
     """
 
     @_t.overload
-    def __init__(self, msg: _t.LiteralString, /, *args): ...
+    def __init__(self, msg: _t.LiteralString, /, *args: _t.Any): ...
     @_t.overload
     def __init__(self, msg: yuio.string.ToColorable | None = None, /): ...
     def __init__(self, *args):
-        self.args = args
+        self.args: tuple[_t.Any, ...] = args
 
     def __rich_repr__(self) -> yuio.string.RichReprResult:
         yield from ((None, arg) for arg in self.args)
 
+    @_t.override
     def __str__(self) -> str:
         return str(self.to_colorable())
 
@@ -212,15 +220,15 @@ _logger = _logging.getLogger("yuio.internal")
 _logger.setLevel(_logging.DEBUG)
 _logger.propagate = False
 
-__stderr_handler = _logging.StreamHandler(_sys.__stderr__)
-__stderr_handler.setLevel(_logging.CRITICAL)
-_logger.addHandler(__stderr_handler)
+_stderr_handler = _logging.StreamHandler(_sys.__stderr__)
+_stderr_handler.setLevel(_logging.CRITICAL)
+_logger.addHandler(_stderr_handler)
 
 
 def enable_internal_logging(
     path: str | None = None,
     level: str | int | None = None,
-    propagate=None,
+    propagate: bool | None = None,
     add_handler: bool = False,
 ):  # pragma: no cover
     """

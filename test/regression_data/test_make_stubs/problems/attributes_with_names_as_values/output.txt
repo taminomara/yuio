@@ -1,0 +1,3 @@
+pkg/m.py:18: missing-type: pkg.m.Box.run
+pkg/m.py:19: missing-type: pkg.m.Box.item
+pkg/m.py:21: missing-type: pkg.m.Box.key

@@ -53,7 +53,23 @@ result = my_widget.run(term, theme)
 
 `@typing.final` — don't subclass it; compose behavior via `frame()` and the
 draw/write calls below instead. Constructed by `Widget.run()` and passed into
-`layout`/`draw`.
+`layout`/`draw`; type checkers reject calls to its constructor. To test a widget
+without a terminal, make one with `RenderContext.make_dummy(*, width=80,
+height=24, ostream=None, theme=None, is_unicode=True,
+color_support=ColorSupport.NONE)`; `render()` prints the canvas to `ostream`,
+one line per row, without spaces at the ends of lines (colored spaces are left
+out only if they reach the right edge):
+
+```python
+def test_widget():
+    out = io.StringIO()
+    rc = yuio.widget.RenderContext.make_dummy(width=10, height=2, ostream=out)
+    widget = yuio.widget.Text("Hello, world!")
+    widget.layout(rc)
+    widget.draw(rc)
+    rc.render()
+    assert out.getvalue() == "Hello,\nworld!\n"
+```
 
 - `.term`, `.theme` — read-only.
 - `.spinner_state -> int` — ticks once per `Theme.spinner_update_rate_ms`.
@@ -120,7 +136,7 @@ def bind(
     shift: bool = False,
     show_in_inline_help: bool = False,
     show_in_detailed_help: bool = True,
-) -> _Binding
+) -> Binding
 ```
 
 Stack multiple `@bind` on one method for aliases (e.g. arrow key + vi-style

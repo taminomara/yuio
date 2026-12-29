@@ -1,0 +1,2 @@
+note: pkg.m.Ctx: private name pkg.m._Impl
+note: pkg.m.Ctx.parts: private name pkg.m._Impl

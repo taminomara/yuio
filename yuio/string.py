@@ -244,6 +244,7 @@ Helpers
 from __future__ import annotations
 
 import abc
+import builtins
 import collections
 import contextlib
 import dataclasses
@@ -253,7 +254,6 @@ import pathlib
 import re
 import reprlib
 import string
-import sys
 import types
 from dataclasses import dataclass
 from enum import Enum
@@ -270,37 +270,13 @@ from yuio.util import line_width
 
 import yuio._typing_ext as _tx
 from typing import TYPE_CHECKING
+from yuio._typing_ext import Interpolation as _Interpolation
+from yuio._typing_ext import Template as _Template
 
 if TYPE_CHECKING:
     import typing_extensions as _t
 else:
     from yuio import _typing as _t
-
-if sys.version_info >= (3, 14):
-    from string.templatelib import Interpolation as _Interpolation
-    from string.templatelib import Template as _Template
-else:
-
-    class _Interpolation:
-        value: object
-        expression: str
-        conversion: _t.Literal["a", "r", "s"] | None
-        format_spec: str
-
-        def __class_getitem__(cls, item):
-            return cls
-
-    class _Template:
-        strings: tuple[str, ...]
-        interpolations: tuple[_Interpolation, ...]
-
-    _Interpolation.__module__ = "string.templatelib"
-    _Interpolation.__name__ = "Interpolation"
-    _Interpolation.__qualname__ = "Interpolation"
-    _Template.__module__ = "string.templatelib"
-    _Template.__name__ = "Template"
-    _Template.__qualname__ = "Template"
-
 
 __all__ = [
     "NO_WRAP_END",
@@ -355,6 +331,7 @@ Similar to ``rich.repr.Result``, but only allows tuples, not arbitrary values.
 """
 
 
+@_tx.open
 @_t.runtime_checkable
 class ColorizedStrProtocol(_t.Protocol):
     """
@@ -366,6 +343,7 @@ class ColorizedStrProtocol(_t.Protocol):
     def __colorized_str__(self, ctx: ReprContext, /) -> ColorizedString: ...
 
 
+@_tx.open
 @_t.runtime_checkable
 class ColorizedReprProtocol(_t.Protocol):
     """
@@ -377,6 +355,7 @@ class ColorizedReprProtocol(_t.Protocol):
     def __colorized_repr__(self, ctx: ReprContext, /) -> ColorizedString: ...
 
 
+@_tx.open
 @_t.runtime_checkable
 class RichReprProtocol(_t.Protocol):
     """
@@ -520,9 +499,11 @@ class NoWrapMarker(Enum):
     NO_WRAP_START = "<no_wrap_start>"
     NO_WRAP_END = "<no_wrap_end>"
 
-    def __repr__(self):
+    @_t.override
+    def __repr__(self) -> str:
         return f"yuio.string.{self.name}"  # pragma: no cover
 
+    @_t.override
     def __str__(self) -> str:
         return self.value  # pragma: no cover
 
@@ -533,7 +514,7 @@ Type of the :data:`NO_WRAP_START` placeholder.
 
 """
 
-NO_WRAP_START: NoWrapStart = NoWrapMarker.NO_WRAP_START
+NO_WRAP_START: _t.Final[NoWrapStart] = NoWrapMarker.NO_WRAP_START
 """
 Indicates start of a no-wrap region in a :class:`ColorizedString`.
 
@@ -546,13 +527,14 @@ Type of the :data:`NO_WRAP_END` placeholder.
 
 """
 
-NO_WRAP_END: NoWrapEnd = NoWrapMarker.NO_WRAP_END
+NO_WRAP_END: _t.Final[NoWrapEnd] = NoWrapMarker.NO_WRAP_END
 """
 Indicates end of a no-wrap region in a :class:`ColorizedString`.
 
 """
 
 
+@_t.final
 @dataclass(slots=True, frozen=True, unsafe_hash=True)
 class LinkMarker:
     """
@@ -1309,12 +1291,14 @@ class ColorizedString:
 
         return self
 
+    @_t.override
     def __eq__(self, value: object) -> bool:
         if isinstance(value, ColorizedString):
             return self._parts == value._parts
         else:
             return NotImplemented
 
+    @_t.override
     def __ne__(self, value: object) -> bool:
         return not (self == value)
 
@@ -1322,6 +1306,7 @@ class ColorizedString:
         yield None, self._parts
         yield "explicit_newline", self._explicit_newline, ""
 
+    @_t.override
     def __str__(self) -> str:
         return "".join(c for c in self._parts if isinstance(c, str))
 
@@ -1655,7 +1640,7 @@ def _apply_format(
     return value
 
 
-__TAG_RE = re.compile(
+_TAG_RE = re.compile(
     rf"""
           <c[ ](?P<tag_open>[ ]*[a-z][a-z0-9_-]*(?:[ ]+[a-z][a-z0-9_-]*)*[ ]*)>  # _Color tag open.
         | </c>                                      # _Color tag close.
@@ -1664,11 +1649,11 @@ __TAG_RE = re.compile(
     """,
     re.VERBOSE | re.MULTILINE,
 )
-__NEG_NUM_RE = re.compile(r"^-(0x[0-9a-fA-F]+|0b[01]+|\d+(e[+-]?\d+)?)$")
-__FLAG_RE = re.compile(r"^-[-a-zA-Z0-9_]*$")
+_NEG_NUM_RE = re.compile(r"^-(0x[0-9a-fA-F]+|0b[01]+|\d+(e[+-]?\d+)?)$")
+_FLAG_RE = re.compile(r"^-[-a-zA-Z0-9_]*$")
 
 # Reading a color recurses through the open scopes, and opening one copies their path.
-__MAX_TAG_SCOPES = 64
+_MAX_TAG_SCOPES = 64
 
 
 def colorize(
@@ -1763,9 +1748,9 @@ def colorize(
         guards.append(ctx._color_scope(default_color))
         guards[0].__enter__()
     bottom = len(guards)
-    max_depth = len(ctx._scope.path) + __MAX_TAG_SCOPES
+    max_depth = len(ctx._scope.path) + _MAX_TAG_SCOPES
     try:
-        for tag in __TAG_RE.finditer(line):
+        for tag in _TAG_RE.finditer(line):
             append_to_res(line[last_pos : tag.start()], last_pos)
             last_pos = tag.end()
 
@@ -1781,7 +1766,7 @@ def colorize(
                 if code.startswith(" ") and code.endswith(" ") and not code.isspace():
                     code = code[1:-1]
                     code_pos += 1
-                if __FLAG_RE.match(code) and not __NEG_NUM_RE.match(code):
+                if _FLAG_RE.match(code) and not _NEG_NUM_RE.match(code):
                     span = "flag"
                 else:
                     span = "code"
@@ -1815,7 +1800,7 @@ def strip_color_tags(s: str) -> str:
     raw: list[str] = []
 
     last_pos = 0
-    for tag in __TAG_RE.finditer(s):
+    for tag in _TAG_RE.finditer(s):
         raw.append(s[last_pos : tag.start()])
         last_pos = tag.end()
 
@@ -1832,6 +1817,7 @@ def strip_color_tags(s: str) -> str:
     return "".join(raw)
 
 
+@_t.final
 class Esc(_UserString):
     """
     A string that can't be broken during word wrapping even
@@ -1907,20 +1893,22 @@ class _TextWrapper:
         indent: AnyString | int,
         continuation_indent: AnyString | int | None,
     ):
-        self.width = width
+        self.width: int = width
         self.preserve_spaces: bool = preserve_spaces
         self.preserve_newlines: bool = preserve_newlines
         self.break_long_words: bool = break_long_words
         self.break_long_nowrap_words: bool = break_long_nowrap_words
         self.overflow: _t.Literal[False] | str = overflow
 
+        self.indent: ColorizedString
+        self.continuation_indent: ColorizedString
         self.indent, self.continuation_indent = _make_indents(
             indent, continuation_indent
         )
 
         self.lines: list[ColorizedString] = []
 
-        self.current_line = ColorizedString()
+        self.current_line: ColorizedString = ColorizedString()
         if self.indent:
             self.current_line += self.indent
         self.current_line_width: int = self.indent.width
@@ -1929,9 +1917,9 @@ class _TextWrapper:
         self.has_ellipsis: bool = False
         self.add_spaces_before_word: int = 0
 
-        self.nowrap_start_index = None
-        self.nowrap_start_width = 0
-        self.nowrap_start_added_space = False
+        self.nowrap_start_index: int | None = None
+        self.nowrap_start_width: int = 0
+        self.nowrap_start_added_space: bool = False
 
     def _flush_line(self, explicit_newline=""):
         self.current_line._explicit_newline = explicit_newline
@@ -2275,6 +2263,7 @@ class _ReprContextState(Enum):
 
 
 @_t.final
+@_tx.internal_init
 class ReprContext(yuio.theme._StyleContext):
     """
     Context object that tracks repr settings and ensures that recursive objects
@@ -2283,28 +2272,11 @@ class ReprContext(yuio.theme._StyleContext):
     .. warning::
 
         :class:`~yuio.string.ReprContext`\\ s are not thread safe. As such,
-        you shouldn't create them for long term use.
+        you shouldn't keep them for long term use.
 
-    :param term:
-        terminal whose capabilities messages are formatted for. It does not
-        decide where messages go; the channel does.
-    :param theme:
-        theme that will be used to format messages.
-    :param multiline:
-        indicates that values rendered via `rich repr protocol`_
-        should be split into multiple lines. Default is :data:`False`.
-    :param highlighted:
-        indicates that values rendered via `rich repr protocol`_
-        or via built-in :func:`repr` should be highlighted according to python syntax.
-        Default is :data:`False`.
-    :param max_depth:
-        maximum depth of nested containers, after which container's contents
-        are not rendered. Default is ``5``.
-    :param width:
-        maximum width of the content, used when wrapping text, rendering markdown,
-        or rendering horizontal rulers. :data:`None` disables wrapping.
-
-    .. _rich repr protocol: https://rich.readthedocs.io/en/stable/pretty.html#rich-repr-protocol
+    To get a context, call :meth:`~yuio.io.MessageChannelBase.make_repr_context`
+    of a message channel, or :meth:`~yuio.widget.RenderContext.make_repr_context`
+    when drawing a widget. In tests, use :meth:`~ReprContext.make_dummy`.
 
     """
 
@@ -2325,27 +2297,29 @@ class ReprContext(yuio.theme._StyleContext):
 
         self.multiline: bool = multiline if multiline is not None else False
         """
-        Whether values rendered with :meth:`~ReprContext.repr` are split into multiple lines.
+        Whether values rendered with :meth:`~ReprContext.repr` are split into multiple
+        lines. Default is :data:`False`.
 
         """
 
         self.highlighted: bool = highlighted if highlighted is not None else False
         """
-        Whether values rendered with :meth:`~ReprContext.repr` are highlighted.
+        Whether values rendered with :meth:`~ReprContext.repr` are highlighted according
+        to python syntax. Default is :data:`False`.
 
         """
 
         self.max_depth: int = max_depth if max_depth is not None else 5
         """
         Maximum depth of nested containers, after which container's contents
-        are not rendered.
+        are not rendered. Default is ``5``.
 
         """
 
         self.width: int | None = None if width is None else max(width, 1)
         """
-        Maximum width of the content, used when wrapping text or rendering
-        markdown. :data:`None` disables wrapping.
+        Maximum width of the content, used when wrapping text, rendering markdown,
+        or rendering horizontal rulers. :data:`None` disables wrapping.
 
         """
 
@@ -2362,7 +2336,8 @@ class ReprContext(yuio.theme._StyleContext):
     @property
     def term(self) -> yuio.term.Term:
         """
-        Current term.
+        Terminal whose capabilities messages are formatted for. It does not
+        decide where messages go; the channel does.
 
         """
 
@@ -2371,7 +2346,7 @@ class ReprContext(yuio.theme._StyleContext):
     @property
     def theme(self) -> yuio.theme.Theme:
         """
-        Current theme.
+        Theme that is used to format messages.
 
         """
 
@@ -2508,6 +2483,7 @@ class ReprContext(yuio.theme._StyleContext):
         return _apply_format(res, format_width, format_precision, align, fill)
 
     @property
+    @_t.override
     def cache_key(self) -> _t.Hashable:
         """
         A key that differs when the open scopes, the settings of this context,
@@ -2672,14 +2648,14 @@ class ReprContext(yuio.theme._StyleContext):
         self,
         value: _t.Any,
         conversion: _t.Literal["a", "r", "s"] | None,
-        format_spec: str | None = None,  # pyrefly: ignore[unsupported-operation]
+        format_spec: builtins.str | None = None,
         /,
         *,
         multiline: bool | None = None,
         highlighted: bool | None = None,
         width: int | None | yuio.Missing = yuio.MISSING,
         max_depth: int | None = None,
-    ):
+    ) -> ColorizedString:
         """
         Perform string conversion, similar to :func:`string.templatelib.convert`,
         and format the object with respect to the given `format_spec`.
@@ -2791,7 +2767,7 @@ class ReprContext(yuio.theme._StyleContext):
 
     def hl(
         self,
-        value: str,
+        value: builtins.str,
         /,
         *,
         highlighted: bool | None = None,
@@ -2826,7 +2802,7 @@ class ReprContext(yuio.theme._StyleContext):
         highlighted: bool | None = None,
         width: int | None | yuio.Missing = yuio.MISSING,
         max_depth: int | None = None,
-    ):
+    ) -> _t.Iterator[None]:
         """
         Temporarily replace settings of this context.
 
@@ -3170,7 +3146,9 @@ def _to_colorable(msg: _t.Any, args: tuple[_t.Any, ...] | None = None) -> Colora
         return msg
 
 
+@_tx.open
 class _StrBase(abc.ABC):
+    @_t.override
     def __str__(self) -> str:
         return str(ReprContext.make_dummy().str(self))
 
@@ -3179,6 +3157,7 @@ class _StrBase(abc.ABC):
         raise NotImplementedError()
 
 
+@_t.final
 @repr_from_rich
 class Format(_StrBase):
     """Format(msg: typing.LiteralString, /, *args: typing.Any)
@@ -3218,6 +3197,7 @@ class Format(_StrBase):
         yield None, self._msg
         yield from ((None, arg) for arg in self._args)
 
+    @_t.override
     def __colorized_str__(self, ctx: ReprContext) -> ColorizedString:
         return colorize(self._msg, *self._args, ctx=ctx)
 
@@ -3252,15 +3232,16 @@ class Repr(_StrBase):
         multiline: bool | None = None,
         highlighted: bool | None = None,
     ):
-        self.value = value
-        self.multiline = multiline
-        self.highlighted = highlighted
+        self.value: _t.Any = value
+        self.multiline: bool | None = multiline
+        self.highlighted: bool | None = highlighted
 
     def __rich_repr__(self) -> RichReprResult:
         yield None, self.value
         yield "multiline", self.multiline, None
         yield "highlighted", self.highlighted, None
 
+    @_t.override
     def __colorized_str__(self, ctx: ReprContext) -> ColorizedString:
         return ctx.repr(
             self.value, multiline=self.multiline, highlighted=self.highlighted
@@ -3300,6 +3281,7 @@ class TypeRepr(_StrBase):
         yield None, self._ty
         yield "highlighted", self._highlighted, None
 
+    @_t.override
     def __colorized_str__(self, ctx: ReprContext) -> ColorizedString:
         if not isinstance(self._ty, type) and isinstance(
             self._ty, (str, ColorizedString)
@@ -3324,7 +3306,7 @@ class _JoinBase(_StrBase):
         limit: int = 0,
         limit_msg: str | None = None,
     ):
-        self.__collection = collection
+        self._collection_arg = collection
         self._sep = sep
         self._sep_two = sep_two
         self._sep_last = sep_last
@@ -3335,7 +3317,7 @@ class _JoinBase(_StrBase):
 
     @functools.cached_property
     def _collection(self):
-        return list(self.__collection)
+        return list(self._collection_arg)
 
     @classmethod
     def or_(
@@ -3488,6 +3470,7 @@ class JoinStr(_JoinBase):
 
     """
 
+    @_t.override
     def __colorized_str__(self, ctx: ReprContext) -> ColorizedString:
         return self._render(ctx, ctx.str)
 
@@ -3529,6 +3512,7 @@ class JoinRepr(_JoinBase):
 
     """
 
+    @_t.override
     def __colorized_str__(self, ctx: ReprContext) -> ColorizedString:
         return self._render(ctx, ctx.repr)
 
@@ -3588,6 +3572,7 @@ class Stack(_StrBase):
     def __rich_repr__(self) -> RichReprResult:
         yield from ((None, arg) for arg in self._args)
 
+    @_t.override
     def __colorized_str__(self, ctx: ReprContext) -> ColorizedString:
         res = ColorizedString()
         sep = False
@@ -3638,6 +3623,7 @@ class Link(_StrBase):
         yield None, self._msg
         yield "url", self._url
 
+    @_t.override
     def __colorized_str__(self, ctx: ReprContext) -> ColorizedString:
         res = ColorizedString()
         if not ctx.term.supports_colors or yuio.term.detect_ci():
@@ -3700,6 +3686,7 @@ class Indent(_StrBase):
         yield "indent", self._indent, "  "
         yield "continuation_indent", self._continuation_indent, None
 
+    @_t.override
     def __colorized_str__(self, ctx: ReprContext) -> ColorizedString:
         if isinstance(self._indent, int):
             indent = ColorizedString(" " * self._indent)
@@ -3757,6 +3744,7 @@ class Md(_StrBase):
         yield "dedent", self._dedent, True
         yield "allow_headings", self._allow_headings, True
 
+    @_t.override
     def __colorized_str__(self, ctx: ReprContext) -> ColorizedString:
         import yuio.doc
         import yuio.md
@@ -3820,6 +3808,7 @@ class Rst(_StrBase):
         yield "dedent", self._dedent, True
         yield "allow_headings", self._allow_headings, True
 
+    @_t.override
     def __colorized_str__(self, ctx: ReprContext) -> ColorizedString:
         import yuio.doc
         import yuio.rst
@@ -3909,6 +3898,7 @@ class Hl(_StrBase):
         yield "syntax", self._syntax
         yield "dedent", self._dedent, True
 
+    @_t.override
     def __colorized_str__(self, ctx: ReprContext) -> ColorizedString:
         import yuio.hl
 
@@ -4005,6 +3995,7 @@ class Wrap(_StrBase):
         yield "break_long_words", self._break_long_words, True
         yield "break_long_nowrap_words", self._break_long_nowrap_words, False
 
+    @_t.override
     def __colorized_str__(self, ctx: ReprContext) -> ColorizedString:
         if isinstance(self._indent, int):
             indent = ColorizedString(" " * self._indent)
@@ -4082,6 +4073,7 @@ class WithBaseColor(_StrBase):
         yield None, self._msg
         yield "base_color", self._base_color
 
+    @_t.override
     def __colorized_str__(self, ctx: ReprContext) -> ColorizedString:
         with ctx._color_scope(self._base_color):
             return ctx.str(self._msg)
@@ -4142,11 +4134,13 @@ class InScope(_StrBase):
             yield None, scope
         yield from self._attrs.items()
 
+    @_t.override
     def __colorized_str__(self, ctx: ReprContext) -> ColorizedString:
         with ctx.scope(*self._scopes, **self._attrs):
             return ctx.str(self._msg)
 
 
+@_t.final
 @repr_from_rich
 class Hr(_StrBase):
     """Hr(msg: Colorable = "", /, *, weight: int | str = 1, overflow: bool | str = True, **kwargs)
@@ -4231,6 +4225,7 @@ class Hr(_StrBase):
         yield "right_middle", self._right_middle, None
         yield "right_end", self._right_end, None
 
+    @_t.override
     def __colorized_str__(self, ctx: ReprContext) -> ColorizedString:
         width = ctx.width if self._width is yuio.MISSING else self._width
         if width is None:
@@ -4453,7 +4448,7 @@ class Plural(_StrBase):
         other: str | None = None,
         *,
         key: _t.Callable[[float], str] | None = None,
-        **forms,
+        **forms: str,
     ):
         if other is None:
             other = one + "s"
@@ -4469,6 +4464,7 @@ class Plural(_StrBase):
         yield from self._forms.items()
         yield "key", self._key
 
+    @_t.override
     def __colorized_str__(self, ctx: ReprContext) -> ColorizedString:
         key = self._key(self._n)
         if key in self._forms:
@@ -4477,7 +4473,7 @@ class Plural(_StrBase):
             return ColorizedString(self._forms["other"].format(n=self._n))
 
 
-def Ordinal(n: float, /):
+def Ordinal(n: float, /) -> Plural:
     """
     Lazy wrapper that formats numbers as English ordinals (i.e. ``1st``, ``2nd``, etc.)
 

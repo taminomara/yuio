@@ -27,8 +27,8 @@ from sphinx.util.docfields import Field
 from sphinx.util.docutils import SphinxDirective
 from sphinx.util.nodes import make_id, make_refnode
 
-from yuio.ext.sphinx.roles import FLAG_CLASSES
-from yuio.ext.sphinx.utils import (
+from yuio.ext.sphinx._roles import FLAG_CLASSES
+from yuio.ext.sphinx._utils import (
     CfgPath,
     CmdPath,
     cmd2cfg,

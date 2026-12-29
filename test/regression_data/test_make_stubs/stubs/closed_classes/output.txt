@@ -1,0 +1,2 @@
+note: pkg.m.Ctx: private name pkg.m._Marker
+note: pkg.m.Shape: private name pkg.m._Drawable

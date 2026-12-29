@@ -63,16 +63,18 @@ internally e.g. by `parse.Secret` to re-wrap a sanitized error message).
 
 ## `ReprContext` and `colorize`
 
-A `Colorable`'s render methods need a `ReprContext(*, term, theme,
-multiline=None, highlighted=None, max_depth=None, width=None)` — it carries
+A `Colorable`'s render methods need a `ReprContext` — it carries
 the terminal/theme, tracks recursion (`max_depth`, default `5`), and exposes
 `.str(value, ...)`/`.repr(value, ...)` to render arbitrary values and
 `.scope(*scopes, **attrs)`/`.get(slot)`/`.get_color(names)` to open scopes
-and read the theme under them (theming.md, widgets.md). Get one from the
-channel you're rendering for via `channel.make_repr_context()` (e.g.
-`yuio.io.stderr.make_repr_context()`), or build a standalone one with
-a dummy (non-real) terminal via `ReprContext.make_dummy(*, theme=None,
-is_unicode=True, color_support=ColorSupport.NONE, palette=None)` (handy in
+and read the theme under them (theming.md, widgets.md). Don't call its
+constructor, type checkers reject that. Get one from the channel you're
+rendering for via `channel.make_repr_context()` (e.g.
+`yuio.io.stderr.make_repr_context()`), inside a widget via
+`rc.make_repr_context()`, which takes options (widgets.md), or build
+a standalone one with a dummy (non-real) terminal via
+`ReprContext.make_dummy(*, theme=None, is_unicode=True,
+color_support=ColorSupport.NONE, palette=None)` (handy in
 scripts/tests that only need `yuio.string`; `theme` is adapted with
 `theme.for_term(term, palette)`, and without it the context reads an empty
 theme). `colorize(template, /,

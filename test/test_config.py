@@ -431,7 +431,7 @@ class TestBasics:
         assert c.sub.b == 2
         assert c.x == "xxx"
 
-        options = MyConfig._build_options()
+        options = MyConfig._yuio_internal__build_options()
         flags = {opt.flags[0] for opt in options if opt.flags is not yuio.POSITIONAL}
         assert "--a" in flags
         assert "--b" in flags
@@ -2131,7 +2131,9 @@ class TestIncludableConfigKey:
 
         monkeypatch.setenv("INCLUDE", "b.json")
         assert C.load_from_env().include is None
-        assert all("--include" not in opt.flags for opt in C._build_options())
+        assert all(
+            "--include" not in opt.flags for opt in C._yuio_internal__build_options()
+        )
 
 
 class TestConfigKey:
@@ -2216,3 +2218,17 @@ class TestConfigKey:
 
         with pytest.raises(TypeError, match=r"config key"):
             MyConfig()
+
+
+def test_a_config_may_have_its_own_private_get_fields():
+    class Config(yuio.config.Config):
+        a: int = 1
+
+        def __get_fields(self) -> str:
+            return "mine"
+
+        def mine(self) -> str:
+            return self.__get_fields()
+
+    config = Config(a=2)
+    assert (config.a, config.mine()) == (2, "mine")

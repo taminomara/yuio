@@ -112,7 +112,7 @@ _TYPE_PARSE_RE = re.compile(
 
 
 def type_to_nodes(typ: str, inliner, xref_role: str = "cli:obj") -> list[nodes.Node]:
-    from yuio.ext.sphinx.domain import CfgXRefRole
+    from yuio.ext.sphinx._domain import CfgXRefRole
 
     res = []
 

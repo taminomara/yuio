@@ -34,7 +34,7 @@ import yuio.string
 import yuio.util
 from yuio import _typing_ext as _tx
 from yuio.doc import _cmd2cfg_part
-from yuio.ext.sphinx.domain import (
+from yuio.ext.sphinx._domain import (
     CfgPath,
     CliContextManagerMixin,
     CliObject,
@@ -46,7 +46,7 @@ from yuio.ext.sphinx.domain import (
     OptObject,
     parse_cfg_path,
 )
-from yuio.ext.sphinx.utils import patch_document_title_ids, type_to_nodes
+from yuio.ext.sphinx._utils import patch_document_title_ids, type_to_nodes
 
 from typing import TYPE_CHECKING
 
@@ -180,7 +180,7 @@ def config_getattr(obj: _t.Any, name: str):
 
     try:
         if isinstance(obj, type) and issubclass(obj, yuio.config.Config):
-            res = obj._Config__get_fields()[name]
+            res = obj._yuio_internal__get_fields()[name]
         else:
             res = getattr(obj, name)
     except (AttributeError, KeyError):
@@ -1189,7 +1189,7 @@ class AutodocConfigObject(
         if help := self.obj.__doc__:
             help = yuio.util.dedent(help)
             content_node += self.nested_parse_docstring(help, self.obj, "docstring")
-        for name, field in self.obj._Config__get_fields().items():
+        for name, field in self.obj._yuio_internal__get_fields().items():
             if field.help is not yuio.DISABLED:
                 content_node += self.render_child(name, field)
         return super().transform_content(content_node)

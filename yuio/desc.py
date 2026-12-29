@@ -51,6 +51,13 @@ import re
 from collections.abc import Hashable, Iterable
 from dataclasses import dataclass
 
+import yuio._typing_ext as _tx
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    import typing_extensions as _t
+else:
+    from yuio import _typing as _t
 import yuio.color
 import yuio.string
 import yuio.theme
@@ -84,6 +91,7 @@ def _append_token(res: yuio.string.ColorizedString, color: yuio.color.Color, s: 
     res.end_no_wrap()
 
 
+@_t.final
 @dataclass(frozen=True, slots=True)
 class Listing:
     """
@@ -106,6 +114,7 @@ class Listing:
     """
 
 
+@_tx.open
 class Desc(yuio.string._StrBase):
     """
     Base class for description nodes.
@@ -113,7 +122,7 @@ class Desc(yuio.string._StrBase):
     """
 
     # Cached width and the key of the context it was measured in.
-    __slots__ = ("__width",)
+    __slots__ = ("_yuio_internal__width",)
 
     def is_discardable(self) -> bool:
         """
@@ -132,11 +141,11 @@ class Desc(yuio.string._StrBase):
 
         key = ctx.cache_key
         cached: tuple[Hashable, int] | None
-        cached = getattr(self, "_Desc__width", None)
+        cached = getattr(self, "_yuio_internal__width", None)
         if cached is not None and cached[0] == key:
             return cached[1]
         width = _width(str(ctx.str(self)))
-        object.__setattr__(self, "_Desc__width", (key, width))
+        object.__setattr__(self, "_yuio_internal__width", (key, width))
         return width
 
     def element(self) -> Desc | tuple[Desc, ...]:
@@ -224,6 +233,7 @@ class Desc(yuio.string._StrBase):
         return Text(value)
 
 
+@_t.final
 @dataclass(frozen=True, slots=True)
 class Metavar(Desc):
     """
@@ -244,6 +254,7 @@ class Metavar(Desc):
 
     """
 
+    @_t.override
     def __colorized_str__(
         self, ctx: yuio.string.ReprContext
     ) -> yuio.string.ColorizedString:
@@ -252,13 +263,16 @@ class Metavar(Desc):
         _append_token(res, metavar, self.name)
         return res
 
+    @_t.override
     def is_discardable(self) -> bool:
         return self.discardable
 
+    @_t.override
     def truncate(self, ctx: yuio.string.ReprContext, width: int, /) -> Desc:
         return self if self.width(ctx) <= width else Ellipsis()
 
 
+@_t.final
 @dataclass(frozen=True, slots=True)
 class Text(Desc):
     """
@@ -272,6 +286,7 @@ class Text(Desc):
 
     """
 
+    @_t.override
     def __colorized_str__(
         self, ctx: yuio.string.ReprContext
     ) -> yuio.string.ColorizedString:
@@ -280,10 +295,12 @@ class Text(Desc):
         _append_token(res, value, self.text)
         return res
 
+    @_t.override
     def truncate(self, ctx: yuio.string.ReprContext, width: int, /) -> Desc:
         return self if self.width(ctx) <= width else Ellipsis()
 
 
+@_t.final
 @dataclass(frozen=True, slots=True, init=False)
 class Choice(Desc):
     """
@@ -313,6 +330,7 @@ class Choice(Desc):
                 flat.append(item)
         object.__setattr__(self, "items", tuple(flat))
 
+    @_t.override
     def __colorized_str__(
         self, ctx: yuio.string.ReprContext
     ) -> yuio.string.ColorizedString:
@@ -333,15 +351,19 @@ class Choice(Desc):
             _append(res, punct, "}")
         return res
 
+    @_t.override
     def is_discardable(self) -> bool:
         return not self.items
 
+    @_t.override
     def grouped(self, ctx: yuio.string.ReprContext, /) -> yuio.string.ColorizedString:
         return self._render(ctx, braces=False)
 
+    @_t.override
     def is_ellipsis(self) -> bool:
         return len(self.items) == 1 and self.items[0].is_ellipsis()
 
+    @_t.override
     def listing(self, ctx: yuio.string.ReprContext, /) -> Listing | None:
         body = yuio.string.ColorizedString()
         sep = "- "
@@ -351,6 +373,7 @@ class Choice(Desc):
             sep = "\n- "
         return Listing(None, body)
 
+    @_t.override
     def truncate(self, ctx: yuio.string.ReprContext, width: int, /) -> Desc:
         if self.width(ctx) <= width:
             return self
@@ -366,6 +389,7 @@ class Choice(Desc):
         return Choice((Ellipsis(),))
 
 
+@_t.final
 @dataclass(frozen=True, slots=True)
 class List(Desc):
     """
@@ -385,6 +409,7 @@ class List(Desc):
 
     """
 
+    @_t.override
     def __colorized_str__(
         self, ctx: yuio.string.ReprContext
     ) -> yuio.string.ColorizedString:
@@ -397,9 +422,11 @@ class List(Desc):
         _append(res, punct, "...]")
         return res
 
+    @_t.override
     def element(self) -> Desc | tuple[Desc, ...]:
         return self.item
 
+    @_t.override
     def listing(self, ctx: yuio.string.ReprContext, /) -> Listing | None:
         listing = self.item.listing(ctx)
         if listing is None:
@@ -409,12 +436,15 @@ class List(Desc):
             note = f"{note}, each {listing.note}"
         return Listing(note, listing.body)
 
+    @_t.override
     def is_ellipsis(self) -> bool:
         return self.item.is_ellipsis()
 
+    @_t.override
     def ends_with_ellipsis(self) -> bool:
         return False
 
+    @_t.override
     def truncate(self, ctx: yuio.string.ReprContext, width: int, /) -> Desc:
         if self.width(ctx) <= width:
             return self
@@ -426,6 +456,7 @@ class List(Desc):
         return f"[{delimiter}...]"
 
 
+@_t.final
 @dataclass(frozen=True, slots=True)
 class Tuple(Desc):
     """
@@ -445,6 +476,7 @@ class Tuple(Desc):
 
     """
 
+    @_t.override
     def __colorized_str__(
         self, ctx: yuio.string.ReprContext
     ) -> yuio.string.ColorizedString:
@@ -456,15 +488,19 @@ class Tuple(Desc):
             res.append_colorized_str(ctx.str(item))
         return res
 
+    @_t.override
     def element(self) -> Desc | tuple[Desc, ...]:
         return self.items
 
+    @_t.override
     def is_ellipsis(self) -> bool:
         return len(self.items) == 1 and self.items[0].is_ellipsis()
 
+    @_t.override
     def ends_with_ellipsis(self) -> bool:
         return bool(self.items) and self.items[-1].ends_with_ellipsis()
 
+    @_t.override
     def truncate(self, ctx: yuio.string.ReprContext, width: int, /) -> Desc:
         if self.width(ctx) <= width:
             return self
@@ -483,6 +519,7 @@ class Tuple(Desc):
         return Tuple((Ellipsis(),), self.delimiter)
 
 
+@_t.final
 @dataclass(frozen=True, slots=True)
 class Concat(Desc):
     """
@@ -499,6 +536,7 @@ class Concat(Desc):
 
     """
 
+    @_t.override
     def __colorized_str__(
         self, ctx: yuio.string.ReprContext
     ) -> yuio.string.ColorizedString:
@@ -507,15 +545,18 @@ class Concat(Desc):
             res.append_colorized_str(ctx.str(item))
         return res
 
+    @_t.override
     def ends_with_ellipsis(self) -> bool:
         return bool(self.items) and self.items[-1].ends_with_ellipsis()
 
+    @_t.override
     def truncate(self, ctx: yuio.string.ReprContext, width: int, /) -> Desc:
         if self.width(ctx) <= width:
             return self
         return Ellipsis()
 
 
+@_t.final
 @dataclass(frozen=True, slots=True)
 class Optional(Desc):
     """
@@ -529,6 +570,7 @@ class Optional(Desc):
 
     """
 
+    @_t.override
     def __colorized_str__(
         self, ctx: yuio.string.ReprContext
     ) -> yuio.string.ColorizedString:
@@ -539,21 +581,26 @@ class Optional(Desc):
         _append(res, punct, "]")
         return res
 
+    @_t.override
     def is_discardable(self) -> bool:
         return self.item.is_discardable()
 
+    @_t.override
     def is_ellipsis(self) -> bool:
         return self.item.is_ellipsis()
 
+    @_t.override
     def ends_with_ellipsis(self) -> bool:
         return False
 
+    @_t.override
     def truncate(self, ctx: yuio.string.ReprContext, width: int, /) -> Desc:
         if self.width(ctx) <= width:
             return self
         return Optional(self.item.truncate(ctx, width - 2))
 
 
+@_t.final
 @dataclass(frozen=True, slots=True)
 class Ellipsis(Desc):
     """
@@ -562,6 +609,7 @@ class Ellipsis(Desc):
 
     """
 
+    @_t.override
     def __colorized_str__(
         self, ctx: yuio.string.ReprContext
     ) -> yuio.string.ColorizedString:
@@ -572,9 +620,11 @@ class Ellipsis(Desc):
         _append(res, punct, mark)
         return res
 
+    @_t.override
     def is_ellipsis(self) -> bool:
         return True
 
+    @_t.override
     def truncate(self, ctx: yuio.string.ReprContext, width: int, /) -> Desc:
         return self
 

@@ -281,6 +281,7 @@ __all__ = [
 ]
 
 
+@_tx.open
 class SyntaxHighlighter(abc.ABC):
     """
     Base class for syntax highlighters.
@@ -416,6 +417,7 @@ def get_highlighter(syntax: str, /) -> tuple[SyntaxHighlighter, str]:
 
 
 class _DummySyntaxHighlighter(SyntaxHighlighter):
+    @_t.override
     def _highlight_code(
         self,
         code: str,
@@ -432,6 +434,7 @@ class _DummySyntaxHighlighter(SyntaxHighlighter):
 register_highlighter(["text", "plain", "plain-text"], _DummySyntaxHighlighter())
 
 
+@_t.final
 @dataclasses.dataclass(frozen=True, slots=True)
 class Nested:
     """
@@ -447,6 +450,7 @@ class Nested:
     """
 
 
+@_t.final
 @dataclasses.dataclass(frozen=True, slots=True)
 class Include:
     """
@@ -474,6 +478,7 @@ See :class:`ReSyntaxHighlighter`.
 """
 
 
+@_t.final
 @dataclasses.dataclass(frozen=True, slots=True)
 class Rule:
     """
@@ -497,16 +502,14 @@ class Rule:
 
     """
 
-    _: dataclasses.KW_ONLY
-
-    pop: int = 0
+    pop: int = dataclasses.field(default=0, kw_only=True)
     """
     Number of states to remove from the stack after the match. The state
     that started highlighting is never removed.
 
     """
 
-    push: str | None = None
+    push: str | None = dataclasses.field(default=None, kw_only=True)
     """
     Name of the state that handles the code after the match, until one of its
     rules pops it. Applied after `pop`. A match of an empty string doesn't push.
@@ -514,6 +517,7 @@ class Rule:
     """
 
 
+@_t.final
 @dataclasses.dataclass(frozen=True, slots=True)
 class State:
     """
@@ -527,9 +531,7 @@ class State:
 
     """
 
-    _: dataclasses.KW_ONLY
-
-    base_color: str | None = None
+    base_color: str | None = dataclasses.field(default=None, kw_only=True)
     """
     Token name of the color of the text between the tokens of this state.
     The state's tokens are read under it: with ``base_color="str"``,
@@ -606,9 +608,9 @@ def _check_token(state: str, token: str | None) -> None:
 
 class _HighlightContext:
     def __init__(self, code: str, ctx: yuio.string.ReprContext, /):
-        self.code = code
-        self.out = yuio.string.ColorizedString()
-        self.depth = 0
+        self.code: str = code
+        self.out: yuio.string.ColorizedString = yuio.string.ColorizedString()
+        self.depth: int = 0
         self._plain = ctx.get(yuio.theme.COLOR)
         self._color = ctx.get_color
 
@@ -660,6 +662,7 @@ def _compile_state(rules: list[Rule], base_color: str | None) -> _CompiledState:
     return _CompiledState(pattern, compiled, base)
 
 
+@_t.final
 class ReSyntaxHighlighter(SyntaxHighlighter):
     """
     A highlighter implementation that uses regular expressions to tokenize source code.
@@ -757,6 +760,7 @@ class ReSyntaxHighlighter(SyntaxHighlighter):
             self._rules[name] = rules
         self._compiled: dict[str, _CompiledState] = {}
 
+    @_t.override
     def _highlight_code(
         self,
         code: str,
@@ -1055,6 +1059,7 @@ _PY_HIGHLIGHTER_INNER = ReSyntaxHighlighter(
 
 
 class _PyHighlighter(SyntaxHighlighter):
+    @_t.override
     def highlight(
         self,
         code: str,
@@ -1110,6 +1115,7 @@ class _PyHighlighter(SyntaxHighlighter):
 
         return res
 
+    @_t.override
     def _highlight_code(
         self,
         code: str,
@@ -1596,6 +1602,7 @@ _YAML_HIGHLIGHTER = ReSyntaxHighlighter(
 
 
 class _YamlHighlighter(SyntaxHighlighter):
+    @_t.override
     def _highlight_code(
         self,
         code: str,
@@ -1778,6 +1785,7 @@ class _TbHighlighter(SyntaxHighlighter):
     _SITE_PACKAGES = re.compile(r"[/\\]lib[/\\]site-packages[/\\]")
     _LIB_PYTHON = re.compile(r"[/\\]lib(64)?[/\\]python")
 
+    @_t.override
     def _highlight_code(
         self,
         code: str,

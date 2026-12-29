@@ -1,6 +1,6 @@
 # The team's python-template ruff policy, plus yuio's own settings.
 
-extend-exclude = ["examples/docs/*", "yuio/_dist/*"]
+extend-exclude = ["examples/docs/*", "test/regression_data/*", "yuio/_dist/*"]
 
 [per-file-target-version]
 "test/**/*_314.py" = "py314"
@@ -20,6 +20,7 @@ extend-select = [
     "SIM",    # Simplifiable `if`, `with`, `try`, comparisons
     "SLOT",   # `__slots__` on subclasses of `str`, `tuple` and namedtuples
     "RUF022", # Sorted `__all__`
+    "TID251", # APIs banned below
 ]
 ignore = [
     "E402",   # Module level import not at top of file
@@ -56,6 +57,9 @@ typing-modules = ["yuio._typing"]
 "test/**/*" = ["T20", "I002", "SIM102", "SIM117", "UP037"]
 "examples/**/*" = ["T20", "I002"]
 "docs/**/*" = ["T20", "I002"]
+
+[lint.flake8-tidy-imports.banned-api]
+"dataclasses.KW_ONLY".msg = "Use `field(kw_only=True)`: type stubs leave `KW_ONLY` out."
 
 [lint.flake8-bugbear]
 # yuio declares a field by calling these in the parameter default.

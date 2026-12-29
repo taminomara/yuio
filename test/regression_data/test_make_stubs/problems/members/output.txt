@@ -1,0 +1,14 @@
+pkg/m.py:8: missing-type: pkg.m.Box.LIMIT
+pkg/m.py:9: missing-type: pkg.m.Box.MAX
+pkg/m.py:10: missing-type: pkg.m.Box.total
+pkg/m.py:12: missing-type: pkg.m.Box.__init__: flag
+pkg/m.py:13: missing-type: pkg.m.Box.size
+pkg/m.py:14: missing-type: pkg.m.Box.flag
+pkg/m.py:15: missing-type: pkg.m.Box.count
+pkg/m.py:17: missing-type: pkg.m.Box.rest
+pkg/m.py:19: missing-type: pkg.m.Box.get: key
+pkg/m.py:19: missing-type: pkg.m.Box.get: return
+pkg/m.py:23: missing-type: pkg.m.Box.make: kind
+pkg/m.py:32: missing-type: pkg.m.Child.LIMIT
+pkg/m.py:38: missing-type: pkg.m.Child.all: args
+pkg/m.py:38: missing-type: pkg.m.Child.all: kwargs

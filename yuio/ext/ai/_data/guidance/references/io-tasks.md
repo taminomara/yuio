@@ -321,9 +321,9 @@ iteration/wait calls themselves need `await`/`async for`.
 - `Handler` contract (printf-style `handler("%s", line)`), `as_line_handler`,
   default `stderr` routing to `logging.getLogger("yuio.exec")` at DEBUG —
   `exec.md`.
-- `MessageChannel` override hooks (`_print`/`make_repr_context`/`_get_indent`)
-  for building a custom channel like `LogTask.channel` (`_LogTaskChannel`) —
-  `io-output.md`.
+- `MessageChannel` override hooks
+  (`_print`/`make_repr_context`/`_get_indent`/`_default_width`) for building
+  a custom channel like `LogTask.channel` (`_LogTaskChannel`) — `io-output.md`.
 - Rules and the `MARKER` slot, as for `task pane` and `task more` —
   `theming.md`.
 - Full `Widget[T]` contract beyond `layout()`/`draw()` — `event(KeyboardEvent)

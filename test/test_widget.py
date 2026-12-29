@@ -5158,11 +5158,11 @@ class TestTaskWidget:
             # Another thread's `comment()` resets the cached comment
             # right after each store.
             @property
-            def _cached_comment(self):
+            def _yuio_internal__cached_comment(self):
                 return None
 
-            @_cached_comment.setter
-            def _cached_comment(self, value):
+            @_yuio_internal__cached_comment.setter
+            def _yuio_internal__cached_comment(self, value):
                 stored.append(value)
 
         task = Reset("t", comment="c")
@@ -5671,3 +5671,102 @@ class TestHelpParts:
         widget_checker.check(_TwoKeys())
         # Two empty lines end the list, and the last one holds the prompt.
         assert shots[0][after - 3 : after] == ["bsp  means Backspace", "", ":"]
+
+
+class TestBinding:
+    def test_help_takes_the_event_from_a_binding(self):
+        shown = yuio.widget.bind("s", ctrl=True, show_in_inline_help=True)
+        hidden = yuio.widget.bind("q", show_in_detailed_help=False)
+        assert isinstance(shown, yuio.widget.Binding)
+
+        help = yuio.widget.WidgetHelp().with_action(shown, hidden, "F2", msg="save")
+
+        event = yuio.widget.KeyboardEvent("s", ctrl=True)
+        assert help.inline_help == [([event, "F2"], "save")]
+        assert help.groups == {"Actions": [([event, "F2"], "save")]}
+
+
+class TestMakeDummy:
+    @pytest.mark.parametrize(
+        ("height", "expected"),
+        [(5, "Hello,\nwonderful\nworld\n\n\n"), (2, "Hello,\nwonderful\n")],
+    )
+    def test_text_is_wrapped_and_cut_to_the_size(self, height: int, expected: str):
+        out = io.StringIO()
+        rc = yuio.widget.RenderContext.make_dummy(width=10, height=height, ostream=out)
+        widget = yuio.widget.Text("Hello, wonderful world")
+        widget.layout(rc)
+        widget.draw(rc)
+        rc.render()
+        assert out.getvalue() == expected
+
+    def test_rows_as_wide_as_the_canvas_end_with_a_newline(self):
+        out = io.StringIO()
+        rc = yuio.widget.RenderContext.make_dummy(width=5, height=3, ostream=out)
+        widget = yuio.widget.Text("Hello World ab")
+        widget.layout(rc)
+        widget.draw(rc)
+        rc.render()
+        assert out.getvalue() == "Hello\nWorld\nab\n"
+
+    def test_each_render_prints_only_its_own_canvas(self):
+        out = io.StringIO()
+        rc = yuio.widget.RenderContext.make_dummy(width=10, height=1, ostream=out)
+        rc.write("one")
+        rc.render()
+        rc.prepare()
+        rc.write("two")
+        rc.render()
+        assert out.getvalue() == "one\ntwo\n"
+
+    def test_theme_colors_are_used(self):
+        class Theme(yuio.theme.Theme):
+            colors = {"greeting": yuio.color.Color.FORE_RED}
+
+        out = io.StringIO()
+        rc = yuio.widget.RenderContext.make_dummy(
+            width=20,
+            height=1,
+            ostream=out,
+            theme=Theme(),
+            color_support=yuio.term.ColorSupport.ANSI,
+        )
+        ctx = rc.make_repr_context()
+        rc.write(yuio.string.colorize("<c greeting>Hello</c>", ctx=ctx))
+        rc.render()
+        assert out.getvalue() == "\x1b[;31mHello\x1b[m\n"
+
+    def test_color_ends_with_the_canvas(self):
+        out = io.StringIO()
+        rc = yuio.widget.RenderContext.make_dummy(
+            width=3, height=1, ostream=out, color_support=yuio.term.ColorSupport.ANSI
+        )
+        rc.write("abc", color=yuio.color.Color.FORE_RED)
+        rc.render()
+        rc.prepare()
+        rc.write("xy")
+        rc.render()
+        assert out.getvalue() == "\x1b[;31mabc\x1b[m\nxy\n"
+
+    def test_theme_is_adapted_for_the_terminal(self):
+        class Theme(yuio.theme.Theme):
+            @_t.override
+            def for_term(self, term, palette, /):
+                return adapted
+
+        adapted = yuio.theme.Theme()
+        rc = yuio.widget.RenderContext.make_dummy(theme=Theme())
+        assert rc.theme is adapted
+
+    @pytest.mark.parametrize("is_unicode", [True, False])
+    def test_terminal_may_have_no_unicode(self, is_unicode: bool):
+        rc = yuio.widget.RenderContext.make_dummy(is_unicode=is_unicode)
+        assert rc.term.is_unicode is is_unicode
+
+    def test_nothing_reaches_the_terminal_by_default(
+        self, capfd: pytest.CaptureFixture[str]
+    ):
+        rc = yuio.widget.RenderContext.make_dummy(width=20, height=1)
+        rc.write("Hello")
+        rc.render()
+        assert capfd.readouterr() == ("", "")

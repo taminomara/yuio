@@ -10,16 +10,16 @@ from __future__ import annotations
 from sphinx.application import Sphinx
 
 import yuio
-from yuio.ext.sphinx.autodoc import AutodocDirective
-from yuio.ext.sphinx.directives import (
+from yuio.ext.sphinx._autodoc import AutodocDirective
+from yuio.ext.sphinx._directives import (
     CutIfNotSphinx,
     IfNotOptDoc,
     IfNotSphinx,
     IfOptDoc,
     IfSphinx,
 )
-from yuio.ext.sphinx.domain import CliDomain
-from yuio.ext.sphinx.roles import Flag, suppress_auto_ref_warnings
+from yuio.ext.sphinx._domain import CliDomain
+from yuio.ext.sphinx._roles import Flag, suppress_auto_ref_warnings
 
 
 def setup(app: Sphinx):

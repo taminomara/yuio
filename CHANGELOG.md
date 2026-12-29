@@ -333,6 +333,20 @@ and run `poe lint` to replace:
   case, and `field[name=…]` per field, and a level name with a space no longer
   splits into two color lookups.
 
+- 💥 Most public classes are marked `@final`, so type checkers report subclasses
+  of them. Exceptions and classes meant for subclassing, such as
+  `yuio.config.Config`, `yuio.widget.Widget` and `yuio.parse.ValueParser`, are
+  not. Nothing changes at runtime.
+
+- 💥 The wheel ships type stubs with only what you may use. Type checkers now
+  report subclassing a class that isn't meant for it, creating an object only
+  Yuio should create, such as `yuio.widget.RenderContext`, and using an internal
+  attribute. Nothing changes at runtime.
+
+- 💥 The modules inside `yuio.ext.sphinx` are private and have new names, so
+  importing `yuio.ext.sphinx.domain` and the like fails. Load the extension by
+  its name, `yuio.ext.sphinx`.
+
 - ✨ Every surface asks a `yuio.desc` node instead of checking its type, so a
   node of your own takes part everywhere: `Desc.element()` names what one
   argument of a many-valued option takes, `Desc.listing(ctx)` renders the values
@@ -384,8 +398,9 @@ and run `poe lint` to replace:
 
 - ✨ Added `yuio.io.MessageChannelBase`, the common interface of message
   channels. Annotate with it to accept any channel. A subclass implements
-  `_print`; `make_repr_context` and `_get_indent` are the other hooks. `raw` is
-  not one: headings and answered questions print without calling it.
+  `_print`; `make_repr_context`, `_get_indent` and `_default_width` are the
+  other hooks. `raw` is not one: headings and answered questions print without
+  calling it.
 
 - ✨ Added `total` parameter to `yuio.io.Task.iter`, allowing its usage with
   unsized iterators. Helpful when used with `as_completed`-like functions.
@@ -484,6 +499,17 @@ and run `poe lint` to replace:
   draws in the open scope's color, and a colorized string keeps its colors over
   it.
 
+- ✨ Added `yuio.widget.RenderContext.make_dummy`, for testing widgets without a
+  terminal.
+
+- ✨ Added `yuio.widget.Binding`, the type of what `yuio.widget.bind` returns.
+
+- ✨ Added `yuio.theme.RuleValue` and `yuio.parse.FromTypeHintCallback` for
+  annotating theme rules and type hint converters.
+
+- ✨ Every public function, method and constant has a full type. In strict
+  pyright, `yuio.io.info("hi")` is no longer partially unknown.
+
 - 🔧 `yuio.parse.from_type_hint` reports a generic with the wrong number of type
   arguments, such as `list` or `list[int, str]`, as
   `list requires 1 type argument, got 2` instead of `unsupported type` or an
@@ -505,9 +531,9 @@ and run `poe lint` to replace:
 - 🔧 Refactored message channels to own the message-rendering pipeline, which
   lives on `yuio.io.MessageChannelBase`. Module-level `yuio.io.info` / `warning`
   / ... / `raw` are now thin proxies over a default channel singleton. New
-  override hooks `yuio.io.MessageChannelBase._print`, `make_repr_context`, and
-  `_get_indent` let custom channels redirect output or customize per-message
-  rendering.
+  override hooks `yuio.io.MessageChannelBase._print`, `make_repr_context`,
+  `_get_indent`, and `_default_width` let custom channels redirect output or
+  customize per-message rendering.
 
 - 🔧 Added `yuio.io.Task._make_widget` extension hook for plumbing extra widget
   kwargs from a `Task` subclass to its widget.

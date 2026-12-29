@@ -1,0 +1,40 @@
+[tool.pyright]
+include = ["site/yuio/**/*.pyi"]
+exclude = ["site/yuio/ext/sphinx"]
+extraPaths = ["site"]
+pythonVersion = "3.10"
+pythonPlatform = "All"
+typeCheckingMode = "strict"
+reportMissingParameterType = "none"
+reportUnknownParameterType = "none"
+reportUnknownVariableType = "none"
+reportUnknownMemberType = "none"
+reportUnknownArgumentType = "none"
+reportPrivateUsage = "none"
+reportUnusedImport = "none"
+reportDeprecated = "none"
+reportUnnecessaryTypeIgnoreComment = "warning"
+
+[tool.ty.environment]
+python-version = "3.10"
+extra-paths = ["site"]
+
+[tool.ty.src]
+respect-ignore-files = false
+include = ["site/yuio/**/*.pyi"]
+exclude = ["site/yuio/ext/sphinx"]
+
+[tool.ty.rules]
+incompatible-method-override = "ignore"
+deprecated = "ignore"
+unused-type-ignore-comment = "ignore"
+
+[tool.pyrefly]
+use-ignore-files = false
+python-version = "3.10.0"
+project-includes = ["site/yuio/**/*.pyi"]
+project-excludes = ["site/yuio/ext/sphinx"]
+search-path = ["site"]
+
+[tool.pyrefly.errors]
+bad-override = false

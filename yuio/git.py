@@ -200,6 +200,7 @@ __all__ = [
 _logger = logging.getLogger(__name__)
 
 
+@_tx.open
 class GitError(Exception):
     """
     Raised when interaction with git fails.
@@ -207,6 +208,7 @@ class GitError(Exception):
     """
 
 
+@_tx.open
 class GitExecError(GitError, yuio.exec.ExecError):
     """
     Raised when git returns a non-zero exit code.
@@ -214,6 +216,7 @@ class GitExecError(GitError, yuio.exec.ExecError):
     """
 
 
+@_tx.open
 class GitUnavailableError(GitError, FileNotFoundError):
     """
     Raised when git executable can't be found.
@@ -221,6 +224,7 @@ class GitUnavailableError(GitError, FileNotFoundError):
     """
 
 
+@_tx.open
 class NotARepositoryError(GitError, FileNotFoundError):
     """
     Raised when given path is not in git repository.
@@ -272,6 +276,7 @@ _LOG_TRAILERS_FMT = "%H%n%w(0,1,1)%(trailers:only=true)%w(0,0)%n-"
 _LOG_TRAILER_KEY_RE = re.compile(r"^(?P<key>\S+):\s")
 
 
+@_t.final
 class Repo:
     """
     A class that allows interactions with a git repository.
@@ -292,10 +297,10 @@ class Repo:
         /,
         env: dict[str, str] | None = None,
     ):
-        self.__path = pathlib.Path(path)
-        self.__env = env
-        self.__git_is_available = None
-        self.__is_repo = None
+        self._path = pathlib.Path(path)
+        self._env = env
+        self._git_is_available = None
+        self._is_repo = None
 
         try:
             version = self.git("--version").stdout
@@ -307,7 +312,7 @@ class Repo:
         try:
             self.git("rev-parse", "--is-inside-work-tree")
         except GitExecError:
-            raise NotARepositoryError(f"{self.__path} is not a git repository")
+            raise NotARepositoryError(f"{self._path} is not a git repository")
 
     @property
     def path(self) -> pathlib.Path:
@@ -316,7 +321,7 @@ class Repo:
 
         """
 
-        return self.__path
+        return self._path
 
     @functools.cached_property
     def root(self) -> pathlib.Path:
@@ -373,8 +378,8 @@ class Repo:
             return yuio.exec.exec(
                 "git",
                 *args,
-                cwd=self.__path,
-                env=self.__env,
+                cwd=self._path,
+                env=self._env,
                 capture_io=capture_io,
                 text=False,
             )
@@ -599,7 +604,7 @@ class Repo:
 
         commits = []
 
-        while commit := self.__parse_single_log_entry(lines):
+        while commit := self._parse_single_log_entry(lines):
             commits.append(commit)
 
         return commits
@@ -643,7 +648,7 @@ class Repo:
 
         trailers = []
 
-        while commit := self.__parse_single_trailer_entry(lines):
+        while commit := self._parse_single_trailer_entry(lines):
             trailers.append(commit)
 
         return trailers
@@ -677,7 +682,7 @@ class Repo:
             return commit
 
     @staticmethod
-    def __parse_single_log_entry(lines) -> Commit | None:
+    def _parse_single_log_entry(lines) -> Commit | None:
         try:
             commit = next(lines)
             author = next(lines)
@@ -719,7 +724,7 @@ class Repo:
             return None
 
     @staticmethod
-    def __parse_single_trailer_entry(
+    def _parse_single_trailer_entry(
         lines,
     ) -> CommitTrailers | None:
         try:
@@ -809,6 +814,7 @@ class Repo:
         ]
 
 
+@_t.final
 @dataclass(kw_only=True, slots=True)
 class Commit:
     """
@@ -887,7 +893,7 @@ class Commit:
     """
 
     @property
-    def short_hash(self):
+    def short_hash(self) -> str:
         """
         First seven characters of the commit hash.
 
@@ -895,13 +901,15 @@ class Commit:
 
         return self.hash[:7]
 
-    def __str__(self):
+    @_t.override
+    def __str__(self) -> str:
         if self.orig_ref:
             return self.orig_ref
         else:
             return self.short_hash
 
 
+@_t.final
 @dataclass(kw_only=True, slots=True)
 class CommitTrailers:
     """
@@ -995,6 +1003,7 @@ class Modification(enum.Enum):
     """
 
 
+@_tx.sealed
 @dataclass(kw_only=True, slots=True)
 class PathStatus:
     """
@@ -1009,6 +1018,7 @@ class PathStatus:
     """
 
 
+@_tx.sealed
 @dataclass(kw_only=True, slots=True)
 class FileStatus(PathStatus):
     """
@@ -1035,6 +1045,7 @@ class FileStatus(PathStatus):
     """
 
 
+@_t.final
 @dataclass(kw_only=True, slots=True)
 class SubmoduleStatus(FileStatus):
     """
@@ -1061,6 +1072,7 @@ class SubmoduleStatus(FileStatus):
     """
 
 
+@_tx.sealed
 @dataclass(kw_only=True, slots=True)
 class UnmergedFileStatus(PathStatus):
     """
@@ -1081,6 +1093,7 @@ class UnmergedFileStatus(PathStatus):
     """
 
 
+@_t.final
 @dataclass(kw_only=True, slots=True)
 class UnmergedSubmoduleStatus(UnmergedFileStatus):
     """
@@ -1107,6 +1120,7 @@ class UnmergedSubmoduleStatus(UnmergedFileStatus):
     """
 
 
+@_t.final
 @dataclass(kw_only=True, slots=True)
 class Status:
     """
@@ -1310,6 +1324,7 @@ class RefCompleterMode(enum.Enum):
     """
 
 
+@_t.final
 class RefCompleter(yuio.complete.Completer):
     """
     Completes git refs.
@@ -1332,6 +1347,7 @@ class RefCompleter(yuio.complete.Completer):
             RefCompleterMode.HEAD,
         }
 
+    @_t.override
     def _process(self, collector: yuio.complete.CompletionCollector, /):
         if self._repo is None:
             try:
@@ -1362,7 +1378,8 @@ class RefCompleter(yuio.complete.Completer):
         except GitError:
             pass
 
-    def _get_completion_model(
+    @_t.override
+    def _yuio_internal__get_completion_model(
         self, *, is_many: bool = False
     ) -> yuio.complete._OptionSerializer.Model:
         return yuio.complete._OptionSerializer.Git(
@@ -1410,11 +1427,13 @@ T = _t.TypeVar("T")
 
 
 class _RefParserImpl(yuio.parse.Str, _t.Generic[T]):
+    @_t.override
     def describe(self) -> yuio.desc.Desc:
         name = self.__class__.__name__.removesuffix("Parser").lower()
         return yuio.desc.Metavar(f"<{name}>")
 
 
+@_t.final
 class RefParser(_RefParserImpl[Ref]):
     """
     A parser that provides autocompletion for git refs, but doesn't verify
@@ -1422,10 +1441,12 @@ class RefParser(_RefParserImpl[Ref]):
 
     """
 
+    @_t.override
     def completer(self) -> yuio.complete.Completer:
         return RefCompleter(None)
 
 
+@_t.final
 class TagParser(_RefParserImpl[Tag]):
     """
     A parser that provides autocompletion for git tag, but doesn't verify
@@ -1433,10 +1454,12 @@ class TagParser(_RefParserImpl[Tag]):
 
     """
 
+    @_t.override
     def completer(self) -> yuio.complete.Completer:
         return RefCompleter(None, {RefCompleterMode.TAG})
 
 
+@_t.final
 class BranchParser(_RefParserImpl[Branch]):
     """
     A parser that provides autocompletion for git branches, but doesn't verify
@@ -1444,10 +1467,12 @@ class BranchParser(_RefParserImpl[Branch]):
 
     """
 
+    @_t.override
     def completer(self) -> yuio.complete.Completer:
         return RefCompleter(None, {RefCompleterMode.BRANCH})
 
 
+@_t.final
 class RemoteParser(_RefParserImpl[Remote]):
     """
     A parser that provides autocompletion for git remotes, but doesn't verify
@@ -1455,6 +1480,7 @@ class RemoteParser(_RefParserImpl[Remote]):
 
     """
 
+    @_t.override
     def completer(self) -> yuio.complete.Completer:
         return RefCompleter(None, {RefCompleterMode.REMOTE})
 

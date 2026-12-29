@@ -207,6 +207,7 @@ from yuio.string import ColorizedString as _ColorizedString
 from yuio.util import _UNPRINTABLE_TRANS
 from yuio.util import commonprefix as _commonprefix
 
+import yuio._typing_ext as _tx
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -286,10 +287,12 @@ NamespaceT = _t.TypeVar("NamespaceT", bound="Namespace")
 ConfigT = _t.TypeVar("ConfigT", bound="yuio.config.Config")
 
 
+@_tx.open
 class CliWarning(yuio.YuioWarning):
     pass
 
 
+@_t.final
 @dataclass(frozen=True, slots=True)
 class Argument:
     """
@@ -347,6 +350,7 @@ class Argument:
 
     """
 
+    @_t.override
     def __str__(self) -> str:
         return str(self.metavar)
 
@@ -354,6 +358,7 @@ class Argument:
         return _format_metavar(self.metavar, ctx)
 
 
+@_t.final
 @dataclass(frozen=True, slots=True)
 class Flag:
     value: str
@@ -371,6 +376,7 @@ class Flag:
 
     """
 
+    @_t.override
     def __str__(self) -> str:
         return self.value
 
@@ -379,6 +385,7 @@ class Flag:
         return _ColorizedString(flag_color, self.value)
 
 
+@_tx.open
 class ArgumentError(yuio.PrettyException, ValueError):
     """
     Error that happened during argument parsing.
@@ -390,7 +397,7 @@ class ArgumentError(yuio.PrettyException, ValueError):
         self,
         msg: _t.LiteralString,
         /,
-        *args,
+        *args: _t.Any,
         flag: Flag | None = None,
         arguments: Argument | list[Argument] | None = None,
         n_arg: int | None = None,
@@ -497,7 +504,7 @@ class ArgumentError(yuio.PrettyException, ValueError):
         flag: Flag | None = None,
         arguments: Argument | list[Argument] | None = None,
         option: Option[_t.Any] | None = None,
-    ):
+    ) -> _t.Self:
         """
         Convert parsing error to argument error.
 
@@ -513,6 +520,7 @@ class ArgumentError(yuio.PrettyException, ValueError):
             option=option,
         )
 
+    @_t.override
     def to_colorable(self) -> yuio.string.Colorable:
         colorable = _as_message(super().to_colorable(), "error")
 
@@ -549,13 +557,13 @@ class ArgumentError(yuio.PrettyException, ValueError):
         else:
             colorable = _as_message(colorable, "failure")
 
-        if commandline := self._make_commandline():
+        if commandline := self._yuio_internal__make_commandline():
             colorable = yuio.string.Stack(
                 commandline,
                 colorable,
             )
 
-        if usage := self._make_usage():
+        if usage := self._yuio_internal__make_usage():
             colorable = yuio.string.Stack(
                 colorable,
                 usage,
@@ -563,7 +571,7 @@ class ArgumentError(yuio.PrettyException, ValueError):
 
         return yuio.string.InScope(colorable, "cli-error")
 
-    def _make_commandline(self):
+    def _yuio_internal__make_commandline(self):
         if not self.prog or not self.commandline:
             return None
 
@@ -606,13 +614,14 @@ class ArgumentError(yuio.PrettyException, ValueError):
         else:
             return None
 
-    def _make_usage(self):
+    def _yuio_internal__make_usage(self):
         if not self.option or not self.option.help or not self.help_parser:
             return None
         else:
             return _ShortUsageFormatter(self.help_parser, self.subcommands, self.option)
 
 
+@_tx.open
 class Namespace(_t.Protocol):
     """
     Protocol for namespace implementations.
@@ -629,6 +638,7 @@ class Namespace(_t.Protocol):
     def __contains__(self, key: str, /) -> bool: ...
 
 
+@_t.final
 @yuio.string.repr_from_rich
 class ConfigNamespace(Namespace, _t.Generic[ConfigT]):
     """
@@ -637,7 +647,7 @@ class ConfigNamespace(Namespace, _t.Generic[ConfigT]):
     """
 
     def __init__(self, config: ConfigT) -> None:
-        self.__config = config
+        self._config = config
 
     @property
     def config(self) -> ConfigT:
@@ -646,37 +656,41 @@ class ConfigNamespace(Namespace, _t.Generic[ConfigT]):
 
         """
 
-        return self.__config
+        return self._config
 
+    @_t.override
     def __getitem__(self, key: str) -> _t.Any:
-        root, key = self.__split_key(key)
+        root, key = self._split_key(key)
         try:
             return getattr(root, key)
         except AttributeError as e:
             raise KeyError(str(e)) from None
 
-    def __setitem__(self, key: str, value: _t.Any):
-        root, key = self.__split_key(key)
+    @_t.override
+    def __setitem__(self, key: str, value: _t.Any) -> None:
+        root, key = self._split_key(key)
         try:
             return setattr(root, key, value)
         except AttributeError as e:
             raise KeyError(str(e)) from None
 
-    def __contains__(self, key: str):
-        root, key = self.__split_key(key)
+    @_t.override
+    def __contains__(self, key: str) -> bool:
+        root, key = self._split_key(key)
         return key in root.__dict__
 
-    def __split_key(self, key: str) -> tuple[yuio.config.Config, str]:
-        root = self.__config
+    def _split_key(self, key: str) -> tuple[yuio.config.Config, str]:
+        root = self._config
         *parents, key = key.split(".")
         for parent in parents:
             root = getattr(root, parent)
         return root, key
 
-    def __rich_repr__(self):
-        yield None, self.__config
+    def __rich_repr__(self) -> yuio.string.RichReprResult:
+        yield None, self._config
 
 
+@_t.final
 @dataclass(eq=False)
 class HelpGroup:
     """
@@ -702,34 +716,35 @@ class HelpGroup:
 
     """
 
-    _slug: str | None = dataclasses.field(default=None, kw_only=True)
+    _slug: str | None = dataclasses.field(default=None, init=False)
 
 
-ARGS_GROUP = HelpGroup("Arguments")
+ARGS_GROUP: _t.Final[HelpGroup] = HelpGroup("Arguments")
 """
 Help group for positional arguments.
 
 """
 
-SUBCOMMANDS_GROUP = HelpGroup("Subcommands")
+SUBCOMMANDS_GROUP: _t.Final[HelpGroup] = HelpGroup("Subcommands")
 """
 Help group for subcommands.
 
 """
 
-OPTS_GROUP = HelpGroup("Options")
+OPTS_GROUP: _t.Final[HelpGroup] = HelpGroup("Options")
 """
 Help group for flags.
 
 """
 
-MISC_GROUP = HelpGroup("Misc options")
+MISC_GROUP: _t.Final[HelpGroup] = HelpGroup("Misc options")
 """
 Help group for misc flags such as :flag:`--help` or :flag:`--version`.
 
 """
 
 
+@_t.final
 @dataclass(kw_only=True, eq=False)
 class MutuallyExclusiveGroup:
     """
@@ -747,6 +762,7 @@ class MutuallyExclusiveGroup:
     """
 
 
+@_tx.open
 @dataclass(eq=False, kw_only=True)
 class Option(abc.ABC, _t.Generic[T_co]):
     """
@@ -1170,6 +1186,7 @@ class Option(abc.ABC, _t.Generic[T_co]):
         return node
 
 
+@_tx.open
 @dataclass(eq=False, kw_only=True)
 class ValueOption(Option[T], _t.Generic[T]):
     """
@@ -1208,6 +1225,7 @@ class ValueOption(Option[T], _t.Generic[T]):
             ns[self.dest] = value
 
 
+@_tx.open
 @dataclass(eq=False, kw_only=True)
 class ParserOption(ValueOption[T], _t.Generic[T]):
     """
@@ -1221,6 +1239,7 @@ class ParserOption(ValueOption[T], _t.Generic[T]):
 
     """
 
+    @_t.override
     def format_default(
         self, ctx: yuio.string.ReprContext, /, *, all: bool = False
     ) -> _ColorizedString | None:
@@ -1238,6 +1257,7 @@ class ParserOption(ValueOption[T], _t.Generic[T]):
             return ctx.repr(self.default)
 
 
+@_t.final
 @dataclass(eq=False, kw_only=True)
 class BoolOption(ParserOption[bool]):
     """
@@ -1336,6 +1356,7 @@ class BoolOption(ParserOption[bool]):
             default_desc=default_desc,
         )
 
+    @_t.override
     def process(
         self,
         cli_parser: CliParser[Namespace],
@@ -1356,7 +1377,7 @@ class BoolOption(ParserOption[bool]):
         self.set(ns, value)
 
     @functools.cached_property
-    def primary_short_flag(self):
+    def primary_short_flag(self) -> str | None:
         if self.flags is yuio.POSITIONAL:
             return None
         if self.default is True:
@@ -1369,7 +1390,7 @@ class BoolOption(ParserOption[bool]):
         return None
 
     @functools.cached_property
-    def primary_long_flags(self):
+    def primary_long_flags(self) -> list[str] | None:
         flags = []
         if self.default is not True:
             for flag in self.pos_flags:
@@ -1383,6 +1404,7 @@ class BoolOption(ParserOption[bool]):
                     break
         return flags
 
+    @_t.override
     def format_alias_flags(
         self, ctx: yuio.string.ReprContext, *, all: bool = False
     ) -> list[_ColorizedString | tuple[_ColorizedString, str]] | None:
@@ -1429,6 +1451,7 @@ class BoolOption(ParserOption[bool]):
             aliases.append(res)
         return aliases
 
+    @_t.override
     def format_default(
         self, ctx: yuio.string.ReprContext, /, *, all: bool = False
     ) -> _ColorizedString | None:
@@ -1438,6 +1461,7 @@ class BoolOption(ParserOption[bool]):
 
         return None
 
+    @_t.override
     def get_completer(self) -> tuple[yuio.complete.Completer | None, bool]:
         return (
             yuio.complete.Choice(
@@ -1450,6 +1474,7 @@ class BoolOption(ParserOption[bool]):
         )
 
 
+@_t.final
 @dataclass(eq=False, kw_only=True)
 class ParseOneOption(ParserOption[T], _t.Generic[T]):
     """
@@ -1495,6 +1520,7 @@ class ParseOneOption(ParserOption[T], _t.Generic[T]):
             default_desc=default_desc,
         )
 
+    @_t.override
     def process(
         self,
         cli_parser: CliParser[Namespace],
@@ -1512,10 +1538,12 @@ class ParseOneOption(ParserOption[T], _t.Generic[T]):
             e.n_arg = 0
             raise
 
+    @_t.override
     def get_completer(self) -> tuple[yuio.complete.Completer | None, bool]:
         return (self.parser.completer(), False)
 
 
+@_t.final
 @dataclass(eq=False, kw_only=True)
 class ParseManyOption(ParserOption[T], _t.Generic[T]):
     """
@@ -1571,6 +1599,7 @@ class ParseManyOption(ParserOption[T], _t.Generic[T]):
             default_desc=default_desc,
         )
 
+    @_t.override
     def process(
         self,
         cli_parser: CliParser[Namespace],
@@ -1591,6 +1620,7 @@ class ParseManyOption(ParserOption[T], _t.Generic[T]):
         else:
             self.set(ns, self.parser.parse(arguments.value))
 
+    @_t.override
     def format_alias_flags(
         self, ctx: yuio.string.ReprContext, /, *, all: bool = False
     ) -> list[_ColorizedString | tuple[_ColorizedString, str]] | None:
@@ -1623,10 +1653,12 @@ class ParseManyOption(ParserOption[T], _t.Generic[T]):
                 aliases.append((res, comment))
         return aliases
 
+    @_t.override
     def get_completer(self) -> tuple[yuio.complete.Completer | None, bool]:
         return (self.parser.completer(), True)
 
 
+@_t.final
 @dataclass(eq=False, kw_only=True)
 class CollectOption(ParserOption[T], _t.Generic[T]):
     """
@@ -1689,6 +1721,7 @@ class CollectOption(ParserOption[T], _t.Generic[T]):
             default_desc=default_desc,
         )
 
+    @_t.override
     def process(
         self,
         cli_parser: CliParser[Namespace],
@@ -1698,6 +1731,7 @@ class CollectOption(ParserOption[T], _t.Generic[T]):
     ):
         pass
 
+    @_t.override
     def post_process(
         self,
         cli_parser: CliParser[Namespace],
@@ -1706,10 +1740,12 @@ class CollectOption(ParserOption[T], _t.Generic[T]):
     ):
         self.set(ns, self.parser.parse_many([arg.value for arg in arguments]))
 
+    @_t.override
     def get_completer(self) -> tuple[yuio.complete.Completer | None, bool]:
         return (self.parser.completer(), True)
 
 
+@_tx.sealed
 @dataclass(eq=False, kw_only=True)
 class StoreConstOption(ValueOption[T], _t.Generic[T]):
     """
@@ -1761,6 +1797,7 @@ class StoreConstOption(ValueOption[T], _t.Generic[T]):
             default_desc=default_desc,
         )
 
+    @_t.override
     def process(
         self,
         cli_parser: CliParser[Namespace],
@@ -1774,6 +1811,7 @@ class StoreConstOption(ValueOption[T], _t.Generic[T]):
             ns[self.dest] = self.const
 
 
+@_t.final
 @dataclass(eq=False, kw_only=True)
 class CountOption(StoreConstOption[int]):
     """
@@ -1812,11 +1850,13 @@ class CountOption(StoreConstOption[int]):
             default_desc=default_desc,
         )
 
+    @_t.override
     def format_metavar(self, ctx: yuio.string.ReprContext) -> _ColorizedString:
         flag_color = ctx.scope("hl", syntax="sh-usage").get_color("flag")
         return _ColorizedString((flag_color, "..."))
 
 
+@_t.final
 @dataclass(eq=False, kw_only=True)
 class StoreTrueOption(StoreConstOption[bool]):
     """
@@ -1856,6 +1896,7 @@ class StoreTrueOption(StoreConstOption[bool]):
         )
 
 
+@_t.final
 @dataclass(eq=False, kw_only=True)
 class StoreFalseOption(StoreConstOption[bool]):
     """
@@ -1895,6 +1936,7 @@ class StoreFalseOption(StoreConstOption[bool]):
         )
 
 
+@_t.final
 @dataclass(eq=False, kw_only=True)
 class VersionOption(Option[_t.Never]):
     """
@@ -1937,13 +1979,14 @@ class VersionOption(Option[_t.Never]):
 
         self.version = version
 
+    @_t.override
     def process(
         self,
         cli_parser: CliParser[Namespace],
         flag: Flag | None,
         arguments: Argument | list[Argument],
         ns: Namespace,
-    ):
+    ) -> _t.NoReturn:
         import yuio.io
 
         stdout = yuio.io.stdout
@@ -1954,6 +1997,7 @@ class VersionOption(Option[_t.Never]):
         sys.exit(0)
 
 
+@_t.final
 @dataclass(eq=False, kw_only=True)
 class BugReportOption(Option[_t.Never]):
     """
@@ -2004,19 +2048,21 @@ class BugReportOption(Option[_t.Never]):
         self.settings = settings
         self.app = app
 
+    @_t.override
     def process(
         self,
         cli_parser: CliParser[Namespace],
         flag: Flag | None,
         arguments: Argument | list[Argument],
         ns: Namespace,
-    ):
+    ) -> _t.NoReturn:
         import yuio.dbg
 
         yuio.dbg.print_report(settings=self.settings, app=self.app)
         sys.exit(0)
 
 
+@_t.final
 @dataclass(eq=False, kw_only=True)
 class CompletionOption(Option[_t.Never]):
     """
@@ -2066,13 +2112,14 @@ class CompletionOption(Option[_t.Never]):
             default_desc=None,
         )
 
+    @_t.override
     def process(
         self,
         cli_parser: CliParser[Namespace],
         flag: Flag | None,
         arguments: Argument | list[Argument],
         ns: Namespace,
-    ):
+    ) -> _t.NoReturn:
         if isinstance(arguments, list):
             argument = arguments[0].value if arguments else "all"
         else:
@@ -2181,6 +2228,7 @@ class CompletionOption(Option[_t.Never]):
             )
             self._dump(subcommand, subcommand_serializer, seen_options, help_parser)
 
+    @_t.override
     def get_completer(self) -> tuple[yuio.complete.Completer | None, bool]:
         return (
             yuio.complete.Choice(
@@ -2190,6 +2238,7 @@ class CompletionOption(Option[_t.Never]):
         )
 
 
+@_t.final
 @dataclass(eq=False, kw_only=True)
 class HelpOption(Option[_t.Never]):
     """
@@ -2223,13 +2272,14 @@ class HelpOption(Option[_t.Never]):
             default_desc=None,
         )
 
+    @_t.override
     def process(
         self,
         cli_parser: CliParser[Namespace],
         flag: Flag | None,
         arguments: Argument | list[Argument],
         ns: Namespace,
-    ):
+    ) -> _t.NoReturn:
         import yuio.io
         import yuio.string
 
@@ -2265,6 +2315,7 @@ class HelpOption(Option[_t.Never]):
         sys.exit(0)
 
 
+@_t.final
 @dataclass(kw_only=True, eq=False, match_args=False)
 class LazyCommand(_t.Generic[NamespaceT]):
     """
@@ -2284,17 +2335,17 @@ class LazyCommand(_t.Generic[NamespaceT]):
 
     """
 
-    __loaded = None
+    _loaded = None
 
-    def load(self):
+    def load(self) -> Command[NamespaceT]:
         """
         Load full command data.
 
         """
 
-        if self.__loaded is None:
-            self.__loaded = self.loader()
-        return self.__loaded
+        if self._loaded is None:
+            self._loaded = self.loader()
+        return self._loaded
 
     def get_help(self) -> str | yuio.Disabled:
         """
@@ -2307,6 +2358,7 @@ class LazyCommand(_t.Generic[NamespaceT]):
         return self.help
 
 
+@_t.final
 @dataclass(kw_only=True, eq=False, match_args=False)
 class Command(_t.Generic[NamespaceT]):
     """
@@ -2389,10 +2441,10 @@ class Command(_t.Generic[NamespaceT]):
 
     """
 
-    def load(self):
+    def load(self) -> Command[NamespaceT]:
         return self
 
-    def get_help(self):
+    def get_help(self) -> str | yuio.Disabled:
         return self.help
 
 
@@ -2441,6 +2493,7 @@ class _SubCommandOption(ValueOption[str]):
             default_desc=None,
         )
 
+    @_t.override
     def process(
         self,
         cli_parser: CliParser[Namespace],
@@ -2481,45 +2534,46 @@ class _BoundOption:
     seen: bool = False
 
     @property
-    def usage(self):
+    def usage(self) -> yuio.Collapse | bool:
         return self.wrapped.usage
 
     @property
-    def flags(self):
+    def flags(self) -> list[str] | yuio.Positional:
         return self.wrapped.flags
 
     @property
-    def nargs(self):
+    def nargs(self) -> NArgs:
         return self.wrapped.nargs
 
     @property
-    def allow_no_args(self):
+    def allow_no_args(self) -> bool:
         return self.wrapped.allow_no_args
 
     @property
-    def allow_inline_arg(self):
+    def allow_inline_arg(self) -> bool:
         return self.wrapped.allow_inline_arg
 
     @property
-    def allow_implicit_inline_arg(self):
+    def allow_implicit_inline_arg(self) -> bool:
         return self.wrapped.allow_implicit_inline_arg
 
     @property
-    def mutex_group(self):
+    def mutex_group(self) -> MutuallyExclusiveGroup | None:
         return self.wrapped.mutex_group
 
     @property
-    def required(self):
+    def required(self) -> bool:
         return self.wrapped.required
 
     @property
-    def allow_abbrev(self):
+    def allow_abbrev(self) -> bool:
         return self.wrapped.allow_abbrev
 
     def nth_metavar(self, n: int) -> yuio.desc.Desc:
         return self.wrapped.nth_metavar(n)
 
 
+@_t.final
 class CliParser(_t.Generic[NamespaceT]):
     """
     CLI arguments parser.
@@ -3117,8 +3171,8 @@ def _quote(s: str):
 class _HelpFormatter:
     def __init__(self, parser: yuio.doc.DocParser, all: bool = False) -> None:
         self.nodes: list[yuio.doc.AstBase] = []
-        self.parser = parser
-        self.all = all
+        self.parser: yuio.doc.DocParser = parser
+        self.all: bool = all
 
     def add_command(
         self, prog: str, cmd: Command[Namespace], inherited: list[Option[_t.Any]], /
@@ -3136,7 +3190,7 @@ class _HelpFormatter:
     def __colorized_str__(self, ctx: yuio.string.ReprContext) -> _ColorizedString:
         return self.format(ctx)
 
-    def format(self, ctx: yuio.string.ReprContext):
+    def format(self, ctx: yuio.string.ReprContext) -> _ColorizedString:
         res = _ColorizedString()
         with ctx.scope("cli-help"):
             lines = _CliFormatter(self.parser, ctx, all=self.all).format(
@@ -3298,6 +3352,7 @@ class _CappedMetavar:
     # A metavar in an error message, capped when the message is rendered.
     node: yuio.desc.Desc
 
+    @_t.override
     def __str__(self) -> str:
         return str(self.node)
 
@@ -3339,7 +3394,7 @@ _ARGS_COLUMN_WIDTH = 26
 _ARGS_COLUMN_WIDTH_NARROW = 8
 
 
-class _CliFormatter(yuio.doc.Formatter):  # type: ignore
+class _CliFormatter(yuio.doc.Formatter):
     def __init__(
         self,
         parser: yuio.doc.DocParser,
@@ -3348,8 +3403,8 @@ class _CliFormatter(yuio.doc.Formatter):  # type: ignore
         *,
         all: bool = False,
     ):
-        self.parser = parser
-        self.all = all
+        self.parser: yuio.doc.DocParser = parser
+        self.all: bool = all
 
         self._heading_indent = contextlib.ExitStack()
         width = 80 if ctx.width is None else min(ctx.width, 80)
@@ -3360,6 +3415,7 @@ class _CliFormatter(yuio.doc.Formatter):  # type: ignore
 
         super().__init__(ctx, allow_headings=True)
 
+    @_t.override
     def _format_Heading(self, node: yuio.doc.Heading):
         if not self._allow_headings:
             with self.ctx.scope("paragraph"):
@@ -3755,9 +3811,9 @@ class _ShortUsageFormatter:
         subcommands: list[str] | None,
         option: Option[_t.Any],
     ):
-        self.parser = parser
-        self.subcommands = subcommands
-        self.option = option
+        self.parser: yuio.doc.DocParser = parser
+        self.subcommands: list[str] | None = subcommands
+        self.option: Option[_t.Any] = option
 
     def __colorized_str__(self, ctx: yuio.string.ReprContext) -> _ColorizedString:
         with ctx.scope("help"):

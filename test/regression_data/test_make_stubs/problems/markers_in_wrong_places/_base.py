@@ -1,0 +1,6 @@
+import yuio._typing_ext as _tx
+
+class Error(Exception): ...
+
+@_tx.internal_init
+class Built: ...

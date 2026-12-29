@@ -281,7 +281,7 @@ class _Token:
         self.len = self.end - self.start
 
     @property
-    def data(self):
+    def data(self) -> dict[str, _t.Any]:
         if self._data is None:
             self._data = {}
         return self._data
@@ -357,6 +357,7 @@ class MdParser(yuio.doc.DocParser):
     def _is_blank(s: str) -> bool:
         return not s or s.isspace()
 
+    @_t.override
     def parse(self, s: str) -> yuio.doc.Document:
         s = s.expandtabs(tabsize=4)
         root = self._do_parse(_LINE_FEED_RE.split(s))
@@ -364,6 +365,7 @@ class MdParser(yuio.doc.DocParser):
         self._process_inline_text(root)
         return root
 
+    @_t.override
     def parse_paragraph(self, s: str, /) -> list[str | yuio.doc.TextRegion]:
         return _InlineParser(s, {}).run()
 
@@ -820,7 +822,7 @@ class _InlineParser:
         return res.content
 
     @classmethod
-    def parse_link(cls, link: str):
+    def parse_link(cls, link: str) -> tuple[str | None, str | None]:
         return cls(link + ")", {})._parse_link()
 
     def _fits(self, i):

@@ -36,6 +36,7 @@ import textwrap as _textwrap
 import unicodedata as _unicodedata
 import weakref
 
+import yuio._typing_ext as _tx
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -102,7 +103,7 @@ def to_dash_case(msg: str, /) -> str:
     return _TO_DASH_CASE_RE.sub("-", msg).lower()
 
 
-def dedent(msg: str, /):
+def dedent(msg: str, /) -> str:
     """
     Remove leading indentation from a message and normalize trailing newlines.
 
@@ -374,6 +375,7 @@ if TYPE_CHECKING:
         def __getitem__(self, key: int, /) -> str | int | None: ...
 
 
+@_tx.open
 class UserString(str):
     """
     Base class for user string.
@@ -407,111 +409,144 @@ class UserString(str):
 
         return self.__class__(data)
 
+    @_t.override
     def __add__(self, value: str, /) -> _t.Self:
         return self._wrap(super().__add__(value))
 
+    @_t.override
     def __format__(self, format_spec: str, /) -> _t.Self:
         return self._wrap(super().__format__(format_spec))
 
+    @_t.override
     def __getitem__(self, key: _t.SupportsIndex | slice, /) -> _t.Self:
         return self._wrap(super().__getitem__(key))
 
+    @_t.override
     def __mod__(self, value: _t.Any, /) -> _t.Self:
         return self._wrap(super().__mod__(value))
 
+    @_t.override
     def __mul__(self, value: _t.SupportsIndex, /) -> _t.Self:
         return self._wrap(super().__mul__(value))
 
+    @_t.override
     def __rmul__(self, value: _t.SupportsIndex, /) -> _t.Self:
         return self._wrap(super().__rmul__(value))
 
+    @_t.override
     def capitalize(self) -> _t.Self:
         return self._wrap(super().capitalize())
 
+    @_t.override
     def casefold(self) -> _t.Self:
         return self._wrap(super().casefold())
 
+    @_t.override
     def center(self, width: _t.SupportsIndex, fillchar: str = " ", /) -> _t.Self:
         return self._wrap(super().center(width))
 
+    @_t.override
     def expandtabs(self, tabsize: _t.SupportsIndex = 8) -> _t.Self:
         return self._wrap(super().expandtabs(tabsize))
 
+    @_t.override
     def format_map(self, mapping: _FormatMapMapping, /) -> _t.Self:
         return self._wrap(super().format_map(mapping))
 
+    @_t.override
     def format(self, *args: object, **kwargs: object) -> _t.Self:
         return self._wrap(super().format(*args, **kwargs))
 
+    @_t.override
     def join(self, iterable: _t.Iterable[str], /) -> _t.Self:
         return self._wrap(super().join(iterable))
 
+    @_t.override
     def ljust(self, width: _t.SupportsIndex, fillchar: str = " ", /) -> _t.Self:
         return self._wrap(super().ljust(width, fillchar))
 
+    @_t.override
     def lower(self) -> _t.Self:
         return self._wrap(super().lower())
 
+    @_t.override
     def lstrip(self, chars: str | None = None, /) -> _t.Self:
         return self._wrap(super().lstrip(chars))
 
+    @_t.override
     def partition(self, sep: str, /) -> tuple[_t.Self, _t.Self, _t.Self]:
         l, c, r = super().partition(sep)
         return self._wrap(l), self._wrap(c), self._wrap(r)
 
+    @_t.override
     def removeprefix(self, prefix: str, /) -> _t.Self:
         return self._wrap(super().removeprefix(prefix))
 
+    @_t.override
     def removesuffix(self, suffix: str, /) -> _t.Self:
         return self._wrap(super().removesuffix(suffix))
 
+    @_t.override
     def replace(self, old: str, new: str, count: _t.SupportsIndex = -1, /) -> _t.Self:
         return self._wrap(super().replace(old, new, count))
 
+    @_t.override
     def rjust(self, width: _t.SupportsIndex, fillchar: str = " ", /) -> _t.Self:
         return self._wrap(super().rjust(width, fillchar))
 
+    @_t.override
     def rpartition(self, sep: str, /) -> tuple[_t.Self, _t.Self, _t.Self]:
         l, c, r = super().rpartition(sep)
         return self._wrap(l), self._wrap(c), self._wrap(r)
 
+    @_t.override
     def rsplit(  # pyright: ignore[reportIncompatibleMethodOverride]
         self, sep: str | None = None, maxsplit: _t.SupportsIndex = -1
     ) -> list[_t.Self]:
         return [self._wrap(part) for part in super().rsplit(sep, maxsplit)]
 
+    @_t.override
     def rstrip(self, chars: str | None = None, /) -> _t.Self:
         return self._wrap(super().rstrip(chars))
 
+    @_t.override
     def split(  # pyright: ignore[reportIncompatibleMethodOverride]
         self, sep: str | None = None, maxsplit: _t.SupportsIndex = -1
     ) -> list[_t.Self]:
         return [self._wrap(part) for part in super().split(sep, maxsplit)]
 
+    @_t.override
     def splitlines(  # pyright: ignore[reportIncompatibleMethodOverride]
         self, keepends: bool = False
     ) -> list[_t.Self]:
         return [self._wrap(part) for part in super().splitlines(keepends)]
 
+    @_t.override
     def strip(self, chars: str | None = None, /) -> _t.Self:
         return self._wrap(super().strip(chars))
 
+    @_t.override
     def swapcase(self) -> _t.Self:
         return self._wrap(super().swapcase())
 
+    @_t.override
     def title(self) -> _t.Self:
         return self._wrap(super().title())
 
+    @_t.override
     def translate(self, table: _TranslateTable, /) -> _t.Self:
         return self._wrap(super().translate(table))
 
+    @_t.override
     def upper(self) -> _t.Self:
         return self._wrap(super().upper())
 
+    @_t.override
     def zfill(self, width: _t.SupportsIndex, /) -> _t.Self:
         return self._wrap(super().zfill(width))
 
 
+@_t.final
 class ClosedIO(_io.TextIOBase, _t.TextIO):  # type: ignore
     """
     Dummy stream that's always closed.

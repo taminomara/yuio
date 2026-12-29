@@ -1,0 +1,2 @@
+pkg/m.py:8: missing-type: pkg.m._Sized._size
+pkg/m.py:10: missing-type: pkg.m._Sized._resize: size

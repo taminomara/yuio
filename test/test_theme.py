@@ -292,10 +292,10 @@ class TestCheck:
     def test_check_leaves_the_compiled_theme_alone(self):
         theme = Looped()
         with pytest.warns(yuio.theme.RecursiveThemeWarning):
-            compiled = theme._Theme__get_compiled()
+            compiled = theme._yuio_internal__get_compiled()
         with pytest.raises(ThemeError):
             theme.check()
-        assert theme._Theme__get_compiled() is compiled
+        assert theme._yuio_internal__get_compiled() is compiled
 
 
 palette_dark = make_palette()
@@ -446,7 +446,7 @@ def _opened_in_source():
                 else getattr(node.func, "id", "")
             )
             args = [_literal(arg) for arg in node.args]
-            if func in ("scope", "InScope", "_raw_in_scope"):
+            if func in ("scope", "InScope", "_yuio_internal__raw_in_scope"):
                 # The first argument of a wrapper is what it wraps.
                 for arg in node.args[func != "scope" :]:
                     if isinstance(arg, ast.Tuple):
@@ -454,7 +454,7 @@ def _opened_in_source():
                         if isinstance(table, ast.Dict):
                             attrs.update(_literal(key) for key in table.keys)
                     names.add(_literal(arg))
-                if func != "_raw_in_scope":
+                if func != "_yuio_internal__raw_in_scope":
                     attrs.update(k.arg for k in node.keywords)
             elif func in ("get_color", "path") and args and args[0]:
                 names.update(args[0].split())
@@ -484,7 +484,7 @@ class TestReference:
     def test_every_scope_yuio_opens_is_in_the_reference(self):
         tree = _tree_parts()
         names, attrs = _opened_in_source()
-        colors = set(yuio.theme.DefaultTheme()._Theme__get_compiled().colors)
+        colors = set(yuio.theme.DefaultTheme()._yuio_internal__get_compiled().colors)
         assert names - {n for n, _ in tree} - colors == set()
         assert attrs - {a for _, a_set in tree for a in a_set} == set()
 
@@ -883,8 +883,11 @@ class TestCopyAndForTerm:
     @staticmethod
     def assert_duplicate(clone: yuio.theme.Theme, source: yuio.theme.Theme):
         assert type(clone) is type(source)
-        assert clone._Theme__get_compiled() is source._Theme__get_compiled()
-        for name in source._Theme__get_compiled().colors:
+        assert (
+            clone._yuio_internal__get_compiled()
+            is source._yuio_internal__get_compiled()
+        )
+        for name in source._yuio_internal__get_compiled().colors:
             assert clone.resolve_color(name) == source.resolve_color(name)
         note = source.resolve_color("note")
         clone.set_color("note", "#123456")
@@ -1811,7 +1814,10 @@ class TestResolveColor:
             if issubclass(cls, yuio.theme.Theme)
             for name in cls.colors
         }
-        assert set(yuio.theme.DefaultTheme()._Theme__get_compiled().colors) == names
+        assert (
+            set(yuio.theme.DefaultTheme()._yuio_internal__get_compiled().colors)
+            == names
+        )
 
     @pytest.mark.parametrize(
         ("colors", "expected", "loop"),
@@ -2005,7 +2011,7 @@ class TestChains:
         assert first[7][1] == RED
         assert first[last][1] == GREEN
         assert first[8][1] == Color.NONE
-        cached = theme._Theme__get_compiled().get_scope.cache_info().currsize
+        cached = theme._yuio_internal__get_compiled().get_scope.cache_info().currsize
         assert cached <= yuio.theme._SCOPE_CACHE_SIZE
         assert read(last) == first[last]
 
@@ -2031,7 +2037,7 @@ class TestChains:
     def test_a_discarded_theme_takes_its_scopes_along(self):
         theme = themed({"a": "red"})()
         assert chain(theme, "a").get(COLOR) == RED
-        compiled = weakref.ref(theme._Theme__get_compiled())
+        compiled = weakref.ref(theme._yuio_internal__get_compiled())
         del theme
         gc.collect()
         assert compiled() is None
@@ -2408,7 +2414,7 @@ class TestSlotsOnChains:
         ]
         for _ in range(20):
             theme = themed(rules)()
-            theme._Theme__get_compiled()
+            theme._yuio_internal__get_compiled()
             term = yuio.term.Term(io.StringIO(), is_unicode=True)
             barrier = threading.Barrier(8)
             seen, errors = [], []

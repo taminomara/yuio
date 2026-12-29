@@ -1,0 +1,3 @@
+pkg/m.py:8: not-final: pkg.m.TOTAL
+pkg/m.py:9: not-final: pkg.m.SEP
+pkg/m.py:23: private-field: pkg.m.Point._y

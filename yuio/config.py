@@ -1099,6 +1099,7 @@ def positional(
     )
 
 
+@_tx.open
 @_t.dataclass_transform(
     eq_default=False,
     order_default=False,
@@ -1151,9 +1152,9 @@ class Config:
     """
 
     @classmethod
-    def __get_fields(cls) -> dict[str, _Field]:
-        if cls.__fields is not None:
-            return cls.__fields
+    def _yuio_internal__get_fields(cls) -> dict[str, _Field]:
+        if cls._yuio_internal__fields is not None:
+            return cls._yuio_internal__fields
 
         docs = getattr(cls, "__yuio_pre_parsed_docs__", None)
         if docs is None:
@@ -1170,8 +1171,8 @@ class Config:
         fields = {}
 
         for base in reversed(cls.__mro__):
-            if base is not cls and hasattr(base, "_Config__get_fields"):
-                fields.update(getattr(base, "_Config__get_fields")())  # noqa: B009
+            if base is not cls and issubclass(base, Config):
+                fields.update(base._yuio_internal__get_fields())
 
         try:
             types = _t.get_type_hints(cls, include_extras=True)
@@ -1186,7 +1187,7 @@ class Config:
 
         cut_help = getattr(cls, "__yuio_short_help__", False)
 
-        for name, field in cls.__gathered_fields.items():
+        for name, field in cls._yuio_internal__gathered_fields.items():
             if not isinstance(field, _FieldSettings):
                 field = _FieldSettings(default=field)
 
@@ -1195,7 +1196,7 @@ class Config:
                 name,
                 types[name],
                 docs.get(name),
-                cls.__allow_positionals,
+                cls._yuio_internal__allow_positionals,
                 cut_help,
             )
 
@@ -1208,23 +1209,30 @@ class Config:
                     f"share config key {field.config_key!r}"
                 )
 
-        cls.__fields = fields
+        cls._yuio_internal__fields = fields
 
         return fields
 
-    def __init_subclass__(cls, _allow_positionals=None, **kwargs):
+    def __init_subclass__(
+        cls, _allow_positionals: bool | None = None, **kwargs: _t.Any
+    ):
         super().__init_subclass__(**kwargs)
 
         if _allow_positionals is not None:
-            cls.__allow_positionals: bool = _allow_positionals
-        cls.__fields: dict[str, _Field] | None = None
+            cls._yuio_internal__allow_positionals: bool = _allow_positionals
+        cls._yuio_internal__fields: dict[str, _Field] | None = None
 
-        cls.__gathered_fields: dict[str, _FieldSettings | _t.Any] = {}
+        cls._yuio_internal__gathered_fields: dict[str, _FieldSettings | _t.Any] = {}
         for name in cls.__annotations__:
             if not name.startswith("_"):
-                cls.__gathered_fields[name] = cls.__dict__.get(name, yuio.MISSING)
+                cls._yuio_internal__gathered_fields[name] = cls.__dict__.get(
+                    name, yuio.MISSING
+                )
         for name, value in cls.__dict__.items():
-            if isinstance(value, _FieldSettings) and name not in cls.__gathered_fields:
+            if (
+                isinstance(value, _FieldSettings)
+                and name not in cls._yuio_internal__gathered_fields
+            ):
                 qualname = f"{cls.__qualname__}.{name}"
                 if name.startswith("_"):
                     raise TypeError(f"error in {qualname}: fields can't be private")
@@ -1232,13 +1240,13 @@ class Config:
                     raise TypeError(
                         f"error in {qualname}: field without annotations is not allowed"
                     )
-        for name, value in cls.__gathered_fields.items():
+        for name, value in cls._yuio_internal__gathered_fields.items():
             if isinstance(value, _FieldSettings):
                 value = value.default
             setattr(cls, name, value)
 
-    def __init__(self, *args: _t.Self | dict[str, _t.Any], **kwargs):
-        for name, field in self.__get_fields().items():
+    def __init__(self, *args: _t.Self | dict[str, _t.Any], **kwargs: _t.Any):
+        for name, field in self._yuio_internal__get_fields().items():
             if field.is_subconfig:
                 setattr(self, name, field.ty())
 
@@ -1273,12 +1281,12 @@ class Config:
         elif isinstance(other, dict):
             ns = other
             for name in ns:
-                if name not in self.__get_fields():
+                if name not in self._yuio_internal__get_fields():
                     raise TypeError(f"unknown field: {name}")
         else:
             raise TypeError("expected a dict or a config class")
 
-        for name, field in self.__get_fields().items():
+        for name, field in self._yuio_internal__get_fields().items():
             if name in ns:
                 if field.is_subconfig:
                     getattr(self, name).update(ns[name])
@@ -1303,13 +1311,13 @@ class Config:
 
         """
 
-        return cls.__load_from_env(prefix)
+        return cls._yuio_internal__load_from_env(prefix)
 
     @classmethod
-    def __load_from_env(cls, prefix: str = "") -> _t.Self:
+    def _yuio_internal__load_from_env(cls, prefix: str = "") -> _t.Self:
         fields = {}
 
-        for name, field in cls.__get_fields().items():
+        for name, field in cls._yuio_internal__get_fields().items():
             if field.env is yuio.DISABLED:
                 continue
 
@@ -1334,24 +1342,20 @@ class Config:
         return cls(**fields)
 
     @classmethod
-    def _build_options(cls):
-        return cls.__build_options("", "", None, True, False)
-
-    @classmethod
-    def __build_options(
+    def _yuio_internal__build_options(
         cls,
-        prefix: str,
-        dest_prefix: str,
-        help_group: yuio.cli.HelpGroup | None,
-        usage: yuio.Collapse | bool,
-        show_if_inherited: bool,
+        prefix: str = "",
+        dest_prefix: str = "",
+        help_group: yuio.cli.HelpGroup | None = None,
+        usage: yuio.Collapse | bool = True,
+        show_if_inherited: bool = False,
     ) -> list[yuio.cli.Option[_t.Any]]:
         options: list[yuio.cli.Option[_t.Any]] = []
 
         if prefix:
             prefix += "-"
 
-        for name, field in cls.__get_fields().items():
+        for name, field in cls._yuio_internal__get_fields().items():
             if field.flags is yuio.DISABLED:
                 continue
 
@@ -1397,7 +1401,7 @@ class Config:
                 else:
                     subgroup = field.help_group
                 options.extend(
-                    field.ty.__build_options(
+                    field.ty._yuio_internal__build_options(
                         flags[0],
                         dest + ".",
                         subgroup,
@@ -1433,7 +1437,7 @@ class Config:
 
         return options
 
-    def __getattribute(self, item):
+    def _yuio_internal__getattribute(self, item):
         value = super().__getattribute__(item)
         if value is yuio.MISSING:
             raise AttributeError(f"{item} is not configured")
@@ -1441,23 +1445,24 @@ class Config:
             return value
 
     # A dirty hack to hide `__getattribute__` from type checkers.
-    locals()["__getattribute__"] = __getattribute
+    locals()["__getattribute__"] = _yuio_internal__getattribute
 
-    def __repr__(self):
+    @_t.override
+    def __repr__(self) -> str:
         field_reprs = ", ".join(
             f"{name}={getattr(self, name, yuio.MISSING)!r}"
-            for name in self.__get_fields()
+            for name in self._yuio_internal__get_fields()
         )
         return f"{self.__class__.__name__}({field_reprs})"
 
-    def __rich_repr__(self):
-        for name in self.__get_fields():
+    def __rich_repr__(self) -> yuio.string.RichReprResult:
+        for name in self._yuio_internal__get_fields():
             yield name, getattr(self, name, yuio.MISSING)
 
-    def __copy__(self):
+    def __copy__(self) -> _t.Self:
         return type(self)(self)
 
-    def __deepcopy__(self, memo: dict[int, _t.Any] | None = None):
+    def __deepcopy__(self, memo: dict[int, _t.Any] | None = None) -> _t.Self:
         return type(self)(copy.deepcopy(self.__dict__, memo))
 
     def __ior__(self, value: _t.Self, /) -> _t.Self:
@@ -1526,7 +1531,7 @@ class Config:
 
         """
 
-        return cls.__load_from_file(
+        return cls._yuio_internal__load_from_file(
             path, json.loads, ignore_unknown_fields, ignore_missing_file
         )
 
@@ -1567,7 +1572,7 @@ class Config:
         except ImportError:
             raise ImportError("PyYaml is not available")
 
-        return cls.__load_from_file(
+        return cls._yuio_internal__load_from_file(
             path, yaml.safe_load, ignore_unknown_fields, ignore_missing_file
         )
 
@@ -1613,12 +1618,12 @@ class Config:
             else:
                 raise ImportError("toml is not available")
 
-        return cls.__load_from_file(
+        return cls._yuio_internal__load_from_file(
             path, toml.loads, ignore_unknown_fields, ignore_missing_file
         )
 
     @classmethod
-    def __load_from_file(
+    def _yuio_internal__load_from_file(
         cls,
         path: str | pathlib.Path,
         file_parser: _t.Callable[[str], _t.Any],
@@ -1678,7 +1683,7 @@ class Config:
         """
 
         try:
-            return cls.__load_from_parsed_file(
+            return cls._yuio_internal__load_from_parsed_file(
                 yuio.parse.ConfigParsingContext(parsed), ignore_unknown_fields, ""
             )
         except yuio.parse.ParsingError as e:
@@ -1692,7 +1697,7 @@ class Config:
                 ) from None
 
     @classmethod
-    def __load_from_parsed_file(
+    def _yuio_internal__load_from_parsed_file(
         cls,
         ctx: yuio.parse.ConfigParsingContext,
         ignore_unknown_fields: bool = False,
@@ -1706,18 +1711,20 @@ class Config:
         fields = {}
 
         if not ignore_unknown_fields:
-            known_keys = {field.config_key for field in cls.__get_fields().values()}
+            known_keys = {
+                field.config_key for field in cls._yuio_internal__get_fields().values()
+            }
             for key in value:
                 if key not in known_keys and key != "$schema":
                     raise yuio.parse.ParsingError(
                         "Unknown field `%s`", f"{field_prefix}{key}", ctx=ctx
                     )
 
-        for name, field in cls.__get_fields().items():
+        for name, field in cls._yuio_internal__get_fields().items():
             key = field.config_key
             if key in value:
                 if field.is_subconfig:
-                    fields[name] = field.ty.__load_from_parsed_file(  # ty: ignore[missing-attribute]
+                    fields[name] = field.ty._yuio_internal__load_from_parsed_file(  # ty: ignore[missing-attribute]
                         ctx.descend(value[key], key),
                         ignore_unknown_fields,
                         field_prefix=key + ".",
@@ -1748,7 +1755,9 @@ class Config:
 
         """
 
-        return ctx.add_type(cls, _tx.type_repr(cls), lambda: cls.__to_json_schema(ctx))
+        return ctx.add_type(
+            cls, _tx.type_repr(cls), lambda: cls._yuio_internal__to_json_schema(ctx)
+        )
 
     def to_json_value(
         self, *, include_defaults: bool = True
@@ -1767,7 +1776,7 @@ class Config:
         """
 
         data = {}
-        for name, field in self.__get_fields().items():
+        for name, field in self._yuio_internal__get_fields().items():
             if not include_defaults and name not in self.__dict__:
                 continue
             if field.is_subconfig:
@@ -1829,7 +1838,7 @@ class Config:
         """
 
         try:
-            for name, field in self.__get_fields().items():
+            for name, field in self._yuio_internal__get_fields().items():
                 if field.is_subconfig:
                     try:
                         sub = getattr(self, name)
@@ -1894,7 +1903,7 @@ class Config:
         """
 
     @classmethod
-    def __to_json_schema(
+    def _yuio_internal__to_json_schema(
         cls, ctx: yuio.json_schema.JsonSchemaContext
     ) -> yuio.json_schema.JsonSchemaType:
         properties: dict[str, yuio.json_schema.JsonSchemaType] = {}
@@ -1902,7 +1911,7 @@ class Config:
 
         properties["$schema"] = yuio.json_schema.String()
 
-        for field in cls.__get_fields().values():
+        for field in cls._yuio_internal__get_fields().values():
             key = field.config_key
             if field.is_subconfig:
                 properties[key] = field.ty.to_json_schema(ctx)  # ty: ignore[missing-attribute]
@@ -1940,6 +1949,7 @@ def _format_include_chain(chain: list[pathlib.Path]) -> yuio.string.Format:
     )
 
 
+@_tx.open
 class IncludableConfig(Config):
     """
     A :class:`Config` with support for transitively including other config files.
@@ -2121,10 +2131,10 @@ class IncludableConfig(Config):
 
         """
 
-        return cls.__resolve_includes(pathlib.Path(path), [])
+        return cls._yuio_internal__resolve_includes(pathlib.Path(path), [])
 
     @classmethod
-    def __resolve_includes(
+    def _yuio_internal__resolve_includes(
         cls,
         path: pathlib.Path,
         chain: list[pathlib.Path],
@@ -2156,12 +2166,14 @@ class IncludableConfig(Config):
         child_chain = chain + [resolved]
         result = cls()
         for next_path in cfg._include_paths(resolved):
-            result.update(cls.__resolve_includes(next_path, child_chain))
+            result.update(cls._yuio_internal__resolve_includes(next_path, child_chain))
         result.update(cfg)
 
         return result
 
 
+@_t.final
+@_tx.internal_init
 @dataclass(eq=False, kw_only=True)
 class OptionSettings:
     """
@@ -2628,6 +2640,7 @@ def store_false_option() -> OptionCtor[bool]:
     return ctor
 
 
+@_t.final
 class ConfigParser(
     yuio.parse.WrappingParser[Cfg, type[Cfg]],
     yuio.parse.ValueParser[Cfg],
@@ -2658,6 +2671,7 @@ class ConfigParser(
     ):
         super().__init__(inner, inner)
 
+    @_t.override
     def parse_with_ctx(self, ctx: yuio.parse.StrParsingContext, /) -> Cfg:
         ctx = ctx.strip_if_non_space()
         try:
@@ -2682,6 +2696,7 @@ class ConfigParser(
                 fallback_msg="Error in parsed json value",
             ) from None
 
+    @_t.override
     def parse_config_with_ctx(self, ctx: yuio.parse.ConfigParsingContext, /) -> Cfg:
         if not isinstance(ctx.value, dict):
             raise yuio.parse.ParsingError.type_mismatch(ctx.value, dict, ctx=ctx)
@@ -2690,18 +2705,21 @@ class ConfigParser(
                 raise yuio.parse.ParsingError.type_mismatch(
                     key, str, ctx=ctx.descend(value, key)
                 )
-        return self._inner._Config__load_from_parsed_file(ctx)  # pyright: ignore[reportAttributeAccessIssue]  # ty: ignore[missing-attribute]
+        return self._inner._yuio_internal__load_from_parsed_file(ctx)
 
+    @_t.override
     def to_json_schema(
         self, ctx: yuio.json_schema.JsonSchemaContext, /
     ) -> yuio.json_schema.JsonSchemaType:
         return self._inner.to_json_schema(ctx)
 
+    @_t.override
     def to_json_value(self, value: object, /) -> yuio.json_schema.JsonValue:
         if not self.check_type(value):
             raise self._type_error(value)
         return value.to_json_value()
 
+    @_t.override
     def post_validate_with_ctx(
         self, ctx: yuio.parse.ConfigParsingContext, value: object, /
     ) -> None:
@@ -2709,7 +2727,8 @@ class ConfigParser(
             raise self._type_error(value)
         value.post_validate(ctx=ctx)
 
-    def __repr__(self):
+    @_t.override
+    def __repr__(self) -> str:
         if self._inner_raw is not None:
             return f"{self.__class__.__name__}({self._inner_raw.__name__!r})"
         else:

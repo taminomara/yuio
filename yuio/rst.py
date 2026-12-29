@@ -224,7 +224,9 @@ class _LinkResolver:
         self._auto_character_footnotes: _t.Sequence[str] = auto_character_footnotes
         self._current_auto_character_footnote = 0
 
-    def find_link(self, title: str, target: str | None, is_anonymous: bool):
+    def find_link(
+        self, title: str, target: str | None, is_anonymous: bool
+    ) -> _Hyperlink | None:
         if target:
             # Process explicit target.
             target, is_redirect = _normalize_hyperlink_target(target)
@@ -312,6 +314,7 @@ class RstParser(yuio.doc.DocParser):
 
     """
 
+    @_t.override
     def parse(self, s: str, /) -> yuio.doc.Document:
         self._lines = s.expandtabs(tabsize=4).splitlines(keepends=False)
         self._headings: dict[tuple[str, bool], int] = {}
@@ -335,6 +338,7 @@ class RstParser(yuio.doc.DocParser):
         self._process_inline_text(root, link_resolver)
         return root
 
+    @_t.override
     def parse_paragraph(self, s: str, /) -> list[str | yuio.doc.TextRegion]:
         return _InlineParser(s, _LinkResolver({}, [], [], [])).run()
 
@@ -1159,7 +1163,7 @@ class _Token:
     _data: dict[str, _t.Any] | None = dataclasses.field(init=False, default=None)
 
     @property
-    def data(self):
+    def data(self) -> dict[str, _t.Any]:
         if self._data is None:
             self._data = {}
         return self._data

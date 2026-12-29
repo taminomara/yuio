@@ -9888,6 +9888,15 @@ class TestMessageChannel:
 
         assert captured_widths == [5]
 
+    def test_default_width_hook_applies_unless_a_width_is_given(self):
+        class NarrowChannel(yuio.io.MessageChannel):
+            def _default_width(self):
+                return 5
+
+        term = yuio.io.stderr.term
+        assert NarrowChannel(term).make_repr_context().width == 5
+        assert NarrowChannel(term, width=10).make_repr_context().width == 10
+
     def test_channel_theme_is_used_by_its_repr_context(self):
         theme = yuio.theme.Theme()
 
@@ -10999,7 +11008,7 @@ class TestLogTask:
                 t.channel.info("step 1")
                 t.channel.info("step 2")
                 # Inspect the widget directly -- the pane has two entries.
-                assert len(t._widget._log_lines) == 2
+                assert len(t._yuio_internal__widget._log_lines) == 2
 
     def test_warning_uses_warning_tag(self, io_mocker: IOMocker):
         """channel.warning() opens the warning tag's scope; line is rendered."""
@@ -11007,17 +11016,19 @@ class TestLogTask:
             with yuio.io.LogTask("Working") as t:
                 t.channel.warning("uh oh")
                 # Get the rendered text - check that we have one line.
-                assert len(t._widget._log_lines) == 1
+                assert len(t._yuio_internal__widget._log_lines) == 1
                 # The line should contain the message text.
-                rendered = str(t._widget._log_lines[-1])
+                rendered = str(t._yuio_internal__widget._log_lines[-1])
                 assert "uh oh" in rendered
 
     def test_default_max_lines_matches_widget(self, io_mocker: IOMocker):
         """A LogTask without an explicit max_lines keeps the widget default (5)."""
         t = yuio.io.LogTask("Working", persistent=True)
         for i in range(7):
-            t._widget.append_log_line(yuio.string.ColorizedString(f"l{i}"))
-        assert len(t._widget._log_lines) == 5
+            t._yuio_internal__widget.append_log_line(
+                yuio.string.ColorizedString(f"l{i}")
+            )
+        assert len(t._yuio_internal__widget._log_lines) == 5
 
     def test_ring_buffer_limits(self, io_mocker: IOMocker):
         """LogTask's ring buffer respects max_lines."""
@@ -11026,7 +11037,7 @@ class TestLogTask:
                 t.channel.info("a")
                 t.channel.info("b")
                 t.channel.info("c")
-                assert len(t._widget._log_lines) == 2
+                assert len(t._yuio_internal__widget._log_lines) == 2
 
     def test_multiline_message_split(self, io_mocker: IOMocker):
         """A multi-line message splits into multiple entries."""
@@ -11037,7 +11048,7 @@ class TestLogTask:
                 # The wrap pipeline may also wrap long lines, but for short
                 # 3-line input we expect exactly 3 (or potentially more if
                 # the wrap pipeline added something).
-                assert len(t._widget._log_lines) >= 3
+                assert len(t._yuio_internal__widget._log_lines) >= 3
 
     def test_status_setter_no_arg_error(self, io_mocker: IOMocker):
         """task.error() with no args sets status to ERROR (Task-method behavior)."""
@@ -11045,19 +11056,19 @@ class TestLogTask:
             # Keep the widget around after error() so we can inspect status.
             t = yuio.io.LogTask("Working", persistent=True)
             t.error()
-            assert t._widget.status == yuio.widget.Task.Status.ERROR
+            assert t._yuio_internal__widget.status == yuio.widget.Task.Status.ERROR
 
     def test_message_error_with_arg(self, io_mocker: IOMocker):
         """task.channel.error(msg) logs the message (MessageChannel-method behavior)."""
         with io_mocker.mock():
             with yuio.io.LogTask("Working") as t:
-                initial_status = t._widget.status
+                initial_status = t._yuio_internal__widget.status
                 t.channel.error("oops")
                 # After channel.error("oops"), status should NOT be ERROR.
-                assert t._widget.status == initial_status
+                assert t._yuio_internal__widget.status == initial_status
                 # Message should be in the pane.
-                assert len(t._widget._log_lines) == 1
-                assert "oops" in str(t._widget._log_lines[-1])
+                assert len(t._yuio_internal__widget._log_lines) == 1
+                assert "oops" in str(t._yuio_internal__widget._log_lines[-1])
 
     def test_plain_mode_falls_back_to_super_print(
         self, monkeypatch: pytest.MonkeyPatch, ostream: io.StringIO
@@ -11079,7 +11090,7 @@ class TestLogTask:
         t.channel.info("hello-from-plain-mode")
 
         # Not routed into the pane, but emitted through the regular pipeline.
-        assert len(t._widget._log_lines) == 0
+        assert len(t._yuio_internal__widget._log_lines) == 0
         assert "hello-from-plain-mode" in ostream.getvalue()
 
     def test_plain_mode_delegates_without_holding_the_output_lock(
@@ -11417,7 +11428,7 @@ class TestIterTime:
         progress_seen: list[float | None] = []
         with yuio.io.Task("task") as task:
             for _ in task.iter_time(0.3, interval=0.1):
-                progress_seen.append(task._widget._progress)
+                progress_seen.append(task._yuio_internal__widget._progress)
 
         # Three ticks at 0.1, 0.2, 0.3 against total 0.3 -> 1/3, 2/3, 1.0.
         assert progress_seen == pytest.approx([1 / 3, 2 / 3, 1.0])
@@ -11497,7 +11508,7 @@ class TestIterTime:
         # Only one sleep should have been issued (the first tick).
         assert clock.sleeps == [0.1]
         # Task should have exited cleanly with DONE status.
-        assert task._widget.status == yuio.widget.Task.Status.DONE
+        assert task._yuio_internal__widget.status == yuio.widget.Task.Status.DONE
 
     def test_duration_zero(self, monkeypatch: pytest.MonkeyPatch):
         clock = _install_fake_clock(monkeypatch)
@@ -11616,7 +11627,7 @@ class TestAsyncIterTime:
 
         task = self._run(main())
         assert clock.sleeps == [0.1]
-        assert task._widget.status == yuio.widget.Task.Status.DONE
+        assert task._yuio_internal__widget.status == yuio.widget.Task.Status.DONE
 
     def test_accepts_timedelta(self, monkeypatch: pytest.MonkeyPatch):
         _install_fake_async_clock(monkeypatch)

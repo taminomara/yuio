@@ -1,0 +1,1825 @@
+#! /usr/bin/env python
+
+"""
+Check who may use each symbol of a package, and write type stubs that show
+only what its users may use.
+
+"""
+
+from __future__ import annotations
+
+import abc
+import argparse
+import ast
+import builtins
+import dataclasses
+import enum
+import functools
+import io
+import itertools
+import pathlib
+import re
+import sys
+import textwrap
+import tokenize
+from collections.abc import Iterable, Iterator
+
+from typing import NamedTuple
+
+################################################################################
+# Names
+
+
+@dataclasses.dataclass(frozen=True, order=True)
+class DottedName:
+    """`a.b.c`, either as code has it or as a full name that starts at a package."""
+
+    parts: tuple[str, ...]
+
+    @classmethod
+    def parse(cls, text: str) -> DottedName:
+        return cls(tuple(text.split(".")))
+
+    @classmethod
+    def from_node(cls, node: ast.AST | None) -> DottedName | None:
+        """`None` if the expression is anything else than `a.b.c`."""
+
+        if isinstance(node, ast.Name):
+            return cls((node.id,))
+        if isinstance(node, ast.Attribute) and (owner := cls.from_node(node.value)):
+            return owner / node.attr
+        return None
+
+    def __str__(self) -> str:
+        return ".".join(self.parts)
+
+    def __truediv__(self, part: str) -> DottedName:
+        return DottedName((*self.parts, part))
+
+    @property
+    def first(self) -> str:
+        return self.parts[0]
+
+    @property
+    def last(self) -> str:
+        return self.parts[-1]
+
+    @property
+    def parent(self) -> DottedName:
+        return DottedName(self.parts[:-1])
+
+    def is_inside(self, other: DottedName) -> bool:
+        return self != other and self.parts[: len(other.parts)] == other.parts
+
+    def prefixes(self) -> list[DottedName]:
+        """`a`, `a.b` and `a.b.c`."""
+
+        return [DottedName(self.parts[: i + 1]) for i in range(len(self.parts))]
+
+
+def full_names(*texts: str) -> frozenset[DottedName]:
+    return frozenset(map(DottedName.parse, texts))
+
+
+def is_dunder(identifier: str) -> bool:
+    return identifier.startswith("__") and identifier.endswith("__")
+
+
+def is_private(identifier: str) -> bool:
+    return identifier.startswith("_") and not is_dunder(identifier)
+
+
+def is_internal(identifier: str) -> bool:
+    return identifier.startswith("_yuio_internal__")
+
+
+################################################################################
+# Names with a special meaning
+
+BUILTINS = DottedName.parse("builtins")
+STATICMETHOD = BUILTINS / "staticmethod"
+ABSTRACT_METHOD = DottedName.parse("abc.abstractmethod")
+DATACLASS = DottedName.parse("dataclasses.dataclass")
+EXCEPTIONS = {
+    BUILTINS / name
+    for name, value in vars(builtins).items()
+    if isinstance(value, type) and issubclass(value, BaseException)
+}
+
+# Names from `typing` are looked up here too.
+TYPING = DottedName.parse("typing_extensions")
+ANNOTATED = TYPING / "Annotated"
+CLASS_VAR = TYPING / "ClassVar"
+DATACLASS_TRANSFORM = TYPING / "dataclass_transform"
+FINAL = TYPING / "Final"
+FINAL_DECORATOR = TYPING / "final"
+LITERAL = TYPING / "Literal"
+OVERLOAD = TYPING / "overload"
+PROTOCOL = TYPING / "Protocol"
+TYPE_ALIAS = TYPING / "TypeAlias"
+TYPED_DICT = TYPING / "TypedDict"
+
+YUIO_TYPING = DottedName.parse("yuio._typing_ext")
+OPEN = YUIO_TYPING / "open"
+SEALED = YUIO_TYPING / "sealed"
+INTERNAL_INIT = YUIO_TYPING / "internal_init"
+SUBCLASSING_MARKERS = (FINAL_DECORATOR, SEALED, OPEN)
+
+QUALIFIERS = {CLASS_VAR, FINAL}
+TYPE_FACTORIES = full_names(
+    "typing_extensions.NewType",
+    "typing_extensions.ParamSpec",
+    "typing_extensions.TypeAliasType",
+    "typing_extensions.TypeVar",
+    "typing_extensions.TypeVarTuple",
+)
+FIELD_FUNCTIONS = full_names(
+    "dataclasses.field",
+    "yuio.app.field",
+    "yuio.app.inline",
+    "yuio.app.positional",
+    "yuio.config.field",
+    "yuio.config.inline",
+    "yuio.config.positional",
+)
+PROPERTIES = full_names("builtins.property", "functools.cached_property")
+KEPT_DECORATORS = full_names(
+    "abc.abstractmethod",
+    "builtins.classmethod",
+    "builtins.property",
+    "builtins.staticmethod",
+    "contextlib.contextmanager",
+    "dataclasses.dataclass",
+    "functools.cached_property",
+    "functools.total_ordering",
+    "typing_extensions.dataclass_transform",
+    "typing_extensions.deprecated",
+    "typing_extensions.final",
+    "typing_extensions.overload",
+    "typing_extensions.override",
+    "typing_extensions.runtime_checkable",
+    "yuio.app.app",
+)
+REMOVED_DECORATORS = {OPEN, SEALED, INTERNAL_INIT} | full_names(
+    "yuio.parse.register_type_hint_conversion_for",
+    "yuio.string.repr_from_rich",
+    "yuio.widget.bind",
+    "yuio.widget.help",
+)
+# Methods that decorate: `x.setter`, where `x` is from the same scope.
+DECORATOR_METHODS = {"deleter", "getter", "setter", "subcommand"}
+
+
+################################################################################
+# Syntax
+
+FunctionNode = ast.FunctionDef | ast.AsyncFunctionDef
+AssignmentNode = ast.Assign | ast.AnnAssign | ast.AugAssign
+
+
+class DocumentedStatement(NamedTuple):
+    """A statement and the string right after it."""
+
+    node: ast.stmt
+    doc: ast.Expr | None
+
+
+def string_at(body: list[ast.stmt], index: int) -> ast.Expr | None:
+    node = body[index] if index < len(body) else None
+    if (
+        isinstance(node, ast.Expr)
+        and isinstance(node.value, ast.Constant)
+        and isinstance(node.value.value, str)
+    ):
+        return node
+    return None
+
+
+def is_type_checking(test: ast.expr) -> bool:
+    if isinstance(test, ast.BoolOp) and isinstance(test.op, ast.Or):
+        return any(map(is_type_checking, test.values))
+    name = DottedName.from_node(test)
+    return name is not None and name.last == "TYPE_CHECKING"
+
+
+def is_not_type_checking(test: ast.expr) -> bool:
+    return (
+        isinstance(test, ast.UnaryOp)
+        and isinstance(test.op, ast.Not)
+        and is_type_checking(test.operand)
+    )
+
+
+def visible_statements(body: list[ast.stmt]) -> Iterator[DocumentedStatement]:
+    """
+    What a type checker reads in a module or a class.
+
+    The body of a `try` comes before the whole `try`. Other statements that contain
+    statements come as they are.
+
+    """
+
+    for i, node in enumerate(body):
+        if isinstance(node, ast.If) and is_type_checking(node.test):
+            yield from visible_statements(node.body)
+        elif isinstance(node, ast.If) and is_not_type_checking(node.test):
+            yield from visible_statements(node.orelse)
+        else:
+            if isinstance(node, ast.Try):
+                yield from visible_statements(node.body)
+            yield DocumentedStatement(node, string_at(body, i + 1))
+
+
+def function_statements(node: ast.AST) -> Iterator[DocumentedStatement]:
+    """Everything in a function, except for classes defined there."""
+
+    for _, value in ast.iter_fields(node):
+        if isinstance(value, list):
+            body = [x for x in value if isinstance(x, ast.stmt)]
+            for i, statement in enumerate(body):
+                yield DocumentedStatement(statement, string_at(body, i + 1))
+    for child in ast.iter_child_nodes(node):
+        if not isinstance(child, (ast.ClassDef, ast.expr)):
+            yield from function_statements(child)
+
+
+def assignment_targets(node: ast.stmt) -> Iterator[ast.expr]:
+    """What a statement assigns to, with tuples taken apart."""
+
+    pending: list[ast.expr | None] = []
+    if isinstance(node, (ast.AnnAssign, ast.AugAssign, ast.For, ast.AsyncFor)):
+        pending = [node.target]
+    elif isinstance(node, ast.Assign):
+        pending = [*node.targets]
+    elif isinstance(node, (ast.With, ast.AsyncWith)):
+        pending = [item.optional_vars for item in node.items]
+    while pending:
+        target = pending.pop(0)
+        if isinstance(target, (ast.Tuple, ast.List)):
+            pending[:0] = target.elts
+        elif isinstance(target, ast.Starred):
+            pending.insert(0, target.value)
+        elif target:
+            yield target
+
+
+def nested_identifiers(node: ast.AST) -> Iterator[str]:
+    """What a condition, a loop and so on define."""
+
+    for child in ast.iter_child_nodes(node):
+        if isinstance(node, ast.Try) and child in node.body:
+            # `visible_statements` gives these on their own.
+            continue
+        if isinstance(child, FunctionNode | ast.ClassDef):
+            yield child.name
+        elif isinstance(child, ast.alias):
+            yield DottedName.parse(child.asname or child.name).first
+        elif isinstance(child, ast.Name) and isinstance(child.ctx, ast.Store):
+            yield child.id
+        else:
+            yield from nested_identifiers(child)
+
+
+def is_constant(node: ast.expr, value: object) -> bool:
+    return isinstance(node, ast.Constant) and node.value is value
+
+
+def returns_value(function: ast.AST) -> bool:
+    for node in ast.iter_child_nodes(function):
+        if isinstance(node, FunctionNode | ast.ClassDef | ast.Lambda):
+            continue
+        if isinstance(node, (ast.Yield, ast.YieldFrom)):
+            return True
+        value = node.value if isinstance(node, ast.Return) else None
+        if value and not is_constant(value, None):
+            return True
+        if returns_value(node):
+            return True
+    return False
+
+
+def is_simple_value(node: ast.expr) -> bool:
+    """Whether a value is a literal, or a name without private parts."""
+
+    if name := DottedName.from_node(node):
+        return not any(map(is_private, name.parts))
+    try:
+        ast.literal_eval(node)
+    except ValueError:
+        return False
+    return True
+
+
+################################################################################
+# Source code
+
+
+class Edit(NamedTuple):
+    """Text that replaces a part of a file."""
+
+    start: int
+    end: int
+    text: str
+
+
+class SourceFile:
+    """A file, and where syntax nodes are in its text."""
+
+    CHECKER_COMMENT = re.compile(r"#\s*(type|pyright|ty|pyrefly):")
+
+    def __init__(self, path: pathlib.Path):
+        self.path = path
+        self.text = path.read_text(encoding="utf-8-sig")
+        self.lines = self.text.split("\n")
+        self.line_starts = [0, *itertools.accumulate(len(x) + 1 for x in self.lines)]
+        self.tree = ast.parse(self.text)
+
+    def start(self, node: ast.expr | ast.stmt) -> int:
+        return self._position(node.lineno, node.col_offset)
+
+    def end(self, node: ast.expr | ast.stmt) -> int:
+        assert node.end_lineno is not None
+        assert node.end_col_offset is not None
+        return self._position(node.end_lineno, node.end_col_offset)
+
+    def _position(self, line: int, column: int) -> int:
+        # Columns are in bytes.
+        prefix = self.lines[line - 1].encode()[:column].decode()
+        return self.line_starts[line - 1] + len(prefix)
+
+    def find_operator(self, operator: str, node: ast.stmt) -> int:
+        """Position of the first such operator that isn't in brackets."""
+
+        start = self.start(node)
+        code = io.StringIO(self.text[start : self.end(node)])
+        depth = 0
+        for token in tokenize.generate_tokens(code.readline):
+            if token.type != tokenize.OP:
+                continue
+            if token.string == operator and not depth:
+                line, column = token.start
+                if line > 1:
+                    start = self.line_starts[node.lineno + line - 2]
+                return start + column
+            depth += (token.string in "([{") - (token.string in ")]}")
+        raise ValueError(f"no {operator} in {self.path}:{node.lineno}")
+
+    def code(
+        self,
+        node: ast.expr | ast.stmt,
+        *,
+        end: int | None = None,
+        edits: Iterable[Edit] = (),
+    ) -> str:
+        """Text of a node at the left margin."""
+
+        position = self.start(node)
+        parts: list[str] = []
+        for edit in sorted(edits):
+            parts += [self.text[position : edit.start], edit.text]
+            position = edit.end
+        parts.append(self.text[position : self.end(node) if end is None else end])
+        line = self.lines[node.lineno - 1]
+        margin = len(line) - len(line.lstrip(" "))
+        return re.sub(rf"\n {{0,{margin}}}", "\n", "".join(parts))
+
+    def checker_comment(self, position: int) -> str:
+        """Comment for a type checker on the rest of the line."""
+
+        rest = self.text[position:].partition("\n")[0]
+        comment = self.CHECKER_COMMENT.search(rest)
+        return f"  {rest[comment.start() :].strip()}" if comment else ""
+
+    def leading_comment(self) -> str:
+        lines = itertools.takewhile(lambda x: not x or x.startswith("#"), self.lines)
+        return "\n".join(lines).strip()
+
+
+################################################################################
+# Problems
+
+
+class Category(enum.Enum):
+    # Who may subclass and create a class.
+    CLASS_MARKER = "class-marker"
+    OPEN_BELOW_CLOSED = "open-below-closed"
+    INTERNAL_INIT_ON_OPEN = "internal-init-on-open"
+    INHERITED_INTERNAL_INIT = "inherited-internal-init"
+
+    # What public symbols lack.
+    MISSING_TYPE = "missing-type"
+    NOT_FINAL = "not-final"
+    UNDOCUMENTED_PROTECTED = "undocumented-protected"
+
+    # Names that can't be used or followed.
+    DOUBLE_UNDERSCORE = "double-underscore"
+    UNKNOWN_BASE = "unknown-base"
+    UNKNOWN_DECORATOR = "unknown-decorator"
+    UNKNOWN_NAME = "unknown-name"
+
+    # What would mean something else in a stub.
+    DUPLICATE_DEFINITION = "duplicate-definition"
+    NESTED_DEFINITION = "nested-definition"
+    EXTRA_FIELD = "extra-field"
+    PRIVATE_FIELD = "private-field"
+    HIDDEN_NAME = "hidden-name"
+    NOT_A_TYPE = "not-a-type"
+    SHADOWED_NAME = "shadowed-name"
+
+
+class Problem(NamedTuple):
+    path: pathlib.Path
+    line: int
+    category: Category
+    name: str
+    detail: str = ""
+
+    def __str__(self) -> str:
+        place = f"{self.path.as_posix()}:{self.line}"
+        detail = f": {self.detail}" if self.detail else ""
+        return f"{place}: {self.category.value}: {self.name}{detail}"
+
+
+################################################################################
+# Symbols
+#
+# A statement in a module or a class gives a `Binding` to an identifier. A binding leads
+# to a `Symbol`: an `Import` to a symbol from elsewhere, and a `Definition` is a symbol
+# itself. Modules and classes are symbols that contain bindings, so each is a `Scope`.
+# A `Member` is all that a class defines under one name.
+
+
+class Symbol:
+    """
+    Something that a name refers to.
+
+    A symbol that is neither a module nor a definition is only known by its name:
+    it's from another package, or an attribute of a function or a variable.
+
+    """
+
+    def __init__(self, full_name: DottedName):
+        self.full_name = full_name
+
+    def find(self, identifier: str) -> Symbol | None:
+        """What the identifier refers to after `this.`, if that's known."""
+
+        return Symbol(self.full_name / identifier)
+
+    @property
+    def is_valid_type(self) -> bool:
+        """Whether annotations can use this. Other names of a function count too."""
+
+        return True
+
+
+class Binding(abc.ABC):
+    """
+    An identifier that a statement in a module or a class gives a meaning to.
+
+    :param owner:
+        the module or the class.
+
+    """
+
+    def __init__(self, owner: Scope, identifier: str, node: ast.stmt):
+        self.owner = owner
+        self.identifier = identifier
+        self.node = node
+
+    @property
+    @abc.abstractmethod
+    def symbol(self) -> Symbol | None:
+        """What the identifier refers to, if that's known."""
+
+    def is_above(self, line: int) -> bool:
+        return (self.node.end_lineno or self.node.lineno) < line
+
+
+class Import(Binding):
+    """One name in an import statement."""
+
+    node: ast.Import | ast.ImportFrom
+
+    def __init__(
+        self, owner: Scope, node: ast.Import | ast.ImportFrom, alias: ast.alias
+    ):
+        self.alias = alias
+        # What code can use after this: `a.b` for `import a.b`, although it binds `a`.
+        self.provides = DottedName.parse(alias.asname or alias.name)
+        super().__init__(owner, self.provides.first, node)
+        if isinstance(node, ast.ImportFrom):
+            self.target = owner.module.import_source(node) / alias.name
+        elif alias.asname:
+            self.target = DottedName.parse(alias.name)
+        else:
+            self.target = DottedName((self.identifier,))
+
+    @property
+    def symbol(self) -> Symbol | None:
+        return self.owner.module.package.find(self.target)
+
+
+class Definition(Binding, Symbol):
+    """Something that is defined in the package."""
+
+    def __init__(self, owner: Scope, identifier: str, node: ast.stmt):
+        Binding.__init__(self, owner, identifier, node)
+        Symbol.__init__(self, owner.full_name / identifier)
+
+    @property
+    def symbol(self) -> Symbol:
+        return self
+
+    @property
+    def lookup_scope(self) -> Scope:
+        """Where names in the definition are looked up."""
+
+        return self.owner
+
+    @property
+    def is_shown(self) -> bool:
+        """Whether the owner shows this. It can be hidden itself."""
+
+        return self.owner.shows(self.identifier)
+
+    @property
+    def outermost(self) -> Definition:
+        """The definition in a module that contains this one."""
+
+        owner = self.owner
+        return owner.outermost if isinstance(owner, Class) else self
+
+    @functools.cached_property
+    def decorators(self) -> list[DottedName | None]:
+        return [
+            self.lookup_scope.origin_full_name(node, above=node.lineno)
+            for node in getattr(self.node, "decorator_list", ())
+        ]
+
+    @property
+    def doc(self) -> ast.Expr | None:
+        return None
+
+    @property
+    def declares_type(self) -> bool:
+        """Whether this says what type a variable or an attribute has."""
+
+        return False
+
+    def problem(self, category: Category, detail: object = "") -> Problem:
+        path = self.owner.module.source.path
+        line = self.node.lineno
+        return Problem(path, line, category, str(self.full_name), str(detail))
+
+
+class NestedDefinition(Definition):
+    """Something defined inside of a condition, a loop and so on."""
+
+
+class Variable(Definition):
+    def __init__(
+        self, owner: Scope, identifier: str, node: ast.stmt, doc: ast.Expr | None
+    ):
+        super().__init__(owner, identifier, node)
+        self._doc = doc
+
+    @property
+    def doc(self) -> ast.Expr | None:
+        return self._doc
+
+    @property
+    def is_annotated(self) -> bool:
+        return isinstance(self.node, ast.AnnAssign)
+
+    @property
+    def is_enum_member(self) -> bool:
+        return isinstance(self.owner, Class) and self.owner.is_enum
+
+    @functools.cached_property
+    def annotation_full_name(self) -> DottedName | None:
+        """`Final` for an annotation `Final[int]`."""
+
+        return self.lookup_scope.origin_full_name(
+            getattr(self.node, "annotation", None)
+        )
+
+    @functools.cached_property
+    def is_alias(self) -> bool:
+        """
+        Whether this is another name for a type or a function.
+
+        Only `TypeAlias`, type variables and definitions of the package count.
+
+        """
+
+        node = self.node
+        if isinstance(node, ast.AnnAssign):
+            return self.annotation_full_name == TYPE_ALIAS
+        if not isinstance(node, ast.Assign):
+            return False
+        if isinstance(node.value, ast.Call):
+            return self.lookup_scope.origin_full_name(node.value) in TYPE_FACTORIES
+        name = DottedName.from_node(node.value)
+        target = self.lookup_scope.resolve(name, above=node.lineno) if name else None
+        if isinstance(target, Variable):
+            return target.is_alias
+        return isinstance(target, (Class, Function))
+
+    @property
+    def is_valid_type(self) -> bool:
+        return self.is_alias
+
+    @property
+    def declares_type(self) -> bool:
+        if isinstance(self.node, ast.AnnAssign):
+            has_brackets = isinstance(self.node.annotation, ast.Subscript)
+            return has_brackets or self.annotation_full_name not in QUALIFIERS
+        return self.is_alias
+
+
+class SelfAttribute(Variable):
+    """Attribute that a method assigns to `self` or `cls`."""
+
+    @property
+    def lookup_scope(self) -> Scope:
+        return self.owner.module
+
+    @property
+    def is_enum_member(self) -> bool:
+        return False
+
+    @functools.cached_property
+    def is_alias(self) -> bool:
+        # Stubs only show attributes that have annotations.
+        return False
+
+
+class Function(Definition):
+    node: ast.FunctionDef | ast.AsyncFunctionDef
+
+    def __init__(self, owner: Scope, node: ast.FunctionDef | ast.AsyncFunctionDef):
+        super().__init__(owner, node.name, node)
+
+    @property
+    def variants(self) -> list[Function]:
+        """Functions with the same name: overloads, accessors of a property."""
+
+        bindings = self.owner.bindings_of(self.identifier)
+        return [x for x in bindings if isinstance(x, Function)]
+
+    @functools.cached_property
+    def overloads(self) -> list[Function]:
+        return [x for x in self.variants if OVERLOAD in x.decorators]
+
+    @property
+    def is_implementation(self) -> bool:
+        """Whether the function has overloads and isn't one of them."""
+
+        return bool(self.overloads) and self not in self.overloads
+
+    @property
+    def doc(self) -> ast.Expr | None:
+        """The docstring. If there are overloads, the first one has it."""
+
+        if not self.overloads:
+            return string_at(self.node.body, 0)
+        if self is not self.overloads[0]:
+            return None
+        docs = (string_at(variant.node.body, 0) for variant in self.variants)
+        return next(filter(None, docs), None)
+
+    @property
+    def is_valid_type(self) -> bool:
+        return False
+
+    @property
+    def declares_type(self) -> bool:
+        return not PROPERTIES.isdisjoint(self.decorators)
+
+    @property
+    def is_static(self) -> bool:
+        return STATICMETHOD in self.decorators
+
+    @property
+    def returns_none(self) -> bool:
+        """Whether that's clear without a return type."""
+
+        if returns_value(self.node):
+            return False
+        # A function that ends with `raise` may never return.
+        ends_with_raise = isinstance(self.node.body[-1], ast.Raise)
+        return not ends_with_raise or ABSTRACT_METHOD in self.decorators
+
+    @property
+    def parameters(self) -> list[ast.arg]:
+        """Parameters that need a type, in the order they are written."""
+
+        args = self.node.args
+        parameters = [*args.posonlyargs, *args.args]
+        if isinstance(self.owner, Class) and not self.is_static:
+            del parameters[:1]
+        others = [args.vararg, *args.kwonlyargs, args.kwarg]
+        return [*parameters, *filter(None, others)]
+
+
+class Scope(abc.ABC, Symbol):
+    """A module or a class."""
+
+    # The module itself, or the one that contains the class.
+    module: Module
+    body: list[ast.stmt]
+
+    @functools.cached_property
+    def bindings(self) -> list[Binding]:
+        return list(self._read_bindings())
+
+    def _read_bindings(self) -> Iterator[Binding]:
+        for node, doc in visible_statements(self.body):
+            if isinstance(node, ast.Import | ast.ImportFrom):
+                yield from (Import(self, node, alias) for alias in node.names)
+            elif isinstance(node, ast.ClassDef):
+                yield Class(self, node)
+            elif isinstance(node, FunctionNode):
+                yield Function(self, node)
+            else:
+                variables = [
+                    Variable(self, target.id, node, doc)
+                    for target in assignment_targets(node)
+                    if isinstance(node, AssignmentNode) and isinstance(target, ast.Name)
+                ]
+                yield from variables or (
+                    NestedDefinition(self, identifier, node)
+                    for identifier in nested_identifiers(node)
+                )
+
+    @functools.cached_property
+    def bindings_by_identifier(self) -> dict[str, list[Binding]]:
+        result: dict[str, list[Binding]] = {}
+        for binding in self.bindings:
+            result.setdefault(binding.identifier, []).append(binding)
+        return result
+
+    def bindings_of(self, identifier: str) -> list[Binding]:
+        return self.bindings_by_identifier.get(identifier, [])
+
+    @functools.cached_property
+    def stub_definitions(self) -> list[Definition]:
+        """What a stub can have. Overloads replace their implementation."""
+
+        return [
+            binding
+            for binding in self.bindings
+            if isinstance(binding, Definition)
+            and not isinstance(binding, NestedDefinition)
+            and not (isinstance(binding, Function) and binding.is_implementation)
+        ]
+
+    @functools.cached_property
+    def classes(self) -> list[Class]:
+        """All classes, also those in other classes."""
+
+        classes = [x for x in self.bindings if isinstance(x, Class)]
+        return [cls for outer in classes for cls in (outer, *outer.classes)]
+
+    @abc.abstractmethod
+    def shows(self, identifier: str) -> bool:
+        """
+        Whether type checkers see a definition of this scope.
+
+        Only public modules get stubs. Checkers read the source of the others,
+        so these show everything.
+
+        """
+
+    def needs_type(self, identifier: str) -> bool:
+        """Whether a member must have one, as code outside of the module may use it."""
+
+        return not is_private(identifier) and identifier != "__slots__"
+
+    def lookup(self, identifier: str, *, above: int | None = None) -> Binding | None:
+        """
+        What gives an identifier its meaning in this scope.
+
+        :param above:
+            line of code that runs right away, unlike an annotation.
+
+        """
+
+        # A class doesn't see names of the classes around it.
+        for scope in dict.fromkeys([self, self.module]):
+            for binding in reversed(scope.bindings_of(identifier)):
+                if above is None or binding.is_above(above):
+                    return binding
+        return None
+
+    def resolve(self, name: DottedName, *, above: int | None = None) -> Symbol | None:
+        """What a name in this scope refers to, if that's known. See `lookup`."""
+
+        if binding := self.lookup(name.first, above=above):
+            symbol = binding.symbol
+        elif hasattr(builtins, name.first):
+            symbol = Symbol(BUILTINS / name.first)
+        else:
+            return None
+        for part in name.parts[1:]:
+            symbol = symbol.find(part) if symbol else None
+        return symbol
+
+    def origin(
+        self, node: ast.AST | None, *, above: int | None = None
+    ) -> Symbol | None:
+        """What `a.b` refers to in `a.b`, `a.b()` and `a.b[c]`."""
+
+        while isinstance(node, (ast.Call, ast.Subscript)):
+            node = node.func if isinstance(node, ast.Call) else node.value
+        name = DottedName.from_node(node)
+        return self.resolve(name, above=above) if name else None
+
+    def origin_full_name(
+        self, node: ast.AST | None, *, above: int | None = None
+    ) -> DottedName | None:
+        symbol = self.origin(node, above=above)
+        return symbol.full_name if symbol else None
+
+
+class Module(Scope):
+    def __init__(self, package: Package, path: pathlib.Path):
+        self.package = package
+        self.relative_path = path.relative_to(package.path)
+        self.is_package = path.name == "__init__.py"
+        parts = self.relative_path.with_suffix("").parts
+        if self.is_package:
+            parts = parts[:-1]
+        super().__init__(DottedName((package.name, *parts)))
+        self.is_public = not any(part.startswith("_") for part in parts)
+        self.source = SourceFile(path)
+        self.module = self
+        self.body = self.source.tree.body
+        self._added: set[str] = set()
+
+    def import_source(self, node: ast.ImportFrom) -> DottedName:
+        """Full name of the module that a statement imports from."""
+
+        source = DottedName.parse(node.module).parts if node.module else ()
+        if not node.level:
+            return DottedName(source)
+        package = self.full_name if self.is_package else self.full_name.parent
+        for _ in range(node.level - 1):
+            package = package.parent
+        return DottedName((*package.parts, *source))
+
+    @functools.cached_property
+    def exports(self) -> dict[str, Variable]:
+        """Names in `__all__`, with assignments that add them."""
+
+        exports: dict[str, Variable] = {}
+        for binding in self.bindings_of("__all__"):
+            if isinstance(binding, Variable):
+                assert isinstance(binding.node, AssignmentNode)
+                assert binding.node.value is not None
+                names = ast.literal_eval(binding.node.value)
+                exports.update(dict.fromkeys(names, binding))
+        return exports
+
+    def shows(self, identifier: str) -> bool:
+        return (
+            not self.is_public
+            or identifier == "__all__"
+            or identifier in self.exports
+            or identifier in self._added
+        )
+
+    def show(self, identifier: str) -> None:
+        """Show something that isn't in `__all__`, because a stub mentions it."""
+
+        self._added.add(identifier)
+
+    def find(self, identifier: str) -> Symbol | None:
+        if bindings := self.bindings_of(identifier):
+            return bindings[-1].symbol
+        return self.package.modules.get(self.full_name / identifier)
+
+
+@dataclasses.dataclass
+class Member:
+    """What a class defines under one name, in its body and in its methods."""
+
+    definitions: list[Definition]
+
+    @property
+    def main_definition(self) -> Definition:
+        """The one in the body of the class, or an attribute, preferably with a type."""
+
+        best = (
+            definition
+            for definition in self.definitions
+            if not isinstance(definition, SelfAttribute) or definition.is_annotated
+        )
+        return next(best, self.definitions[0])
+
+    @property
+    def doc(self) -> ast.Expr | None:
+        return next(filter(None, (x.doc for x in self.definitions)), None)
+
+
+class Class(Definition, Scope):
+    node: ast.ClassDef
+
+    def __init__(self, owner: Scope, node: ast.ClassDef):
+        super().__init__(owner, node.name, node)
+        self.module = owner.module
+        self.body = node.body
+
+    @property
+    def doc(self) -> ast.Expr | None:
+        return string_at(self.body, 0)
+
+    @property
+    def markers(self) -> list[DottedName]:
+        return [marker for marker in SUBCLASSING_MARKERS if marker in self.decorators]
+
+    @property
+    def is_open(self) -> bool:
+        return OPEN in self.decorators
+
+    @property
+    def is_sealed(self) -> bool:
+        return SEALED in self.decorators
+
+    @property
+    def has_internal_init(self) -> bool:
+        return INTERNAL_INIT in self.decorators
+
+    @property
+    def is_public(self) -> bool:
+        if isinstance(self.owner, Class):
+            return self.owner.is_public and not is_private(self.identifier)
+        return self.module.is_public and self.identifier in self.module.exports
+
+    @functools.cached_property
+    def bases(self) -> list[Symbol | None]:
+        above = self.node.lineno
+        return [self.lookup_scope.origin(node, above=above) for node in self.node.bases]
+
+    @functools.cached_property
+    def mro(self) -> list[Class]:
+        """This class and its base classes from the package, in Python's order."""
+
+        bases = [base for base in self.bases if isinstance(base, Class)]
+        chains = [*(base.mro for base in bases), bases]
+        result: list[Class] = [self]
+        while chains := [chain for chain in chains if chain]:
+            tails = [cls for chain in chains for cls in chain[1:]]
+            result.append(next(x[0] for x in chains if x[0] not in tails))
+            chains = [[x for x in chain if x is not result[-1]] for chain in chains]
+        return result
+
+    @property
+    def ancestors(self) -> list[Class]:
+        return self.mro[1:]
+
+    def _has_base(self, full_name: DottedName) -> bool:
+        return any(base and base.full_name == full_name for base in self.bases)
+
+    @functools.cached_property
+    def is_enum(self) -> bool:
+        return any(
+            base and base.full_name.first == "enum"
+            for cls in self.mro
+            for base in cls.bases
+        )
+
+    @functools.cached_property
+    def is_exception(self) -> bool:
+        return any(
+            base and base.full_name in EXCEPTIONS
+            for cls in self.mro
+            for base in cls.bases
+        )
+
+    @functools.cached_property
+    def is_structural(self) -> bool:
+        """Whether all members, even private ones, decide what matches this type."""
+
+        return self._has_base(PROTOCOL) or any(
+            cls._has_base(TYPED_DICT) for cls in self.mro
+        )
+
+    @property
+    def is_dataclass(self) -> bool:
+        return DATACLASS in self.decorators
+
+    @property
+    def has_own_init(self) -> bool:
+        return self.has_internal_init or "__init__" in self.members
+
+    @functools.cached_property
+    def has_generated_init(self) -> bool:
+        if self.has_own_init:
+            return False
+        return self.is_dataclass or any(
+            DATACLASS_TRANSFORM in base.decorators for base in self.ancestors
+        )
+
+    @functools.cached_property
+    def members(self) -> dict[str, Member]:
+        members: dict[str, Member] = {}
+        for definition in (*self.stub_definitions, *self._self_attributes()):
+            member = members.setdefault(definition.identifier, Member([]))
+            member.definitions.append(definition)
+        return members
+
+    def _self_attributes(self) -> Iterator[SelfAttribute]:
+        for method in self.bindings:
+            if not isinstance(method, Function) or method.is_static:
+                continue
+            for node, doc in function_statements(method.node):
+                for target in assignment_targets(node):
+                    if (
+                        isinstance(target, ast.Attribute)
+                        and isinstance(target.value, ast.Name)
+                        and target.value.id in ("self", "cls")
+                    ):
+                        yield SelfAttribute(self, target.attr, node, doc)
+
+    def find(self, identifier: str) -> Symbol | None:
+        # Assignments to `self` don't count: `Class.name` doesn't exist then.
+        for cls in self.mro:
+            if bindings := cls.bindings_of(identifier):
+                return bindings[-1].symbol
+        return None
+
+    def shows(self, identifier: str) -> bool:
+        if not self.module.is_public:
+            return True
+        if identifier in {"__slots__", "__post_init__"} or is_internal(identifier):
+            return False
+        if identifier in {"__init__", "__new__"}:
+            return not self.has_internal_init
+        if identifier == "__init_subclass__":
+            return self.is_open
+        if not is_private(identifier) or self.is_open or self.is_structural:
+            return True
+        is_enum_setting = identifier.endswith("_") and self.is_enum
+        return is_enum_setting or self.inherits(identifier)
+
+    def inherited_members(self, identifier: str) -> list[Member]:
+        return [
+            base.members[identifier]
+            for base in self.ancestors
+            if identifier in base.members
+        ]
+
+    def inherits(self, identifier: str) -> bool:
+        """Whether a base class shows such a member."""
+
+        inherited = self.inherited_members(identifier)
+        return any(member.main_definition.is_shown for member in inherited)
+
+    def inherits_type(self, identifier: str) -> bool:
+        inherited = self.inherited_members(identifier)
+        return any(member.main_definition.declares_type for member in inherited)
+
+    def needs_type(self, identifier: str) -> bool:
+        if not is_private(identifier):
+            return super().needs_type(identifier)
+        return (
+            (self.is_open or self.is_structural)
+            and not is_internal(identifier)
+            and not self.inherits(identifier)
+        )
+
+
+class Package:
+    def __init__(self, path: pathlib.Path):
+        self.path = path
+        self.name = path.resolve().name
+        self.modules: dict[DottedName, Module] = {}
+        for file in sorted(path.rglob("*.py")):
+            # Other people's code is in `_dist`.
+            if "_dist" not in file.relative_to(path).parts:
+                module = Module(self, file)
+                self.modules[module.full_name] = module
+
+    def find(self, full_name: DottedName) -> Symbol | None:
+        """What a full name refers to, followed through imports."""
+
+        if full_name in self.modules:
+            return self.modules[full_name]
+        if full_name.first == "typing":
+            return Symbol(DottedName((*TYPING.parts, *full_name.parts[1:])))
+        if full_name.first != self.name:
+            return Symbol(full_name)
+        owner = self.find(full_name.parent)
+        return owner.find(full_name.last) if owner else None
+
+
+################################################################################
+# Checks of the source
+
+
+def check_module(module: Module) -> Iterator[Problem]:
+    yield from check_double_underscores(module)
+    for cls in module.classes:
+        yield from check_markers(cls)
+        yield from check_bases(cls)
+        yield from check_protected_docs(cls)
+    if module.is_public:
+        yield from check_exports(module)
+        yield from check_public_variables(module)
+        for scope in (module, *module.classes):
+            yield from check_signatures(scope)
+        for cls in module.classes:
+            yield from check_variable_types(cls)
+
+
+def check_double_underscores(module: Module) -> Iterator[Problem]:
+    for node in ast.walk(module.source.tree):
+        for field in ("arg", "asname", "attr", "id", "name"):
+            name = getattr(node, field, None)
+            if isinstance(name, str) and name.startswith("__") and not is_dunder(name):
+                line = getattr(node, "lineno", 1)
+                yield Problem(
+                    module.source.path, line, Category.DOUBLE_UNDERSCORE, name
+                )
+
+
+def check_markers(cls: Class) -> Iterator[Problem]:
+    if cls.is_public and len(cls.markers) != (0 if cls.is_enum else 1):
+        markers = ", ".join(marker.last for marker in cls.markers)
+        yield cls.problem(Category.CLASS_MARKER, markers or "none")
+    elif cls.is_public and cls.is_exception and not (cls.is_open or cls.is_enum):
+        yield cls.problem(Category.CLASS_MARKER, f"{cls.markers[0].last} exception")
+    elif cls.is_sealed and cls.is_structural:
+        yield cls.problem(Category.CLASS_MARKER, "sealed Protocol or TypedDict")
+    elif not cls.module.is_public and (cls.is_sealed or cls.has_internal_init):
+        # Type checkers read the source there, so these do nothing.
+        marker = SEALED if cls.is_sealed else INTERNAL_INIT
+        yield cls.problem(Category.CLASS_MARKER, f"{marker.last} in a private module")
+
+
+def check_bases(cls: Class) -> Iterator[Problem]:
+    for node, base in zip(cls.node.bases, cls.bases):
+        is_from_package = isinstance(base, (Module, Definition))
+        if not base or (is_from_package and not isinstance(base, Class)):
+            detail = base.full_name if base else ast.unparse(node)
+            yield cls.problem(Category.UNKNOWN_BASE, detail)
+    internal = [base for base in cls.ancestors if base.has_internal_init]
+    if cls.is_public and internal and not cls.has_own_init:
+        yield cls.problem(Category.INHERITED_INTERNAL_INIT, internal[0].full_name)
+    if cls.is_open:
+        if closed := [base for base in cls.ancestors if not base.is_open]:
+            yield cls.problem(Category.OPEN_BELOW_CLOSED, closed[0].full_name)
+        if cls.has_internal_init:
+            yield cls.problem(Category.INTERNAL_INIT_ON_OPEN)
+
+
+def check_protected_docs(cls: Class) -> Iterator[Problem]:
+    if not cls.is_open:
+        return
+    for identifier, member in cls.members.items():
+        docs = [member.doc, *(x.doc for x in cls.inherited_members(identifier))]
+        if is_private(identifier) and not is_internal(identifier) and not any(docs):
+            yield member.main_definition.problem(Category.UNDOCUMENTED_PROTECTED)
+
+
+def check_exports(module: Module) -> Iterator[Problem]:
+    for identifier, assignment in module.exports.items():
+        if not module.find(identifier):
+            yield assignment.problem(Category.UNKNOWN_NAME, identifier)
+
+
+def check_public_variables(module: Module) -> Iterator[Problem]:
+    for definition in module.stub_definitions:
+        if (
+            isinstance(definition, Variable)
+            and definition.identifier in module.exports
+            and not definition.is_alias
+        ):
+            if definition.annotation_full_name != FINAL:
+                yield definition.problem(Category.NOT_FINAL)
+            elif not definition.declares_type:
+                yield definition.problem(Category.MISSING_TYPE)
+
+
+def check_signatures(scope: Scope) -> Iterator[Problem]:
+    for definition in scope.stub_definitions:
+        if isinstance(definition, Function) and scope.needs_type(definition.identifier):
+            for parameter in definition.parameters:
+                if not parameter.annotation:
+                    yield definition.problem(Category.MISSING_TYPE, parameter.arg)
+            if not definition.node.returns and not definition.returns_none:
+                yield definition.problem(Category.MISSING_TYPE, "return")
+
+
+def check_variable_types(cls: Class) -> Iterator[Problem]:
+    for identifier, member in cls.members.items():
+        definition = member.main_definition
+        if (
+            isinstance(definition, Variable)
+            and cls.needs_type(identifier)
+            and not definition.declares_type
+            and not definition.is_enum_member
+            and (member.doc or not cls.inherits_type(identifier))
+        ):
+            yield definition.problem(Category.MISSING_TYPE)
+
+
+################################################################################
+# Declarations in stubs
+
+
+def join_declarations(texts: Iterable[str]) -> str:
+    """Put blank lines around declarations that take several lines."""
+
+    lines: list[str] = []
+    for text in texts:
+        if lines and ("\n" in text or "\n" in lines[-1]):
+            lines.append("")
+        lines.append(text)
+    return "\n".join(lines)
+
+
+@dataclasses.dataclass(frozen=True)
+class Declaration:
+    """
+    Something in a stub.
+
+    :param definition:
+        what it was made from.
+    :param code:
+        text that declares it, without a docstring.
+
+    """
+
+    definition: Definition
+    code: str
+    doc: str = ""
+    comment: str = ""
+
+    @property
+    def lookup_scope(self) -> Scope:
+        """Where names in the code are looked up."""
+
+        return self.definition.lookup_scope
+
+    @property
+    def owner(self) -> Scope:
+        """Module or class that has this in the stub."""
+
+        return self.definition.owner
+
+    @property
+    def tree(self) -> ast.Module:
+        return ast.parse(self.code)
+
+    def walk(self) -> Iterator[Declaration]:
+        yield self
+
+    def render(self) -> str:
+        return "\n".join(filter(None, [self.code + self.comment, self.doc]))
+
+
+@dataclasses.dataclass(frozen=True)
+class BlockDeclaration(Declaration):
+    """A function or a class. The code ends before its colon."""
+
+    body: list[Declaration] = dataclasses.field(default_factory=list[Declaration])
+
+    @property
+    def tree(self) -> ast.Module:
+        return ast.parse(f"{self.code}: ...")
+
+    def walk(self) -> Iterator[Declaration]:
+        yield self
+        for declaration in self.body:
+            yield from declaration.walk()
+
+    def render(self) -> str:
+        texts = [self.doc, *(declaration.render() for declaration in self.body)]
+        if body := join_declarations(filter(None, texts)):
+            return f"{self.code}:{self.comment}\n{textwrap.indent(body, '    ')}"
+        return f"{self.code}: ...{self.comment}"
+
+
+@dataclasses.dataclass(frozen=True)
+class AddedMethod(BlockDeclaration):
+    """A method that a class only has in the stub."""
+
+    definition: Class
+
+    @property
+    def lookup_scope(self) -> Scope:
+        return self.definition.module
+
+    @property
+    def owner(self) -> Scope:
+        return self.definition
+
+
+def keeps_decorator(definition: Definition, decorator: DottedName) -> bool:
+    """Whether a stub shows a decorator of a definition."""
+
+    return decorator in KEPT_DECORATORS or (
+        decorator.last in DECORATOR_METHODS
+        and decorator.parent.is_inside(definition.owner.full_name)
+    )
+
+
+class DeclarationBuilder:
+    """Turns definitions of a module into declarations."""
+
+    # Modules that use the markers import `typing` as `_t`.
+    SEALED_INIT_SUBCLASS_CODE = (
+        "def __init_subclass__(cls, *, _yuio_sealed: _t.Literal[True]) -> None"
+    )
+    INTERNAL_INIT_CODE = "def __init__(self, *, _yuio_internal: _t.Never) -> None"
+
+    def __init__(self, module: Module):
+        self.source = module.source
+
+    def build_scope(self, scope: Scope) -> Iterator[Declaration]:
+        """Everything that a module or a class shows."""
+
+        by_statement = itertools.groupby(scope.stub_definitions, key=lambda x: x.node)
+        for _, definitions in by_statement:
+            shown = [x for x in definitions if x.is_shown]
+            variables = [x for x in shown if isinstance(x, Variable)]
+            if variables and not self._is_type_inherited(variables[0]):
+                yield self.build_variables(variables)
+            for definition in shown:
+                if isinstance(definition, Class):
+                    yield self.build_class(definition)
+                elif isinstance(definition, Function):
+                    yield self.build_function(definition)
+
+    def build_function(self, function: Function) -> Declaration:
+        node = function.node
+        edits = self._hide_values([*node.args.defaults, *node.args.kw_defaults])
+        if not node.returns and function.returns_none:
+            colon = self.source.find_operator(":", node)
+            edits.append(Edit(colon, colon, " -> None"))
+        return self._build_block(function, edits)
+
+    def build_class(self, cls: Class) -> Declaration:
+        node = cls.node
+        edits: list[Edit] = []
+        if any(base.is_sealed for base in cls.ancestors):
+            arguments = [*node.bases, *(keyword.value for keyword in node.keywords)]
+            end = max(map(self.source.end, arguments))
+            edits.append(Edit(end, end, ", _yuio_sealed=True"))
+        body: list[Declaration] = []
+        if cls.is_sealed:
+            body.append(AddedMethod(cls, self.SEALED_INIT_SUBCLASS_CODE))
+        body += self._build_self_attributes(cls)
+        if cls.has_internal_init:
+            body.append(AddedMethod(cls, self.INTERNAL_INIT_CODE))
+        body += self.build_scope(cls)
+        return self._build_block(cls, edits, body)
+
+    def build_variables(self, variables: list[Variable]) -> Declaration:
+        """
+        :param variables:
+            shown variables that one statement defines.
+
+        """
+
+        variable = variables[0]
+        owner = variable.owner
+        is_member = isinstance(owner, Class)
+        doc = owner.members[variable.identifier].doc if is_member else variable.doc
+        return Declaration(
+            variable,
+            self._variables_code(variables),
+            doc=self._doc_code(doc),
+            comment=self.source.checker_comment(self.source.end(variable.node)),
+        )
+
+    def _is_type_inherited(self, variable: Variable) -> bool:
+        return (
+            isinstance(variable.owner, Class)
+            and not variable.is_enum_member
+            and not variable.declares_type
+        )
+
+    def _variables_code(self, variables: list[Variable]) -> str:
+        variable = variables[0]
+        owner = variable.owner
+        node = variable.node
+        if (
+            variable.identifier == "__all__"
+            or variable.is_alias
+            or variable.is_enum_member
+        ):
+            return self.source.code(node)
+        if not isinstance(node, ast.AnnAssign) or not variable.declares_type:
+            return "\n".join(f"{x.identifier} = ..." for x in variables)
+
+        is_field = isinstance(owner, Class) and owner.has_generated_init
+        if variable.annotation_full_name == CLASS_VAR or (
+            variable.annotation_full_name == FINAL and not is_field
+        ):
+            return self._code_without_value(node)
+        values = [node.value]
+        if (
+            isinstance(node.value, ast.Call)
+            and variable.lookup_scope.origin_full_name(node.value) in FIELD_FUNCTIONS
+        ):
+            values = [keyword.value for keyword in node.value.keywords]
+        return self.source.code(node, edits=self._hide_values(values))
+
+    def _build_self_attributes(self, cls: Class) -> Iterator[Declaration]:
+        """Attributes that only methods define, with the types they have there."""
+
+        for identifier, member in cls.members.items():
+            attribute = member.main_definition
+            if (
+                isinstance(attribute, SelfAttribute)
+                and isinstance(attribute.node, ast.AnnAssign)
+                and attribute.is_shown
+            ):
+                edit = self._edit(attribute.node.target, identifier)
+                code = self._code_without_value(attribute.node, [edit])
+                yield Declaration(attribute, code, doc=self._doc_code(member.doc))
+
+    def _build_block(
+        self,
+        definition: Function | Class,
+        edits: list[Edit],
+        body: Iterable[Declaration] = (),
+    ) -> Declaration:
+        node = definition.node
+        colon = self.source.find_operator(":", node)
+        decorators = [
+            f"@{self.source.code(decorator)}\n"
+            for decorator, full_name in zip(node.decorator_list, definition.decorators)
+            if full_name and keeps_decorator(definition, full_name)
+        ]
+        return BlockDeclaration(
+            definition,
+            "".join(decorators) + self.source.code(node, end=colon, edits=edits),
+            doc=self._doc_code(definition.doc),
+            comment=self.source.checker_comment(colon + 1),
+            body=[*body],
+        )
+
+    def _doc_code(self, node: ast.Expr | None) -> str:
+        return self.source.code(node) if node else ""
+
+    def _code_without_value(
+        self, node: ast.AnnAssign, edits: Iterable[Edit] = ()
+    ) -> str:
+        end = self.source.find_operator("=", node) if node.value else None
+        return self.source.code(node, end=end, edits=edits).rstrip()
+
+    def _edit(self, node: ast.expr, text: str) -> Edit:
+        return Edit(self.source.start(node), self.source.end(node), text)
+
+    def _hide_values(self, values: Iterable[ast.expr | None]) -> list[Edit]:
+        """Leave out values that aren't simple."""
+
+        return [
+            self._edit(value, "...")
+            for value in values
+            if value and not is_simple_value(value)
+        ]
+
+
+################################################################################
+# Names in declarations
+
+
+@dataclasses.dataclass(frozen=True)
+class Reference:
+    """
+    A name that a declaration uses.
+
+    :param is_type:
+        whether it's used as a type.
+
+    """
+
+    declaration: Declaration
+    name: DottedName
+    is_type: bool
+
+    @property
+    def binding(self) -> Binding | None:
+        return self.declaration.lookup_scope.lookup(self.name.first)
+
+    @functools.cached_property
+    def symbols(self) -> dict[DottedName, Symbol | None]:
+        """What `a.b.c`, `a.b` and `a` refer to."""
+
+        resolve = self.declaration.lookup_scope.resolve
+        return {name: resolve(name) for name in reversed(self.name.prefixes())}
+
+    @property
+    def symbol(self) -> Symbol | None:
+        return self.symbols[self.name]
+
+    @property
+    def definitions(self) -> list[Definition]:
+        return [x for x in self.symbols.values() if isinstance(x, Definition)]
+
+
+class Part(NamedTuple):
+    """
+    A part of a declaration.
+
+    :param is_type:
+        whether it's a type, so strings in it are types too.
+
+    """
+
+    node: ast.AST
+    is_type: bool
+
+
+def find_references(declaration: Declaration, part: Part) -> Iterator[Reference]:
+    node = part.node
+    if part.is_type and isinstance(node, ast.Constant) and isinstance(node.value, str):
+        try:
+            tree = ast.parse(node.value, mode="eval")
+        except SyntaxError:
+            # This isn't a name, so `check_reference` won't find it and will report it.
+            yield Reference(declaration, DottedName((node.value,)), is_type=True)
+        else:
+            yield from find_references(declaration, Part(tree.body, is_type=True))
+    elif isinstance(node, (ast.Name, ast.Attribute)) and (
+        name := DottedName.from_node(node)
+    ):
+        if isinstance(node.ctx, ast.Load):
+            yield Reference(declaration, name, part.is_type)
+    else:
+        for inner in inner_parts(part, declaration.lookup_scope):
+            yield from find_references(declaration, inner)
+
+
+def inner_parts(part: Part, scope: Scope) -> Iterator[Part]:
+    """Parts right inside of this one."""
+
+    node = part.node
+    if isinstance(node, ast.Subscript) and part.is_type:
+        origin = scope.origin_full_name(node)
+        yield Part(node.value, is_type=True)
+        arguments = [node.slice]
+        if origin == ANNOTATED:
+            assert isinstance(node.slice, ast.Tuple)
+            arguments = node.slice.elts
+        for i, argument in enumerate(arguments):
+            yield Part(argument, is_type=i == 0 and origin != LITERAL)
+    elif isinstance(node, ast.Call) and scope.origin_full_name(node) in TYPE_FACTORIES:
+        yield Part(node.func, is_type=False)
+        # The first argument is the name of the new type.
+        for argument in [*node.args[1:], *(x.value for x in node.keywords)]:
+            yield Part(argument, is_type=True)
+    else:
+        has_types = (part.is_type and not isinstance(node, ast.Call)) or (
+            isinstance(node, ast.AnnAssign)
+            and scope.origin_full_name(node.annotation) == TYPE_ALIAS
+        )
+        for field, value in ast.iter_fields(node):
+            is_type = has_types or field in {"annotation", "bases", "returns"}
+            for child in value if isinstance(value, list) else [value]:
+                if isinstance(child, ast.AST):
+                    yield Part(child, is_type)
+
+
+################################################################################
+# Stubs
+
+
+class Stub:
+    """Stub of a public module."""
+
+    def __init__(self, module: Module):
+        self.module = module
+        self.declarations = [*DeclarationBuilder(module).build_scope(module)]
+        self.references = [
+            reference
+            for declaration in self.all_declarations()
+            for reference in find_references(
+                declaration, Part(declaration.tree, is_type=False)
+            )
+        ]
+
+    def all_declarations(self) -> Iterator[Declaration]:
+        """Declarations of the module and of its classes."""
+
+        for declaration in self.declarations:
+            yield from declaration.walk()
+
+    def private_names(self) -> Iterator[tuple[DottedName, DottedName]]:
+        """Public definitions, each with a private one that its declaration mentions."""
+
+        for reference in self.references:
+            definition = reference.declaration.definition
+            if is_private(definition.outermost.identifier):
+                continue
+            for mentioned in reference.definitions:
+                # Accessors of a property have the same name.
+                is_same = mentioned.full_name == definition.full_name
+                if is_private(mentioned.identifier) and not is_same:
+                    yield definition.full_name, mentioned.full_name
+
+    def imports(self) -> Iterator[str]:
+        """The used part of the module's imports."""
+
+        imports = [x for x in self.module.bindings if isinstance(x, Import)]
+        kept = self._kept_imports(imports)
+        for node, group in itertools.groupby(imports, key=lambda x: x.node):
+            aliases = [x.alias for x in group if x.provides in kept]
+            if isinstance(node, ast.Import):
+                yield from (ast.unparse(ast.Import([alias])) for alias in aliases)
+            elif aliases:
+                yield ast.unparse(ast.ImportFrom(node.module, aliases, node.level))
+
+    def _kept_imports(self, imports: list[Import]) -> set[DottedName]:
+        """What the kept imports provide."""
+
+        # What `import *` gives isn't known.
+        used = {DottedName(("*",))}
+        used.update(DottedName((identifier,)) for identifier in self.module.exports)
+        for reference in self.references:
+            if reference.binding and reference.binding.owner is self.module:
+                used.update(reference.name.prefixes())
+
+        kept = {x.provides for x in imports if x.provides in used}
+        # `import a.b.c` also gives a meaning to `a` and `a.b`. If nothing else does,
+        # the first such import is kept.
+        for import_ in imports:
+            provided = {prefix for name in kept for prefix in name.prefixes()}
+            if not (used - provided).isdisjoint(import_.provides.prefixes()):
+                kept.add(import_.provides)
+        return kept
+
+    def render(self) -> str:
+        module = self.module
+        doc = string_at(module.body, 0)
+        path = module.relative_path.as_posix()
+        sections = [
+            module.source.leading_comment(),
+            f"# Generated from {module.package.name}/{path}.",
+            module.source.code(doc) if doc else "",
+            "\n".join(dict.fromkeys(self.imports())),
+            join_declarations(x.render() for x in self.declarations),
+        ]
+        return "\n\n".join(filter(None, sections)) + "\n"
+
+
+def build_stubs(package: Package) -> list[Stub]:
+    """Make stubs of all public modules, with private definitions that they mention."""
+
+    modules = [module for module in package.modules.values() if module.is_public]
+    while True:
+        stubs = [Stub(module) for module in modules]
+        missing = {
+            definition
+            for stub in stubs
+            for reference in stub.references
+            for definition in reference.definitions
+            if isinstance(definition.owner, Module) and not definition.is_shown
+        }
+        if not missing:
+            return stubs
+        for definition in missing:
+            definition.owner.module.show(definition.identifier)
+
+
+################################################################################
+# Checks of stubs
+
+
+def check_stub(stub: Stub) -> Iterator[Problem]:
+    definitions = dict.fromkeys(x.definition for x in stub.all_declarations())
+    classes = [x for x in definitions if isinstance(x, Class)]
+    for scope in (stub.module, *classes):
+        yield from check_single_definitions(scope)
+    for definition in definitions:
+        yield from check_decorators(definition)
+    for cls in classes:
+        yield from check_fields(cls)
+    for reference in stub.references:
+        yield from check_reference(reference)
+
+
+def check_single_definitions(scope: Scope) -> Iterator[Problem]:
+    for identifier, bindings in scope.bindings_by_identifier.items():
+        definitions = [x for x in bindings if isinstance(x, Definition)]
+        if identifier == "__all__" or not definitions or not scope.shows(identifier):
+            continue
+        if nested := [x for x in definitions if isinstance(x, NestedDefinition)]:
+            yield nested[0].problem(Category.NESTED_DEFINITION)
+            continue
+        first, *others = definitions
+        accessors = {first.full_name / method for method in DECORATOR_METHODS}
+        repeated = [
+            x for x in others if (accessors | {OVERLOAD}).isdisjoint(x.decorators)
+        ]
+        imported = len(bindings) - len(definitions)
+        # Overloads have one more definition, unless only type checkers see them.
+        allowed = 1 if OVERLOAD in first.decorators else 0
+        if len(repeated) + imported > allowed:
+            yield definitions[-1].problem(Category.DUPLICATE_DEFINITION)
+
+
+def check_decorators(definition: Definition) -> Iterator[Problem]:
+    for decorator in definition.decorators:
+        if not decorator:
+            yield definition.problem(Category.UNKNOWN_DECORATOR)
+        elif decorator not in REMOVED_DECORATORS and (
+            not keeps_decorator(definition, decorator)
+        ):
+            yield definition.problem(Category.UNKNOWN_DECORATOR, decorator)
+
+
+def check_fields(cls: Class) -> Iterator[Problem]:
+    """Report what makes a generated constructor different in the stub."""
+
+    if not cls.has_generated_init:
+        return
+    for member in cls.members.values():
+        field = member.main_definition
+        node = field.node
+        if not isinstance(field, Variable) or not isinstance(node, ast.AnnAssign):
+            continue
+        if isinstance(field, SelfAttribute):
+            if field.is_shown:
+                yield field.problem(Category.EXTRA_FIELD)
+        elif (
+            cls.is_dataclass
+            and not field.is_shown
+            and field.annotation_full_name != CLASS_VAR
+        ):
+            keywords = node.value.keywords if isinstance(node.value, ast.Call) else []
+            if not any(
+                x.arg == "init" and is_constant(x.value, False) for x in keywords
+            ):
+                yield field.problem(Category.PRIVATE_FIELD)
+
+
+def check_reference(reference: Reference) -> Iterator[Problem]:
+    definition = reference.declaration.definition
+    owner = reference.declaration.owner
+    binding = reference.binding
+    identifier = reference.name.first
+    if (
+        isinstance(owner, Class)
+        and identifier in owner.members
+        and owner.shows(identifier)
+        and not (binding and binding.owner is owner)
+    ):
+        # In the stub, this is a member of the class, not what the source refers to.
+        yield definition.problem(Category.SHADOWED_NAME, identifier)
+    if isinstance(binding, Import) and isinstance(binding.owner, Class):
+        # Stubs have no imports in classes.
+        yield definition.problem(Category.HIDDEN_NAME, identifier)
+    symbol = reference.symbol
+    if reference.is_type and symbol and not symbol.is_valid_type:
+        yield definition.problem(Category.NOT_A_TYPE, reference.name)
+    for name, symbol in reference.symbols.items():
+        if not symbol:
+            yield definition.problem(Category.UNKNOWN_NAME, name)
+        elif isinstance(symbol, Definition) and not symbol.is_shown:
+            yield definition.problem(Category.HIDDEN_NAME, name)
+
+
+def find_problems(package: Package, stubs: list[Stub]) -> list[Problem]:
+    problems = [
+        *itertools.chain(*map(check_module, package.modules.values())),
+        *itertools.chain(*map(check_stub, stubs)),
+    ]
+    return sorted(dict.fromkeys(problems), key=lambda x: (x.path.as_posix(), x.line))
+
+
+################################################################################
+# Command line
+
+
+def main(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("src", type=pathlib.Path, help="folder of the package")
+    parser.add_argument("out", type=pathlib.Path, help="folder to write stubs to")
+    args = parser.parse_args(argv)
+    if not (args.src / "__init__.py").is_file():
+        parser.error(f"{args.src} is not a package")
+
+    package = Package(args.src)
+    stubs = build_stubs(package)
+    if problems := find_problems(package, stubs):
+        sys.stderr.writelines(f"{problem}\n" for problem in problems)
+        return 1
+    notes = set(itertools.chain(*(stub.private_names() for stub in stubs)))
+    for name, private_name in sorted(notes):
+        sys.stdout.write(f"note: {name}: private name {private_name}\n")
+    for stub in stubs:
+        file = args.out / stub.module.relative_path.with_suffix(".pyi")
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(stub.render(), encoding="utf-8", newline="\n")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

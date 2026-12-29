@@ -8,8 +8,8 @@ cmd = "prek run --all-files"
 executor = { group = "lint" }
 
 [tasks.type]
-help = "Run type checks (pyright, ty, pyrefly, ty over runtime deps alone)"
-cmd = "tox -e type-pyright,type-ty,type-pyrefly,type-runtime"
+help = "Run type checks (pyright, ty, pyrefly, ty over runtime deps alone, stubs in the wheel)"
+cmd = "tox -e type-pyright,type-ty,type-pyrefly,type-runtime,type-stubs"
 executor = { group = "ci" }
 
 [tasks.test]

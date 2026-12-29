@@ -63,6 +63,7 @@ __all__ = [
 ]
 
 
+@_t.final
 @dataclass(slots=True)
 class Report:
     """
@@ -93,6 +94,7 @@ _LOCK = threading.Lock()
 _ENV_COLLECTORS: list[tuple[str, EnvCollector | Report]] | None = None
 
 
+@_t.final
 @dataclass(slots=True)
 class ReportSettings:
     """
@@ -144,7 +146,7 @@ def _load_env_collectors():
 
 
 @contextlib.contextmanager
-def report_exc(report: Report, key: str | None):
+def report_exc(report: Report, key: str | None) -> _t.Iterator[None]:
     try:
         yield
     except Exception as e:

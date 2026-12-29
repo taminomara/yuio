@@ -47,6 +47,7 @@ __all__ = [
 ]
 
 
+@_t.final
 @dataclass(frozen=True, slots=True)
 class ColorValue:
     """
@@ -299,6 +300,7 @@ class ColorValue:
         else:
             return f"{fg_bg_prefix}{_rgb_to_8(*self.data)}"
 
+    @_t.override
     def __repr__(self) -> str:
         if isinstance(self.data, tuple):
             return f"<ColorValue {self.to_hex()}>"
@@ -311,6 +313,7 @@ class ColorValue:
             return f"<ColorValue {self.data!r}>"
 
 
+@_t.final
 @dataclass(frozen=True, slots=True)
 class Color:
     """
@@ -380,7 +383,7 @@ class Color:
 
     """
 
-    def __or__(self, other: Color, /):
+    def __or__(self, other: Color, /) -> Color:
         return Color(
             other.fore if other.fore is not None else self.fore,
             other.back if other.back is not None else self.back,
@@ -392,11 +395,11 @@ class Color:
             other.blink if other.blink is not None else self.blink,
         )
 
-    def __ior__(self, other: Color, /):
+    def __ior__(self, other: Color, /) -> Color:
         return self | other
 
     @classmethod
-    def fore_from_rgb(cls, r: int, g: int, b: int, **kwargs) -> Color:
+    def fore_from_rgb(cls, r: int, g: int, b: int, **kwargs: _t.Any) -> Color:
         """
         Create a foreground color value from rgb components.
 
@@ -413,7 +416,7 @@ class Color:
         return cls(fore=ColorValue.from_rgb(r, g, b), **kwargs)
 
     @classmethod
-    def fore_from_hex(cls, h: str, **kwargs) -> Color:
+    def fore_from_hex(cls, h: str, **kwargs: _t.Any) -> Color:
         """
         Create a foreground color value from a hex string.
 
@@ -428,7 +431,7 @@ class Color:
         return cls(fore=ColorValue.from_hex(h), **kwargs)
 
     @classmethod
-    def back_from_rgb(cls, r: int, g: int, b: int, **kwargs) -> Color:
+    def back_from_rgb(cls, r: int, g: int, b: int, **kwargs: _t.Any) -> Color:
         """
         Create a background color value from rgb components.
 
@@ -445,7 +448,7 @@ class Color:
         return cls(back=ColorValue.from_rgb(r, g, b), **kwargs)
 
     @classmethod
-    def back_from_hex(cls, h: str, **kwargs) -> Color:
+    def back_from_hex(cls, h: str, **kwargs: _t.Any) -> Color:
         """
         Create a background color value from a hex string.
 
@@ -559,7 +562,8 @@ class Color:
         else:
             return "\x1b[m"
 
-    def __repr__(self):
+    @_t.override
+    def __repr__(self) -> str:
         res = "<Color"
         for field in dataclasses.fields(self):
             if (value := getattr(self, field.name)) is not None:
@@ -792,6 +796,7 @@ class ColorSupport(enum.IntEnum):
 
     """
 
+    @_t.override
     def __repr__(self) -> str:
         return self.name
 

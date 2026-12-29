@@ -1,0 +1,14 @@
+pkg/m.py:5: unknown-name: pkg.m.__all__: absent
+pkg/m.py:8: nested-definition: pkg.m._Template
+pkg/m.py:13: nested-definition: pkg.m.in_if
+pkg/m.py:16: nested-definition: pkg.m.in_except
+pkg/m.py:21: nested-definition: pkg.m.in_loop
+pkg/m.py:24: nested-definition: pkg.m.in_with
+pkg/m.py:33: duplicate-definition: pkg.m.Twice
+pkg/m.py:36: duplicate-definition: pkg.m.Twice.__init__
+pkg/m.py:39: unknown-name: pkg.m.load: _Missing
+pkg/m.py:39: unknown-name: pkg.m.load: a b
+pkg/m.py:39: unknown-name: pkg.m.load: _Gone
+pkg/m.py:46: nested-definition: pkg.m.Menu.size
+pkg/m.py:51: duplicate-definition: pkg.m.Menu.get
+pkg/m.py:63: duplicate-definition: pkg.m.sep

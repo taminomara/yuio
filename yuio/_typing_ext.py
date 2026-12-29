@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import abc as _abc
 import re as _re
+import sys
 import types as _types
 
 import typing as _typing
@@ -150,6 +151,27 @@ except ImportError:
         return repr(obj)
 
 
+if sys.version_info >= (3, 14):
+    from string.templatelib import Interpolation, Template
+else:
+
+    class Interpolation:
+        value: object
+        expression: str
+        conversion: _t.Literal["a", "r", "s"] | None
+        format_spec: str
+
+        def __class_getitem__(cls, item: _t.Any) -> type[_t.Self]:
+            return cls
+
+    class Template:
+        strings: tuple[str, ...]
+        interpolations: tuple[Interpolation, ...]
+
+    Interpolation.__module__ = "string.templatelib"
+    Template.__module__ = "string.templatelib"
+
+
 _T_contra = _t.TypeVar("_T_contra", contravariant=True)
 
 
@@ -161,3 +183,37 @@ class SupportsLt(_t.Protocol[_T_contra]):
 
     @_abc.abstractmethod
     def __lt__(self, other: _T_contra, /) -> bool: ...
+
+
+_ClassT = _t.TypeVar("_ClassT", bound=type)
+
+
+# Subclasses inherit the attributes set below, so look for them in `vars(cls)`.
+def sealed(cls: _ClassT) -> _ClassT:
+    """
+    Only yuio subclasses this class.
+
+    """
+
+    cls.__yuio_sealed__ = True  # type: ignore
+    return cls
+
+
+def open(cls: _ClassT) -> _ClassT:
+    """
+    Users may subclass this class.
+
+    """
+
+    cls.__yuio_open__ = True  # type: ignore
+    return cls
+
+
+def internal_init(cls: _ClassT) -> _ClassT:
+    """
+    Only yuio creates instances of this class.
+
+    """
+
+    cls.__yuio_internal_init__ = True  # type: ignore
+    return cls

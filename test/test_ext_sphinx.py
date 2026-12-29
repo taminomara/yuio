@@ -1,6 +1,6 @@
 import pytest
 
-# Sphinx is only available in the `doc` dependency group, not in `test`.
+# The test group has Sphinx only on Python 3.14 and newer.
 pytest.importorskip("sphinx")
 
 from sphinx.application import Sphinx
@@ -70,6 +70,13 @@ Short help
 
 .. cli:autoobject:: short_help_module.ShortHelpConfig
    :name: config
+"""
+
+SINGLE_FIELD = """
+Single field
+============
+
+.. cli:autoobject:: short_help_module.ShortHelpConfig.socket
 """
 
 
@@ -160,3 +167,11 @@ class TestShortHelp:
 
     def test_paragraphs_past_the_first_are_rendered(self, short_help_output):
         assert "Second paragraph of the socket help." in short_help_output
+
+
+def test_a_single_config_field_is_documented(tmp_path):
+    output = build_text(
+        tmp_path, {"index": SINGLE_FIELD}, {"short_help_module": SHORT_HELP_MODULE}
+    )["index"]
+    assert 'socket: string = "localhost"' in output
+    assert "First paragraph of the socket help." in output

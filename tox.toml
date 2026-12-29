@@ -11,6 +11,7 @@ env_list = [
     "type-ty",
     "type-pyrefly",
     "type-runtime",
+    "type-stubs",
     "lint",
     "coverage-clean",
     "coverage-combine",
@@ -114,6 +115,31 @@ commands = [
     ],
 ]
 base_python = ["3.10"]
+depends = []
+
+[env.type-stubs]
+description = "Check the stubs in the built wheel"
+package = "skip"
+dependency_groups = ["test"]
+base_python = ["3.14"]
+allowlist_externals = ["uv"]
+change_dir = "{env_tmp_dir}"
+commands_pre = [
+    ["uv", "build", "{tox_root}", "--out-dir", "dist"],
+    ["uv", "pip", "install", "--target", "site", "--refresh", "--no-deps", "--no-index", "--find-links", "dist", "--prerelease", "allow", "yuio"],
+    ["uv", "pip", "install", "--reinstall", "--refresh", "--no-deps", "--no-index", "--find-links", "dist", "--prerelease", "allow", "yuio"],
+    ["python", "-c", "import shutil; shutil.copytree(r'{tox_root}/test/typecheck', '.', dirs_exist_ok=True); shutil.copytree(r'{tox_root}/examples', 'examples')"],
+]
+commands = [
+    ["pyright"],
+    ["ty", "check"],
+    ["pyrefly", "check"],
+    ["pyright", "--pythonversion", "3.14", "examples"],
+    ["ty", "check", "--python-version", "3.14", "--config", "src.include=['examples']", "examples"],
+    ["pyrefly", "check", "--python-version", "3.14", "examples/**/*.py"],
+    ["pyright", "--verifytypes", "yuio", "--ignoreexternal"],
+]
+ignore_errors = true
 depends = []
 
 [env.lint]

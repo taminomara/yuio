@@ -87,6 +87,7 @@ import yuio
 import yuio.color
 from yuio.color import ColorSupport
 
+import yuio._typing_ext as _tx
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -149,6 +150,7 @@ class Lightness(enum.Enum):
     """
 
 
+@_t.final
 @dataclass(frozen=True, slots=True)
 class TerminalPalette:
     """
@@ -271,6 +273,7 @@ class TerminalPalette:
     """
 
 
+@_tx.sealed
 @dataclass(frozen=True, slots=True)
 class Term:
     """
@@ -339,6 +342,7 @@ class Term:
         return self.color_support >= ColorSupport.ANSI_TRUE
 
 
+@_t.final
 @dataclass(frozen=True, slots=True)
 class InteractiveTerm(Term):
     """
@@ -436,6 +440,19 @@ def get_tty_size(
             lines = size.lines or fallback[1]
 
     return os.terminal_size((columns, lines))
+
+
+def is_foreground(stream: _t.TextIO) -> bool:
+    """
+    Check whether this process is in the foreground on the terminal
+    behind `stream`: it can draw there and read keys.
+
+    Windows has no job control. There, this only checks that the console
+    window is visible; `stream` is ignored.
+
+    """
+
+    return _check_foreground(stream)
 
 
 def same_device(a: _t.TextIO, b: _t.TextIO, /) -> bool:
@@ -957,13 +974,7 @@ if os.name == "posix":
     import termios
     import tty
 
-    def is_foreground(stream: _t.TextIO) -> bool:
-        """
-        Check whether this process is in the foreground on the terminal
-        behind `stream`: it can draw there and read keys.
-
-        """
-
+    def _check_foreground(stream: _t.TextIO) -> bool:
         try:
             return os.getpgrp() == os.tcgetpgrp(stream.fileno())
         except Exception:  # pragma: no cover
@@ -1098,16 +1109,7 @@ elif os.name == "nt":
     _ENABLE_VIRTUAL_TERMINAL_PROCESSING = 0x0004
     _ENABLE_VIRTUAL_TERMINAL_INPUT = 0x0200
 
-    def is_foreground(stream: _t.TextIO) -> bool:
-        """
-        Check whether this process is in the foreground on the terminal
-        behind `stream`: it can draw there and read keys.
-
-        Windows has no job control, so this only checks that the console
-        window is visible; `stream` is ignored.
-
-        """
-
+    def _check_foreground(stream: _t.TextIO) -> bool:
         window = _GetConsoleWindow()
         if not window:
             return False
@@ -1214,13 +1216,7 @@ elif os.name == "nt":
 
 else:  # pragma: no cover
 
-    def is_foreground(stream: _t.TextIO) -> bool:
-        """
-        Check whether this process is in the foreground on the terminal
-        behind `stream`: it can draw there and read keys.
-
-        """
-
+    def _check_foreground(stream: _t.TextIO) -> bool:
         return False
 
     def _has_console_window() -> bool:

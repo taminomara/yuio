@@ -106,6 +106,7 @@ import yuio.hl
 import yuio.string
 import yuio.theme
 
+import yuio._typing_ext as _tx
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -147,6 +148,7 @@ __all__ = [
 ]
 
 
+@_tx.open
 class DocParser(abc.ABC):
     """
     Base class for document parsers.
@@ -182,7 +184,7 @@ class DocParser(abc.ABC):
         raise NotImplementedError()
 
 
-@_t.final
+@_tx.sealed
 class Formatter:
     """
     A formatter suitable for displaying RST/Markdown documents in the terminal.
@@ -218,7 +220,7 @@ class Formatter:
         self._continuation_indent: yuio.string.ColorizedString
 
     @property
-    def ctx(self):
+    def ctx(self) -> yuio.string.ReprContext:
         return self._ctx
 
     @property
@@ -580,6 +582,7 @@ class Formatter:
 TAst = _t.TypeVar("TAst", bound="AstBase")
 
 
+@_tx.sealed
 @dataclass(kw_only=True, slots=True)
 class AstBase:
     """
@@ -603,6 +606,7 @@ class AstBase:
         return f"{indent}({self._dump_params()})"
 
 
+@_t.final
 @dataclass(kw_only=True, slots=True)
 class Raw(AstBase):
     """
@@ -617,6 +621,7 @@ class Raw(AstBase):
     """
 
 
+@_tx.sealed
 @dataclass(kw_only=True, slots=True)
 class Text(AstBase):
     """
@@ -630,6 +635,7 @@ class Text(AstBase):
 
     """
 
+    @_t.override
     def dump(self, indent: str = "") -> str:
         s = f"{indent}({self._dump_params()}"
         indent += "  "
@@ -640,6 +646,7 @@ class Text(AstBase):
         return s
 
 
+@_tx.sealed
 @dataclass(kw_only=True, slots=True)
 class TextRegion:
     """
@@ -657,6 +664,7 @@ class TextRegion:
         self.content = list(args)
 
 
+@_t.final
 @dataclass(kw_only=True, slots=True)
 class HighlightedRegion(TextRegion):
     """
@@ -685,6 +693,7 @@ class HighlightedRegion(TextRegion):
         self.color = color
         self.role = role
 
+    @_t.override
     def __repr__(self) -> str:
         s = f"HighlightedRegion(content={self.content!r}, color={self.color!r}"
         if self.role is not None:
@@ -692,6 +701,7 @@ class HighlightedRegion(TextRegion):
         return s + ")"
 
 
+@_t.final
 @dataclass(kw_only=True, slots=True)
 class DecorationRegion(TextRegion):
     """
@@ -714,10 +724,12 @@ class DecorationRegion(TextRegion):
         self.content = []
         self.slot = slot
 
+    @_t.override
     def __repr__(self) -> str:
         return f"DecorationRegion(content={self.content!r}, slot={self.slot!r})"
 
 
+@_t.final
 @dataclass(kw_only=True, slots=True)
 class NoWrapRegion(TextRegion):
     """
@@ -729,6 +741,7 @@ class NoWrapRegion(TextRegion):
         self.content = list(args)
 
 
+@_t.final
 @dataclass(kw_only=True, slots=True)
 class LinkRegion(TextRegion):
     """
@@ -747,6 +760,7 @@ class LinkRegion(TextRegion):
         self.url = url
 
 
+@_tx.sealed
 @dataclass(kw_only=True, slots=True)
 class Container(AstBase, _t.Generic[TAst]):
     """
@@ -763,6 +777,7 @@ class Container(AstBase, _t.Generic[TAst]):
 
     """
 
+    @_t.override
     def dump(self, indent: str = "") -> str:
         s = f"{indent or ''}({self._dump_params()}"
         indent += "  "
@@ -773,6 +788,7 @@ class Container(AstBase, _t.Generic[TAst]):
         return s
 
 
+@_t.final
 @dataclass(kw_only=True, slots=True)
 class Document(Container[AstBase]):
     """
@@ -781,6 +797,7 @@ class Document(Container[AstBase]):
     """
 
 
+@_t.final
 @dataclass(kw_only=True, slots=True)
 class ThematicBreak(AstBase):
     """
@@ -789,6 +806,7 @@ class ThematicBreak(AstBase):
     """
 
 
+@_t.final
 @dataclass(kw_only=True, slots=True)
 class Heading(Text):
     """
@@ -803,6 +821,7 @@ class Heading(Text):
     """
 
 
+@_t.final
 @dataclass(kw_only=True, slots=True)
 class Paragraph(Text):
     """
@@ -811,6 +830,7 @@ class Paragraph(Text):
     """
 
 
+@_t.final
 @dataclass(kw_only=True, slots=True)
 class Quote(Container[AstBase]):
     """
@@ -819,6 +839,7 @@ class Quote(Container[AstBase]):
     """
 
 
+@_t.final
 @dataclass(kw_only=True, slots=True)
 class Admonition(Container[AstBase]):
     """
@@ -838,6 +859,7 @@ class Admonition(Container[AstBase]):
 
     """
 
+    @_t.override
     def dump(self, indent: str = "") -> str:
         s = f"{indent}({self._dump_params()}\n{indent}  (title"
         indent += "  "
@@ -852,6 +874,7 @@ class Admonition(Container[AstBase]):
         return s
 
 
+@_t.final
 @dataclass(kw_only=True, slots=True)
 class Footnote(Container[AstBase]):
     """
@@ -866,6 +889,7 @@ class Footnote(Container[AstBase]):
     """
 
 
+@_t.final
 @dataclass(eq=False, match_args=False, slots=True)
 class FootnoteContainer(Container[Footnote]):
     """
@@ -874,6 +898,7 @@ class FootnoteContainer(Container[Footnote]):
     """
 
 
+@_t.final
 @dataclass(kw_only=True, slots=True)
 class Code(AstBase):
     """
@@ -893,6 +918,7 @@ class Code(AstBase):
 
     """
 
+    @_t.override
     def dump(self, indent: str = "") -> str:
         s = f"{indent}({self._dump_params()}"
         indent += "  "
@@ -960,6 +986,7 @@ class ListMarkerKind(Enum):
     """
 
 
+@_t.final
 @dataclass(kw_only=True, slots=True)
 class ListItem(Container[AstBase]):
     """
@@ -974,6 +1001,7 @@ class ListItem(Container[AstBase]):
     """
 
 
+@_t.final
 @dataclass(kw_only=True, slots=True)
 class List(Container[ListItem]):
     """
@@ -994,6 +1022,7 @@ class List(Container[ListItem]):
     """
 
 
+@_t.final
 @dataclass(kw_only=True, slots=True)
 class NoHeadings(Container[AstBase]):
     """
@@ -1002,6 +1031,7 @@ class NoHeadings(Container[AstBase]):
     """
 
 
+@_t.final
 @dataclass(kw_only=True, slots=True)
 class Cut(AstBase):
     """
@@ -1081,7 +1111,7 @@ def to_letters(n: int, /) -> str:
     return result
 
 
-def from_letters(s: str, /):
+def from_letters(s: str, /) -> int | None:
     """
     Parse excel-column-like letter numeral, return :data:`None` if parsing fails.
 

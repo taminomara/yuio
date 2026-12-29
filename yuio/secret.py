@@ -46,6 +46,7 @@ __all__ = [
 T_co = _t.TypeVar("T_co", covariant=True)
 
 
+@_t.final
 @dataclass(frozen=True, unsafe_hash=True, slots=True)
 class SecretValue(_t.Generic[T_co]):
     """
@@ -61,9 +62,11 @@ class SecretValue(_t.Generic[T_co]):
 
     """
 
+    @_t.override
     def __str__(self) -> str:
         return "***"
 
+    @_t.override
     def __repr__(self) -> str:
         return f"{self.__class__.__name__}(***)"
 

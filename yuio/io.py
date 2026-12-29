@@ -637,16 +637,20 @@ class _IoState:
         color: yuio.term.ColorSupport | bool | None,
         interactive: bool | None,
     ):
-        self.stderr_term = stderr_term
-        self.stdout_term = stdout_term
-        self.theme = theme
-        self.color = color
-        self.interactive = interactive
+        self.stderr_term: yuio.term.InteractiveTerm = stderr_term
+        self.stdout_term: yuio.term.InteractiveTerm = stdout_term
+        self.theme: yuio.theme.Theme = theme
+        self.color: yuio.term.ColorSupport | bool | None = color
+        self.interactive: bool | None = interactive
 
         task_ostream = stderr_term.ostream
+        self.stderr_channel: _StdChannel
+        self.stderr_bypass_channel: _StdChannel
         self.stderr_channel, self.stderr_bypass_channel = _make_std_channels(
             stderr_term, task_ostream, for_stdout=False
         )
+        self.stdout_channel: _StdChannel
+        self.stdout_bypass_channel: _StdChannel
         self.stdout_channel, self.stdout_bypass_channel = _make_std_channels(
             stdout_term, task_ostream, for_stdout=True
         )
@@ -1065,11 +1069,11 @@ def orig_stdout() -> _t.TextIO:
 
 
 @_t.overload
-def info(msg: _t.LiteralString, /, *args, **kwargs): ...
+def info(msg: _t.LiteralString, /, *args: _t.Any, **kwargs: _t.Any): ...
 
 
 @_t.overload
-def info(msg: yuio.string.ToColorable, /, **kwargs): ...
+def info(msg: yuio.string.ToColorable, /, **kwargs: _t.Any): ...
 
 
 def info(msg: yuio.string.ToColorable, /, *args, **kwargs):
@@ -1092,11 +1096,11 @@ def info(msg: yuio.string.ToColorable, /, *args, **kwargs):
 
 
 @_t.overload
-def warning(msg: _t.LiteralString, /, *args, **kwargs): ...
+def warning(msg: _t.LiteralString, /, *args: _t.Any, **kwargs: _t.Any): ...
 
 
 @_t.overload
-def warning(msg: yuio.string.ToColorable, /, **kwargs): ...
+def warning(msg: yuio.string.ToColorable, /, **kwargs: _t.Any): ...
 
 
 def warning(msg: yuio.string.ToColorable, /, *args, **kwargs):
@@ -1119,11 +1123,11 @@ def warning(msg: yuio.string.ToColorable, /, *args, **kwargs):
 
 
 @_t.overload
-def success(msg: _t.LiteralString, /, *args, **kwargs): ...
+def success(msg: _t.LiteralString, /, *args: _t.Any, **kwargs: _t.Any): ...
 
 
 @_t.overload
-def success(msg: yuio.string.ToColorable, /, **kwargs): ...
+def success(msg: yuio.string.ToColorable, /, **kwargs: _t.Any): ...
 
 
 def success(msg: yuio.string.ToColorable, /, *args, **kwargs):
@@ -1146,11 +1150,11 @@ def success(msg: yuio.string.ToColorable, /, *args, **kwargs):
 
 
 @_t.overload
-def error(msg: _t.LiteralString, /, *args, **kwargs): ...
+def error(msg: _t.LiteralString, /, *args: _t.Any, **kwargs: _t.Any): ...
 
 
 @_t.overload
-def error(msg: yuio.string.ToColorable, /, **kwargs): ...
+def error(msg: yuio.string.ToColorable, /, **kwargs: _t.Any): ...
 
 
 def error(msg: yuio.string.ToColorable, /, *args, **kwargs):
@@ -1176,9 +1180,9 @@ def error(msg: yuio.string.ToColorable, /, *args, **kwargs):
 def error_with_tb(
     msg: _t.LiteralString,
     /,
-    *args,
+    *args: _t.Any,
     exc_info: ExcInfo | bool | None = True,
-    **kwargs,
+    **kwargs: _t.Any,
 ): ...
 
 
@@ -1188,7 +1192,7 @@ def error_with_tb(
     /,
     *,
     exc_info: ExcInfo | bool | None = True,
-    **kwargs,
+    **kwargs: _t.Any,
 ): ...
 
 
@@ -1222,11 +1226,11 @@ def error_with_tb(
 
 
 @_t.overload
-def failure(msg: _t.LiteralString, /, *args, **kwargs): ...
+def failure(msg: _t.LiteralString, /, *args: _t.Any, **kwargs: _t.Any): ...
 
 
 @_t.overload
-def failure(msg: yuio.string.ToColorable, /, **kwargs): ...
+def failure(msg: yuio.string.ToColorable, /, **kwargs: _t.Any): ...
 
 
 def failure(msg: yuio.string.ToColorable, /, *args, **kwargs):
@@ -1252,9 +1256,9 @@ def failure(msg: yuio.string.ToColorable, /, *args, **kwargs):
 def failure_with_tb(
     msg: _t.LiteralString,
     /,
-    *args,
+    *args: _t.Any,
     exc_info: ExcInfo | bool | None = True,
-    **kwargs,
+    **kwargs: _t.Any,
 ): ...
 
 
@@ -1264,7 +1268,7 @@ def failure_with_tb(
     /,
     *,
     exc_info: ExcInfo | bool | None = True,
-    **kwargs,
+    **kwargs: _t.Any,
 ): ...
 
 
@@ -1298,11 +1302,13 @@ def failure_with_tb(
 
 
 @_t.overload
-def heading(msg: _t.LiteralString, /, *args, level: int = 1, **kwargs): ...
+def heading(
+    msg: _t.LiteralString, /, *args: _t.Any, level: int = 1, **kwargs: _t.Any
+): ...
 
 
 @_t.overload
-def heading(msg: yuio.string.ToColorable, /, *, level: int = 1, **kwargs): ...
+def heading(msg: yuio.string.ToColorable, /, *, level: int = 1, **kwargs: _t.Any): ...
 
 
 def heading(msg: yuio.string.ToColorable, /, *args, level: int = 1, **kwargs):
@@ -1326,7 +1332,9 @@ def heading(msg: yuio.string.ToColorable, /, *args, level: int = 1, **kwargs):
     _state().stderr_channel.heading(msg, *args, level=level, **kwargs)
 
 
-def md(msg: str, /, *, dedent: bool = True, allow_headings: bool = True, **kwargs):
+def md(
+    msg: str, /, *, dedent: bool = True, allow_headings: bool = True, **kwargs: _t.Any
+):
     """
     Print a markdown-formatted text.
 
@@ -1349,7 +1357,9 @@ def md(msg: str, /, *, dedent: bool = True, allow_headings: bool = True, **kwarg
     )
 
 
-def rst(msg: str, /, *, dedent: bool = True, allow_headings: bool = True, **kwargs):
+def rst(
+    msg: str, /, *, dedent: bool = True, allow_headings: bool = True, **kwargs: _t.Any
+):
     """
     Print a RST-formatted text.
 
@@ -1372,7 +1382,7 @@ def rst(msg: str, /, *, dedent: bool = True, allow_headings: bool = True, **kwar
     )
 
 
-def br(**kwargs):
+def br(**kwargs: _t.Any):
     """
     Print an empty string.
 
@@ -1385,11 +1395,17 @@ def br(**kwargs):
 
 
 @_t.overload
-def hr(msg: _t.LiteralString = "", /, *args, weight: int | str = 1, **kwargs): ...
+def hr(
+    msg: _t.LiteralString = "",
+    /,
+    *args: _t.Any,
+    weight: int | str = 1,
+    **kwargs: _t.Any,
+): ...
 
 
 @_t.overload
-def hr(msg: yuio.string.ToColorable, /, *, weight: int | str = 1, **kwargs): ...
+def hr(msg: yuio.string.ToColorable, /, *, weight: int | str = 1, **kwargs: _t.Any): ...
 
 
 def hr(msg: yuio.string.ToColorable = "", /, *args, weight: int | str = 1, **kwargs):
@@ -1424,10 +1440,10 @@ def hr(msg: yuio.string.ToColorable = "", /, *args, weight: int | str = 1, **kwa
 def hl(
     msg: _t.LiteralString,
     /,
-    *args,
+    *args: _t.Any,
     syntax: str,
     dedent: bool = True,
-    **kwargs,
+    **kwargs: _t.Any,
 ): ...
 
 
@@ -1438,7 +1454,7 @@ def hl(
     *,
     syntax: str,
     dedent: bool = True,
-    **kwargs,
+    **kwargs: _t.Any,
 ): ...
 
 
@@ -1518,6 +1534,7 @@ def raw(
     )
 
 
+@_tx.open
 class UserIoError(yuio.PrettyException, IOError):
     """
     Raised when interaction with user fails.
@@ -1876,6 +1893,7 @@ class _AskWidget(yuio.widget.Widget[T], _t.Generic[T]):
         self._error: yuio.widget.Widget[_t.Never] | None = None
         self._inner = widget
 
+    @_t.override
     def event(self, e: yuio.widget.KeyboardEvent, /) -> yuio.widget.Result[T] | None:
         try:
             result = self._inner.event(e)
@@ -1885,6 +1903,7 @@ class _AskWidget(yuio.widget.Widget[T], _t.Generic[T]):
             self._error = None
             return result
 
+    @_t.override
     def layout(self, rc: yuio.widget.RenderContext, /) -> tuple[int, int]:
         builder = (
             yuio.widget.VerticalLayoutBuilder()
@@ -1898,10 +1917,12 @@ class _AskWidget(yuio.widget.Widget[T], _t.Generic[T]):
         self._layout = builder.build()
         return self._layout.layout(rc)
 
+    @_t.override
     def draw(self, rc: yuio.widget.RenderContext, /):
         self._layout.draw(rc)
 
     @property
+    @_t.override
     def help_data(self) -> yuio.widget.WidgetHelp:
         return self._inner.help_data
 
@@ -1995,7 +2016,9 @@ def _ask(
 
             with ctx.scope("question"):
                 record = block.answered(ctx, question, _describe_value(parser, result))
-            channel._raw_in_scope(record, ("question", {}), wrap=True, add_newline=True)
+            channel._yuio_internal__raw_in_scope(
+                record, ("question", {}), wrap=True, add_newline=True
+            )
 
             return result
     else:
@@ -2084,13 +2107,14 @@ class _Asker:
         self._globalns = globalns
         self._localns = localns
 
-    def __call__(self, *args, **kwargs):
+    def __call__(self, *args: _t.Any, **kwargs: _t.Any) -> _t.Any:
         if "parser" not in kwargs:
             hint = self._hint if self._hint is not None else str
             hint = _eval_hint(hint, self._globalns, self._localns)
             kwargs["parser"] = yuio.parse.from_type_hint(hint)
         return _ask(*args, **kwargs)
 
+    @_t.override
     def __repr__(self) -> str:
         return f"ask[{_tx.type_repr(self._hint)}]"
 
@@ -2221,7 +2245,7 @@ class ask(_t.Generic[S], metaclass=_AskMeta):
             cls,
             msg: _t.LiteralString,
             /,
-            *args,
+            *args: _t.Any,
             default: M | yuio.Missing = yuio.MISSING,
             default_interactive: _t.Any = yuio.MISSING,
             parser: yuio.parse.Parser[S] | None = None,
@@ -2249,24 +2273,26 @@ class _WaitForUserWidget(yuio.widget.Widget[None]):
     def __init__(self, block: _QuestionBlock):
         self._prompt = _question_widget(block)
 
+    @_t.override
     def layout(self, rc: yuio.widget.RenderContext, /) -> tuple[int, int]:
         return self._prompt.layout(rc)
 
-    def draw(self, rc: yuio.widget.RenderContext, /):
-        return self._prompt.draw(rc)
+    @_t.override
+    def draw(self, rc: yuio.widget.RenderContext, /) -> None:
+        self._prompt.draw(rc)
 
     @yuio.widget.bind(yuio.widget.Key.ENTER)
     @yuio.widget.bind(yuio.widget.Key.ESCAPE)
     @yuio.widget.bind("d", ctrl=True)
     @yuio.widget.bind(" ")
-    def exit(self):
+    def exit(self) -> yuio.widget.Result[None]:
         return yuio.widget.Result(None)
 
 
 def wait_for_user(
     msg: _t.LiteralString = "Press <c note>enter</c> to continue",
     /,
-    *args,
+    *args: _t.Any,
 ):
     """
     A simple function to wait for user to press enter.
@@ -2730,6 +2756,7 @@ def _with_marker(
     return first, rest
 
 
+@_tx.open
 class MessageChannelBase:
     """
     Common interface of all message channels. It formats a message and passes
@@ -2759,6 +2786,8 @@ class MessageChannelBase:
 
         .. automethod:: _get_indent
 
+        .. automethod:: _default_width
+
     """
 
     enabled: bool
@@ -2776,7 +2805,7 @@ class MessageChannelBase:
 
     """
 
-    _theme: yuio.theme.Theme | None
+    _yuio_internal__theme: yuio.theme.Theme | None
 
     def __init__(self, term: yuio.term.Term, *, theme: yuio.theme.Theme | None = None):
         if not isinstance(term, yuio.term.Term):
@@ -2786,7 +2815,7 @@ class MessageChannelBase:
             )
         self.enabled = True
         self.term = term
-        self._theme = theme
+        self._yuio_internal__theme = theme
 
     @property
     def theme(self) -> yuio.theme.Theme:
@@ -2797,10 +2826,10 @@ class MessageChannelBase:
 
         """
 
-        theme = self._theme
+        theme = self._yuio_internal__theme
         return theme if theme is not None else _state().theme
 
-    def _is_enabled(self):
+    def _is_enabled(self) -> bool:
         """
         A hook that checks if the message should be printed. By default, returns
         value of ``enabled``.
@@ -2810,9 +2839,9 @@ class MessageChannelBase:
         return self.enabled
 
     @_t.overload
-    def info(self, msg: _t.LiteralString, /, *args, **kwargs): ...
+    def info(self, msg: _t.LiteralString, /, *args: _t.Any, **kwargs: _t.Any): ...
     @_t.overload
-    def info(self, err: yuio.string.ToColorable, /, **kwargs): ...
+    def info(self, err: yuio.string.ToColorable, /, **kwargs: _t.Any): ...
     def info(self, msg: yuio.string.ToColorable, /, *args, **kwargs):
         """info(msg: typing.LiteralString, /, *args, **kwargs)
         info(msg: ~string.templatelib.Template, /, **kwargs) ->
@@ -2832,9 +2861,9 @@ class MessageChannelBase:
         self.raw(msg_colorable, **kwargs)
 
     @_t.overload
-    def warning(self, msg: _t.LiteralString, /, *args, **kwargs): ...
+    def warning(self, msg: _t.LiteralString, /, *args: _t.Any, **kwargs: _t.Any): ...
     @_t.overload
-    def warning(self, err: yuio.string.ToColorable, /, **kwargs): ...
+    def warning(self, err: yuio.string.ToColorable, /, **kwargs: _t.Any): ...
     def warning(self, msg: yuio.string.ToColorable, /, *args, **kwargs):
         """warning(msg: typing.LiteralString, /, *args, **kwargs)
         warning(msg: ~string.templatelib.Template, /, **kwargs) ->
@@ -2854,9 +2883,9 @@ class MessageChannelBase:
         self.raw(msg_colorable, **kwargs)
 
     @_t.overload
-    def success(self, msg: _t.LiteralString, /, *args, **kwargs): ...
+    def success(self, msg: _t.LiteralString, /, *args: _t.Any, **kwargs: _t.Any): ...
     @_t.overload
-    def success(self, err: yuio.string.ToColorable, /, **kwargs): ...
+    def success(self, err: yuio.string.ToColorable, /, **kwargs: _t.Any): ...
     def success(self, msg: yuio.string.ToColorable, /, *args, **kwargs):
         """success(msg: typing.LiteralString, /, *args, **kwargs)
         success(msg: ~string.templatelib.Template, /, **kwargs) ->
@@ -2876,9 +2905,9 @@ class MessageChannelBase:
         self.raw(msg_colorable, **kwargs)
 
     @_t.overload
-    def error(self, msg: _t.LiteralString, /, *args, **kwargs): ...
+    def error(self, msg: _t.LiteralString, /, *args: _t.Any, **kwargs: _t.Any): ...
     @_t.overload
-    def error(self, err: yuio.string.ToColorable, /, **kwargs): ...
+    def error(self, err: yuio.string.ToColorable, /, **kwargs: _t.Any): ...
     def error(self, msg: yuio.string.ToColorable, /, *args, **kwargs):
         """error(msg: typing.LiteralString, /, *args, **kwargs)
         error(msg: ~string.templatelib.Template, /, **kwargs) ->
@@ -2902,9 +2931,9 @@ class MessageChannelBase:
         self,
         msg: _t.LiteralString,
         /,
-        *args,
+        *args: _t.Any,
         exc_info: ExcInfo | bool | None = True,
-        **kwargs,
+        **kwargs: _t.Any,
     ): ...
     @_t.overload
     def error_with_tb(
@@ -2913,7 +2942,7 @@ class MessageChannelBase:
         /,
         *,
         exc_info: ExcInfo | bool | None = True,
-        **kwargs,
+        **kwargs: _t.Any,
     ): ...
     def error_with_tb(
         self,
@@ -2942,9 +2971,9 @@ class MessageChannelBase:
         self.raw(msg_colorable, **kwargs)
 
     @_t.overload
-    def failure(self, msg: _t.LiteralString, /, *args, **kwargs): ...
+    def failure(self, msg: _t.LiteralString, /, *args: _t.Any, **kwargs: _t.Any): ...
     @_t.overload
-    def failure(self, err: yuio.string.ToColorable, /, **kwargs): ...
+    def failure(self, err: yuio.string.ToColorable, /, **kwargs: _t.Any): ...
     def failure(self, msg: yuio.string.ToColorable, /, *args, **kwargs):
         """failure(msg: typing.LiteralString, /, *args, **kwargs)
         failure(msg: ~string.templatelib.Template, /, **kwargs) ->
@@ -2968,9 +2997,9 @@ class MessageChannelBase:
         self,
         msg: _t.LiteralString,
         /,
-        *args,
+        *args: _t.Any,
         exc_info: ExcInfo | bool | None = True,
-        **kwargs,
+        **kwargs: _t.Any,
     ): ...
     @_t.overload
     def failure_with_tb(
@@ -2979,7 +3008,7 @@ class MessageChannelBase:
         /,
         *,
         exc_info: ExcInfo | bool | None = True,
-        **kwargs,
+        **kwargs: _t.Any,
     ): ...
     def failure_with_tb(
         self,
@@ -3008,9 +3037,9 @@ class MessageChannelBase:
         self.raw(msg_colorable, **kwargs)
 
     @_t.overload
-    def heading(self, msg: _t.LiteralString, /, *args, **kwargs): ...
+    def heading(self, msg: _t.LiteralString, /, *args: _t.Any, **kwargs: _t.Any): ...
     @_t.overload
-    def heading(self, msg: yuio.string.ToColorable, /, **kwargs): ...
+    def heading(self, msg: yuio.string.ToColorable, /, **kwargs: _t.Any): ...
     def heading(self, msg: yuio.string.ToColorable, /, *args, **kwargs):
         """heading(msg: typing.LiteralString, /, *args, **kwargs)
         heading(msg: ~string.templatelib.Template, /, **kwargs)
@@ -3030,9 +3059,11 @@ class MessageChannelBase:
         if "tag" in kwargs:
             self.raw(msg_colorable, **kwargs)
         else:
-            self._raw_in_scope(msg_colorable, ("heading", {"level": level}), **kwargs)
+            self._yuio_internal__raw_in_scope(
+                msg_colorable, ("heading", {"level": level}), **kwargs
+            )
 
-    def md(self, msg: str, /, **kwargs):
+    def md(self, msg: str, /, **kwargs: _t.Any):
         """
         Print an :func:`md` message.
 
@@ -3048,7 +3079,7 @@ class MessageChannelBase:
             **kwargs,
         )
 
-    def rst(self, msg: str, /, **kwargs):
+    def rst(self, msg: str, /, **kwargs: _t.Any):
         """
         Print an :func:`rst` message.
 
@@ -3064,7 +3095,7 @@ class MessageChannelBase:
             **kwargs,
         )
 
-    def br(self, **kwargs):
+    def br(self, **kwargs: _t.Any):
         """br()
 
         Print a :func:`br` message.
@@ -3077,9 +3108,9 @@ class MessageChannelBase:
         self.raw("\n", **kwargs)
 
     @_t.overload
-    def hl(self, msg: _t.LiteralString, /, *args, **kwargs): ...
+    def hl(self, msg: _t.LiteralString, /, *args: _t.Any, **kwargs: _t.Any): ...
     @_t.overload
-    def hl(self, msg: str, /, **kwargs): ...
+    def hl(self, msg: str, /, **kwargs: _t.Any): ...
     def hl(self, msg: str, /, *args, **kwargs):
         """hl(msg: typing.LiteralString, /, *args, syntax: str, dedent: bool = True, **kwargs)
         hl(msg: str, /, *, syntax: str, dedent: bool = True, **kwargs)
@@ -3096,9 +3127,9 @@ class MessageChannelBase:
         self.info(yuio.string.Hl(msg, *args, syntax=syntax, dedent=dedent), **kwargs)
 
     @_t.overload
-    def hr(self, msg: _t.LiteralString = "", /, *args, **kwargs): ...
+    def hr(self, msg: _t.LiteralString = "", /, *args: _t.Any, **kwargs: _t.Any): ...
     @_t.overload
-    def hr(self, msg: yuio.string.ToColorable, /, **kwargs): ...
+    def hr(self, msg: yuio.string.ToColorable, /, **kwargs: _t.Any): ...
     def hr(self, msg: yuio.string.ToColorable = "", /, *args, **kwargs):
         """hr(msg: typing.LiteralString = "", /, *args, weight: int | str = 1, **kwargs)
         hr(msg: ~string.templatelib.Template, /, *, weight: int | str = 1, **kwargs) ->
@@ -3132,7 +3163,7 @@ class MessageChannelBase:
 
         """
 
-        self._raw_in_scope(
+        self._yuio_internal__raw_in_scope(
             msg,
             ("msg", {"tag": tag}) if tag else None,
             exc_info=exc_info,
@@ -3140,7 +3171,9 @@ class MessageChannelBase:
             wrap=wrap,
         )
 
-    def _raw_in_scope(
+    # TODO: this being separate from `raw` is a code smell. Headings and answers
+    # to questions are printed from here, so an overridden `raw` doesn't get them.
+    def _yuio_internal__raw_in_scope(
         self,
         msg: yuio.string.Colorable,
         scope: tuple[str, dict[str, str | int]] | None,
@@ -3251,8 +3284,8 @@ class MessageChannelBase:
         to this channel. Override it to change how the channel formats,
         for example to narrow the width.
 
-        By default, the context's width is the width of the terminal,
-        or unlimited if the destination is not a terminal.
+        By default, the context's width comes
+        from :meth:`~MessageChannelBase._default_width`.
 
         """
 
@@ -3263,12 +3296,24 @@ class MessageChannelBase:
         )
 
     def _default_width(self) -> int | None:
+        """
+        Compute the width of messages for a channel that wasn't given one.
+        By default, returns the width of the terminal, or :data:`None` for
+        unlimited width if the destination is not a terminal.
+
+        .. warning::
+
+            Override hook -- do not call directly.
+
+        """
+
         term = self.term
         if term.ostream_is_tty:
             return yuio.term.get_tty_size(term.ostream, fallback=(80, 24)).columns
         return None
 
 
+@_tx.open
 class MessageChannel(MessageChannelBase):
     """
     Message channels are similar to logging adapters: they have a destination
@@ -3380,12 +3425,13 @@ class MessageChannel(MessageChannelBase):
             **kwargs,
         )
 
+    @_t.override
     def make_repr_context(self) -> yuio.string.ReprContext:
         """
         Make a :class:`~yuio.string.ReprContext` for this channel's destination,
         using settings from :attr:`~MessageChannel._repr_ctx_kwargs`. If the
-        channel wasn't given a width, it is computed as in
-        :meth:`MessageChannelBase.make_repr_context`.
+        channel wasn't given a width, it comes
+        from :meth:`~MessageChannelBase._default_width`.
 
         """
 
@@ -3394,6 +3440,7 @@ class MessageChannel(MessageChannelBase):
             kwargs["width"] = self._default_width()
         return yuio.string.ReprContext(term=self.term, theme=self.theme, **kwargs)
 
+    @_t.override
     def _print(
         self,
         msg: yuio.string.ColorizedString,
@@ -3429,10 +3476,12 @@ class _StdChannel(MessageChannel):
         return _t.cast(yuio.term.InteractiveTerm, self.term)
 
     @property
+    @_t.override
     def theme(self) -> yuio.theme.Theme:
         state = _state()
         return state.stdout_theme if self._for_stdout else state.stderr_theme
 
+    @_t.override
     def _print(
         self,
         msg: yuio.string.ColorizedString,
@@ -3475,8 +3524,8 @@ def _make_std_channels(
 if TYPE_CHECKING:
     # A module-level `__getattr__` would make type checkers accept any
     # attribute name.
-    stderr: MessageChannelBase
-    stdout: MessageChannelBase
+    stderr: _t.Final[MessageChannelBase] = ...  # type: ignore
+    stdout: _t.Final[MessageChannelBase] = ...  # type: ignore
 else:
 
     def __getattr__(name: str) -> MessageChannelBase:
@@ -3490,6 +3539,7 @@ else:
         return [*globals(), "stderr", "stdout"]
 
 
+@_t.final
 class SuspendOutput:
     """
     A context manager for pausing output.
@@ -3557,7 +3607,12 @@ class SuspendOutput:
     def __enter__(self) -> SuspendOutput:
         return self
 
-    def __exit__(self, exc_type, exc_val, exc_tb):
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc_val: BaseException | None,
+        exc_tb: types.TracebackType | None,
+    ):
         self.resume()
 
 
@@ -3744,6 +3799,7 @@ def copy_current_context(fn: _t.Callable[..., T]) -> _t.Callable[..., T]:
     return wrapper
 
 
+@_tx.open
 class TaskBase:
     """
     Base class for tasks and other objects that you might show to the user.
@@ -3771,8 +3827,8 @@ class TaskBase:
     """
 
     def __init__(self):
-        self.__parent: TaskBase | None = None
-        self.__children: list[TaskBase] = []
+        self._yuio_internal__parent: TaskBase | None = None
+        self._yuio_internal__children: list[TaskBase] = []
 
     def attach(self, parent: TaskBase | None):
         """
@@ -3786,10 +3842,10 @@ class TaskBase:
         with self._lock:
             if parent is None:
                 parent = _display().tasks_root
-            if self.__parent is not None:
-                self.__parent.__children.remove(self)
-            self.__parent = parent
-            parent.__children.append(self)
+            if self._yuio_internal__parent is not None:
+                self._yuio_internal__parent._yuio_internal__children.remove(self)
+            self._yuio_internal__parent = parent
+            parent._yuio_internal__children.append(self)
             self._request_update()
 
     def detach(self):
@@ -3799,13 +3855,13 @@ class TaskBase:
         """
 
         with self._lock:
-            if self.__parent is not None:
-                self.__parent.__children.remove(self)
-                self.__parent = None
+            if self._yuio_internal__parent is not None:
+                self._yuio_internal__parent._yuio_internal__children.remove(self)
+                self._yuio_internal__parent = None
                 self._request_update()
 
     @property
-    def _lock(self):
+    def _lock(self) -> threading.RLock:
         """
         Global IO lock.
 
@@ -3887,7 +3943,7 @@ class TaskBase:
 
         """
 
-        return self.__parent
+        return self._yuio_internal__parent
 
     def _is_toplevel(self) -> bool:
         """
@@ -3911,19 +3967,22 @@ class TaskBase:
 
         """
 
-        return self.__children
+        return self._yuio_internal__children
 
 
 class _TasksRoot(TaskBase):
     _widget = yuio.widget.Empty()
 
+    @_t.override
     def _get_widget(self) -> yuio.widget.Widget[_t.Never]:
         return self._widget
 
+    @_t.override
     def _get_priority(self) -> int:
         return 0
 
 
+@_tx.open
 class Task(TaskBase):
     """Task(msg: typing.LiteralString, /, *args, comment: str | None = None, parent: Task | None = None)
     Task(msg: str, /, *, comment: str | None = None, parent: Task | None = None)
@@ -3989,7 +4048,7 @@ class Task(TaskBase):
         self,
         msg: _t.LiteralString,
         /,
-        *args,
+        *args: _t.Any,
         comment: str | None = None,
         persistent: bool = False,
         initial_status: Task.Status = yuio.widget.Task.Status.RUNNING,
@@ -4021,9 +4080,11 @@ class Task(TaskBase):
         if parent is yuio.MISSING:
             parent = _CURRENT_TASK.get()
 
-        self._widget = self._make_widget(msg, *args, comment=comment)
-        self._persistent = persistent
-        self._current_task_tokens: list[contextvars.Token[TaskBase | None]] = []
+        self._yuio_internal__widget = self._make_widget(msg, *args, comment=comment)
+        self._yuio_internal__persistent = persistent
+        self._yuio_internal__current_task_tokens: list[
+            contextvars.Token[TaskBase | None]
+        ] = []
         with self._lock:
             self.set_status(initial_status)
             self.attach(parent)
@@ -4032,7 +4093,7 @@ class Task(TaskBase):
         self,
         msg: str,
         /,
-        *args,
+        *args: _t.Any,
         comment: str | None,
     ) -> yuio.widget.Task:
         """
@@ -4113,7 +4174,7 @@ class Task(TaskBase):
         """
 
         with self._lock:
-            self._widget.progress(*args, unit=unit, ndigits=ndigits)  # type: ignore
+            self._yuio_internal__widget.progress(*args, unit=unit, ndigits=ndigits)  # type: ignore
             self._request_update()
 
     def progress_size(
@@ -4148,7 +4209,7 @@ class Task(TaskBase):
         """
 
         with self._lock:
-            self._widget.progress_size(done, total, ndigits=ndigits)
+            self._yuio_internal__widget.progress_size(done, total, ndigits=ndigits)
             self._request_update()
 
     def progress_scale(
@@ -4187,7 +4248,9 @@ class Task(TaskBase):
         """
 
         with self._lock:
-            self._widget.progress_scale(done, total, unit=unit, ndigits=ndigits)
+            self._yuio_internal__widget.progress_scale(
+                done, total, unit=unit, ndigits=ndigits
+            )
             self._request_update()
 
     @_t.overload
@@ -4359,7 +4422,7 @@ class Task(TaskBase):
 
         return _async_iter_time(self, duration, interval, unit, ndigits)
 
-    def comment(self, comment: str | None, /, *args):
+    def comment(self, comment: str | None, /, *args: _t.Any):
         """
         Set a comment for a task.
 
@@ -4390,7 +4453,7 @@ class Task(TaskBase):
         """
 
         with self._lock:
-            self._widget.comment(comment, *args)
+            self._yuio_internal__widget.comment(comment, *args)
             self._request_update()
 
     def set_status(self, status: Task.Status):
@@ -4403,16 +4466,19 @@ class Task(TaskBase):
         """
 
         with self._lock:
-            if self._widget.status == status:
+            if self._yuio_internal__widget.status == status:
                 return
 
-            self._widget.status = status
-            if status in [Task.Status.DONE, Task.Status.ERROR] and not self._persistent:
+            self._yuio_internal__widget.status = status
+            if (
+                status in [Task.Status.DONE, Task.Status.ERROR]
+                and not self._yuio_internal__persistent
+            ):
                 self.detach()
             if self._widgets_are_displayed():
                 self._request_update()
             else:
-                raw(self._widget, add_newline=True)
+                raw(self._yuio_internal__widget, add_newline=True)
 
     def running(self):
         """
@@ -4451,7 +4517,7 @@ class Task(TaskBase):
         self,
         msg: _t.LiteralString,
         /,
-        *args,
+        *args: _t.Any,
         comment: str | None = None,
         persistent: bool = False,
         initial_status: Task.Status = yuio.widget.Task.Status.RUNNING,
@@ -4504,26 +4570,37 @@ class Task(TaskBase):
             parent=self,
         )
 
-    def __enter__(self):
+    def __enter__(self) -> _t.Self:
         self.running()
-        self._current_task_tokens.append(_CURRENT_TASK.set(self))
+        self._yuio_internal__current_task_tokens.append(_CURRENT_TASK.set(self))
         return self
 
-    def __exit__(self, exc_type, exc_val, exc_tb):
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc_val: BaseException | None,
+        exc_tb: types.TracebackType | None,
+    ):
         try:
             if exc_type is None:
                 self.done()
             else:
                 self.error()
         finally:
-            if self._current_task_tokens:
-                _CURRENT_TASK.reset(self._current_task_tokens.pop())
+            if self._yuio_internal__current_task_tokens:
+                _CURRENT_TASK.reset(self._yuio_internal__current_task_tokens.pop())
 
+    @_t.override
     def _get_widget(self) -> yuio.widget.Widget[_t.Never]:
-        return self._widget
+        return self._yuio_internal__widget
 
+    @_t.override
     def _get_priority(self) -> int:
-        return 1 if self._widget.status is yuio.widget.Task.Status.RUNNING else 0
+        return (
+            1
+            if self._yuio_internal__widget.status is yuio.widget.Task.Status.RUNNING
+            else 0
+        )
 
 
 class _LogTaskChannel(MessageChannelBase):
@@ -4533,14 +4610,16 @@ class _LogTaskChannel(MessageChannelBase):
         self._channel: MessageChannelBase = channel
         self._owner = owner
 
+    @_t.override
     def make_repr_context(self) -> yuio.string.ReprContext:
         ctx = self._channel.make_repr_context()
         if ctx.width is not None:
-            tree_indent = (self._owner._tree_level() - 1) * 2
+            tree_indent = (self._owner._yuio_internal__tree_level() - 1) * 2
             ctx.width = max(1, ctx.width - tree_indent)
         ctx._scope = ctx.scope("task", "pane")._scope
         return ctx
 
+    @_t.override
     def _get_indent(
         self,
         ctx: yuio.string.ReprContext,
@@ -4551,6 +4630,7 @@ class _LogTaskChannel(MessageChannelBase):
         indent = yuio.string.ColorizedString([ctx.get_color("marker"), marker])
         return indent, indent
 
+    @_t.override
     def _print(
         self,
         msg: yuio.string.ColorizedString,
@@ -4564,7 +4644,7 @@ class _LogTaskChannel(MessageChannelBase):
                 while lines and not lines[-1]:
                     lines.pop()
                 for line in lines:
-                    owner._widget.append_log_line(line)
+                    owner._yuio_internal__widget.append_log_line(line)
                 owner._request_update()
 
         # Outside `owner._lock` (the global output lock), so the channel's
@@ -4573,6 +4653,7 @@ class _LogTaskChannel(MessageChannelBase):
             self._channel._print(msg, ctx)
 
 
+@_tx.open
 class LogTask(Task):
     """LogTask(msg: typing.LiteralString, /, *args, comment: str | None = None, max_lines: int = 5, persistent: bool = False, initial_status: Task.Status = Task.Status.RUNNING, parent: Task | None = None)
     LogTask(msg: str, /, *, comment: str | None = None, max_lines: int = 5, persistent: bool = False, initial_status: Task.Status = Task.Status.RUNNING, parent: Task | None = None)
@@ -4618,14 +4699,14 @@ class LogTask(Task):
 
     """
 
-    _widget: yuio.widget.LogTask
+    _yuio_internal__widget: yuio.widget.LogTask
 
     @_t.overload
     def __init__(
         self,
         msg: _t.LiteralString,
         /,
-        *args,
+        *args: _t.Any,
         comment: str | None = None,
         max_lines: int = 5,
         persistent: bool = False,
@@ -4655,7 +4736,7 @@ class LogTask(Task):
         initial_status: Task.Status = yuio.widget.Task.Status.RUNNING,
         parent: TaskBase | None | yuio.Missing = yuio.MISSING,
     ):
-        self._max_lines: int = max_lines
+        self._yuio_internal__max_lines: int = max_lines
         super().__init__(
             msg,
             *args,
@@ -4664,7 +4745,7 @@ class LogTask(Task):
             initial_status=initial_status,
             parent=parent,
         )
-        self._channel: MessageChannelBase = _LogTaskChannel(self)
+        self._yuio_internal__channel: MessageChannelBase = _LogTaskChannel(self)
 
     @property
     def channel(self) -> MessageChannelBase:
@@ -4673,20 +4754,21 @@ class LogTask(Task):
 
         """
 
-        return self._channel
+        return self._yuio_internal__channel
 
+    @_t.override
     def _make_widget(
         self,
         msg: str,
         /,
-        *args,
+        *args: _t.Any,
         comment: str | None,
     ) -> yuio.widget.LogTask:
         return self._widget_class(
-            msg, *args, comment=comment, max_lines=self._max_lines
+            msg, *args, comment=comment, max_lines=self._yuio_internal__max_lines
         )
 
-    def _tree_level(self) -> int:
+    def _yuio_internal__tree_level(self) -> int:
         """
         Return this task's depth in the task tree.
 
@@ -4709,7 +4791,7 @@ def wait(
     duration: float | datetime.timedelta,
     /,
     msg: _t.LiteralString = "Waiting",
-    *args,
+    *args: _t.Any,
     interval: float | datetime.timedelta = 0.1,
     unit: str = "s",
     ndigits: int = 0,
@@ -4817,7 +4899,7 @@ async def async_wait(
     duration: float | datetime.timedelta,
     /,
     msg: _t.LiteralString = "Waiting",
-    *args,
+    *args: _t.Any,
     interval: float | datetime.timedelta = 0.1,
     unit: str = "s",
     ndigits: int = 0,
@@ -4896,6 +4978,7 @@ class _TaskTree(yuio.widget.Widget[_t.Never]):
 
         self._root = root
 
+    @_t.override
     def layout(self, rc: yuio.widget.RenderContext) -> tuple[int, int]:
         widgets: list[yuio.widget.Widget[_t.Never]] = []  # widget
         tree: dict[
@@ -4916,7 +4999,7 @@ class _TaskTree(yuio.widget.Widget[_t.Never]):
 
         # Prepare layouts.
         layouts: dict[yuio.widget.Widget[_t.Never], tuple[int, int, int]] = {}
-        self.__layouts = layouts
+        self._layouts = layouts
         total_min_h = 0
         total_max_h = 0
         for index, widget in enumerate(widgets):
@@ -4929,9 +5012,9 @@ class _TaskTree(yuio.widget.Widget[_t.Never]):
 
         if total_min_h <= rc.height:
             # All widgets fit.
-            self.__min_h = total_min_h
-            self.__max_h = total_max_h
-            self.__widgets = widgets
+            self._min_h = total_min_h
+            self._max_h = total_max_h
+            self._widgets = widgets
             return total_min_h, total_max_h
 
         # Propagate priority upwards, ensure that parents are at least as important
@@ -5035,22 +5118,23 @@ class _TaskTree(yuio.widget.Widget[_t.Never]):
             total_min_h += min_h
             total_max_h += max_h
 
-        self.__min_h = total_min_h
-        self.__max_h = total_max_h
-        self.__widgets = displayed_widgets
+        self._min_h = total_min_h
+        self._max_h = total_max_h
+        self._widgets = displayed_widgets
         return total_min_h, total_max_h
 
+    @_t.override
     def draw(self, rc: yuio.widget.RenderContext):
-        if rc.height <= self.__min_h:
+        if rc.height <= self._min_h:
             scale = 0.0
-        elif rc.height >= self.__max_h:
+        elif rc.height >= self._max_h:
             scale = 1.0
         else:
-            scale = (rc.height - self.__min_h) / (self.__max_h - self.__min_h)
+            scale = (rc.height - self._min_h) / (self._max_h - self._min_h)
 
         y1 = 0.0
-        for widget in self.__widgets:
-            min_h, max_h, level = self.__layouts[widget]
+        for widget in self._widgets:
+            min_h, max_h, level = self._layouts[widget]
             y2 = y1 + min_h + scale * (max_h - min_h)
 
             iy1 = round(y1)
@@ -5064,6 +5148,7 @@ class _TaskTree(yuio.widget.Widget[_t.Never]):
         rc.set_final_pos(0, round(y1))
 
 
+@_t.final
 class Formatter(logging.Formatter):
     """
     Log formatter that uses ``%`` style with colorized string formatting
@@ -5086,8 +5171,8 @@ class Formatter(logging.Formatter):
 
     """
 
-    default_format = "%(asctime)s %(name)s %(levelname)s %(colMessage)s"
-    default_msec_format = "%s.%03d"
+    default_format: str = "%(asctime)s %(name)s %(levelname)s %(colMessage)s"
+    default_msec_format: str | None = "%s.%03d"
 
     def __init__(
         self,
@@ -5106,7 +5191,8 @@ class Formatter(logging.Formatter):
             defaults=defaults,
         )
 
-    def formatMessage(self, record):
+    @_t.override
+    def formatMessage(self, record: logging.LogRecord) -> str:
         ctx = _state().stderr_channel.make_repr_context()
 
         with ctx.scope("log", level=record.levelname.lower()):
@@ -5131,11 +5217,17 @@ class Formatter(logging.Formatter):
                 .as_code(ctx.term.color_support)
             )
 
-    def formatException(self, ei):
+    @_t.override
+    def formatException(
+        self,
+        ei: tuple[type[BaseException], BaseException, types.TracebackType | None]
+        | tuple[None, None, None],
+    ) -> str:
         tb = "".join(traceback.format_exception(*ei)).rstrip()
         return self.formatStack(tb)
 
-    def formatStack(self, stack_info):
+    @_t.override
+    def formatStack(self, stack_info: str) -> str:
         ctx = _state().stderr_channel.make_repr_context()
         highlighter, syntax_name = yuio.hl.get_highlighter("python-traceback")
         return "".join(
@@ -5153,18 +5245,22 @@ class _LogFields(_t.Mapping[str, yuio.string.WithBaseColor]):
         self._data = data
         self._ctx = ctx
 
+    @_t.override
     def __getitem__(self, key: str) -> yuio.string.WithBaseColor:
         value = self._data[key]
         color = self._ctx.scope("field", name=key).get(yuio.theme.COLOR)
         return yuio.string.WithBaseColor(value, base_color=color)
 
+    @_t.override
     def __iter__(self) -> _t.Iterator[str]:
         return iter(self._data)
 
+    @_t.override
     def __len__(self) -> int:
         return len(self._data)
 
 
+@_t.final
 class Handler(logging.Handler):
     """
     A handler that redirects all log messages to Yuio.
@@ -5177,6 +5273,7 @@ class Handler(logging.Handler):
         super().__init__(level)
         self.setFormatter(Formatter())
 
+    @_t.override
     def emit(self, record: LogRecord):
         channel = _state().stderr_channel
         msg = yuio.string.ColorizedString(self.format(record).rstrip() + "\n")
@@ -5197,7 +5294,7 @@ class _Display:
     # screen was changed, and re-render all tasks accordingly. We have to track time
     # because Python might take significant time to call `SIGCONT` handler, so we can't
     # rely on it.
-    TASK_RENDER_TIMEOUT_NS = 250_000_000
+    TASK_RENDER_TIMEOUT_NS: _ClassVar[int] = 250_000_000
 
     def __init__(
         self,
@@ -5206,15 +5303,17 @@ class _Display:
         enable_bg_updates: bool = True,
     ):
         self._term: yuio.term.InteractiveTerm = term
-        self.theme = theme
+        self.theme: yuio.theme.Theme = theme
 
-        self.rc = yuio.widget.RenderContext(self._term, self.theme)
+        self.rc: yuio.widget.RenderContext = yuio.widget.RenderContext(
+            self._term, self.theme
+        )
         self.rc.prepare()
 
         self._suspended: int = 0
         self._suspended_lines: list[tuple[list[str], _t.TextIO]] = []
 
-        self.tasks_root = _TasksRoot()
+        self.tasks_root: _TasksRoot = _TasksRoot()
         self._tasks_widet = _TaskTree(self.tasks_root)
         self._printed_tasks: bool = False
         self._needs_update = False
@@ -5586,95 +5685,128 @@ class _YuioOutputWrapper(_t.TextIO):  # pragma: no cover
         self._wrapped = wrapped
 
     @property
+    @_t.override
     def mode(self) -> str:
         return self._wrapped.mode
 
     @property
+    @_t.override
     def name(self) -> str:
         return self._wrapped.name
 
+    @_t.override
     def close(self):
         self._wrapped.close()
 
     @property
+    @_t.override
     def closed(self) -> bool:
         return self._wrapped.closed
 
+    @_t.override
     def fileno(self) -> int:
         return self._wrapped.fileno()
 
+    @_t.override
     def flush(self):
         self._wrapped.flush()
 
+    @_t.override
     def isatty(self) -> bool:
         return self._wrapped.isatty()
 
+    @_t.override
     def writable(self) -> bool:
         return self._wrapped.writable()
 
+    @_t.override
     def write(self, s: str, /) -> int:
         if s:
             _display().print([s], self._wrapped)
         return len(s)
 
+    @_t.override
     def writelines(self, lines: _t.Iterable[str], /):
         _display().print(list(lines), self._wrapped)
 
+    @_t.override
     def readable(self) -> bool:
         return self._wrapped.readable()
 
+    @_t.override
     def read(self, n: int = -1) -> str:
         return self._wrapped.read(n)
 
+    @_t.override
     def readline(self, limit: int = -1) -> str:
         return self._wrapped.readline(limit)
 
+    @_t.override
     def readlines(self, hint: int = -1) -> list[str]:
         return self._wrapped.readlines(hint)
 
+    @_t.override
     def __iter__(self) -> _t.Iterator[str]:
         return iter(self._wrapped)
 
+    @_t.override
     def __next__(self) -> str:
         return next(self._wrapped)
 
+    @_t.override
     def seek(self, offset: int, whence: int = 0) -> int:
         return self._wrapped.seek(offset, whence)
 
+    @_t.override
     def seekable(self) -> bool:
         return self._wrapped.seekable()
 
+    @_t.override
     def tell(self) -> int:
         return self._wrapped.tell()
 
+    @_t.override
     def truncate(self, size: int | None = None) -> int:
         return self._wrapped.truncate(size)
 
+    @_t.override
     def __enter__(self) -> _t.TextIO:
         return self._wrapped.__enter__()
 
-    def __exit__(self, exc_type, exc_val, exc_tb):
+    @_t.override
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc_val: BaseException | None,
+        exc_tb: types.TracebackType | None,
+    ):
         self._wrapped.__exit__(exc_type, exc_val, exc_tb)
 
     @property
+    @_t.override
     def buffer(self) -> _t.BinaryIO:
         return self._wrapped.buffer
 
     @property
+    @_t.override
     def encoding(self) -> str:
         return self._wrapped.encoding
 
     @property
+    @_t.override
     def errors(self) -> str | None:
         return self._wrapped.errors
 
     @property
+    @_t.override
     def line_buffering(self) -> int:
         return self._wrapped.line_buffering
 
     @property
+    @_t.override
     def newlines(self) -> _t.Any:
         return self._wrapped.newlines
 
+    @_t.override
     def __repr__(self) -> str:
         return f"{self.__class__.__name__}({self._wrapped!r})"

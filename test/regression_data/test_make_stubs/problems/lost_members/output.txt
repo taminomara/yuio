@@ -1,0 +1,3 @@
+pkg/m.py:24: missing-type: pkg.m.Child.stop
+pkg/m.py:26: hidden-name: pkg.m.Child.get: Decimal
+pkg/m.py:31: missing-type: pkg.m.Documented.limit

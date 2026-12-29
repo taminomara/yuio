@@ -340,7 +340,7 @@ Time delta.
 
 """
 
-_TD_ZERO = datetime.timedelta()
+_TD_ZERO: _t.Final[datetime.timedelta] = datetime.timedelta()
 
 PosTimeDelta: _t.TypeAlias = _t.Annotated[
     TimeDelta, yuio.parse.Gt(_TD_ZERO), yuio.parse.WithMeta(desc=yuio.parse._TIME_DESC)

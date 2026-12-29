@@ -1,0 +1,11 @@
+pkg/_impl.py:8: class-marker: pkg._impl.Closed: sealed in a private module
+pkg/m.py:11: not-final: pkg.m.port
+pkg/m.py:18: nested-definition: pkg.m.hidden
+pkg/m.py:19: not-final: pkg.m.fast
+pkg/m.py:25: open-below-closed: pkg.m.Below: pkg._impl.Closed
+pkg/m.py:27: undocumented-protected: pkg.m.Below._x
+pkg/m.py:27: undocumented-protected: pkg.m.Below._y
+pkg/m.py:27: missing-type: pkg.m.Below._x
+pkg/m.py:27: missing-type: pkg.m.Below._y
+pkg/m.py:29: undocumented-protected: pkg.m.Below._late
+pkg/m.py:29: missing-type: pkg.m.Below._late

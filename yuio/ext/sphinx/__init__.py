@@ -599,13 +599,14 @@ Autodoc example
 from __future__ import annotations
 
 from sphinx.application import Sphinx
+from sphinx.util.typing import ExtensionMetadata
 
 __all__ = [
     "setup",
 ]
 
 
-def setup(app: Sphinx):
+def setup(app: Sphinx) -> ExtensionMetadata:
     import yuio.ext.sphinx._setup
 
     return yuio.ext.sphinx._setup.setup(app)

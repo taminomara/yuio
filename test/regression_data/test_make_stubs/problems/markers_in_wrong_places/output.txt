@@ -1,0 +1,4 @@
+pkg/_base.py:6: class-marker: pkg._base.Built: internal_init in a private module
+pkg/m.py:13: class-marker: pkg.m.Color: final
+pkg/m.py:17: class-marker: pkg.m.LoadError: final exception
+pkg/m.py:21: class-marker: pkg.m.Note: sealed exception
